@@ -2128,9 +2128,9 @@ void PreferencesWindow::buildSshPage()
     auto *forwardX11 = toggle(current.forwardX11);
     keys->addRow(QStringLiteral("Forward X11"),
                  QStringLiteral("Graphical programs started on servers show on this computer "
-                                "(ssh -Y). Needs a local X server; on Windows VcXsrv or Xming. "
+                                "(ssh -Y). Needs a local X server; on Windows VcXsrv or Xming, on macOS XQuartz. "
                                 "Only for servers you trust; sessions can turn it on or off."),
-                 forwardX11, QStringLiteral("x11 xorg display gui -X -Y vcxsrv xming"));
+                 forwardX11, QStringLiteral("x11 xorg display gui -X -Y vcxsrv xming xquartz"));
     bindToggle(this, forwardX11, update, &SshPreferences::forwardX11);
     keys->addWideRow(new AvailabilityNote(&LocalResources::x11Problem, [forwardX11](bool available) {
         forwardX11->setEnabled(available || forwardX11->isChecked());

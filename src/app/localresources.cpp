@@ -130,9 +130,19 @@ QString x11Problem()
     return QStringLiteral("No X server is running on this computer (start VcXsrv or Xming, "
                           "allowing connections).");
 #else
+#ifdef Q_OS_MACOS
+    if (display.isEmpty())
+        return QStringLiteral("No X server: install XQuartz (free, xquartz.org), then log off and on "
+                              "again so that it sets DISPLAY.");
+#else
     if (display.isEmpty())
         return QStringLiteral("No X server: DISPLAY is not set (on Wayland, XWayland provides one).");
+#endif
     const QString host = display.section(QLatin1Char(':'), 0, 0);
+    if (host.startsWith(QLatin1Char('/'))) // XQuartz: the socket's own path
+        return QFileInfo::exists(display.section(QLatin1Char('.'), 0, 0))
+                   ? QString()
+                   : QStringLiteral("No X server answers for DISPLAY %1 (start XQuartz).").arg(display);
     if (!host.isEmpty() && host != QStringLiteral("unix"))
         return {}; // a remote or TCP display; tried when used
     const QString number = display.section(QLatin1Char(':'), 1).section(QLatin1Char('.'), 0, 0);

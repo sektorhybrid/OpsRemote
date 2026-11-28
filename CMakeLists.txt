@@ -190,6 +190,7 @@ qt_add_executable(opsremote
     src/app/localresources.h
     src/platform/systemcredentials.h
     src/platform/tcpkeepalive.h
+    src/platform/threadtimes.h
     src/app/sftpsync.cpp
     src/app/sftpsync.h
     src/app/iperf.cpp
@@ -294,6 +295,12 @@ if(OPSREMOTE_BUNDLE)
         BUILD_WITH_INSTALL_RPATH ON
         INSTALL_RPATH "$ORIGIN")
 endif()
+if(APPLE)
+    # QTermWidget names itself by its install folder (/usr/local/lib); found
+    # through the executable's search path instead, which CMake points at the
+    # build folder (and macdeployqt at the .app's Frameworks).
+    set_target_properties(qtermwidget6 PROPERTIES INSTALL_NAME_DIR "@rpath")
+endif()
 
 # Kvantum's style engine (GPL-3.0-or-later, see third_party/kvantum), built in
 # rather than loaded as a plugin. Its own warnings are not ours to fix.
@@ -355,14 +362,26 @@ if(WIN32)
         src/platform/pageant_windows.cpp
         src/platform/processinfo_windows.cpp
         src/platform/systemcredentials_windows.cpp
-        src/platform/tcpkeepalive_windows.cpp)
+        src/platform/tcpkeepalive_windows.cpp
+        src/platform/threadtimes_windows.cpp)
 else()
     target_sources(opsremote PRIVATE
         src/platform/appdirs_unix.cpp
         src/platform/pageant_none.cpp
-        src/platform/processinfo_proc.cpp
-        src/platform/systemcredentials_libsecret.cpp
         src/platform/tcpkeepalive_unix.cpp)
+    if(APPLE)
+        target_sources(opsremote PRIVATE
+            src/platform/appdirs_macos.cpp
+            src/platform/processinfo_libproc.cpp
+            src/platform/systemcredentials_keychain.cpp
+            src/platform/threadtimes_mach.cpp)
+        target_link_libraries(opsremote PRIVATE "-framework Security" "-framework CoreFoundation")
+    else()
+        target_sources(opsremote PRIVATE
+            src/platform/processinfo_proc.cpp
+            src/platform/systemcredentials_libsecret.cpp
+            src/platform/threadtimes_posix.cpp)
+    endif()
 endif()
 
 # Local terminals on Windows: a pseudo console (ConPTY).

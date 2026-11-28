@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Thanos Athanasopoulos
 
 #include "stallwatch.h"
+#include "threadtimes.h"
 #include "workerthreads.h"
 
 #include <QCoreApplication>
@@ -187,30 +188,7 @@ struct CpuTimes
 
 CpuTimes cpuTimes()
 {
-    CpuTimes times;
-#ifdef Q_OS_WIN
-    const auto ms = [](const FILETIME &kernel, const FILETIME &user) {
-        const auto value = [](const FILETIME &time) {
-            return (qint64(time.dwHighDateTime) << 32 | time.dwLowDateTime) / 10000;
-        };
-        return value(kernel) + value(user);
-    };
-    FILETIME creation, exit, kernel, user;
-    if (GetThreadTimes(guiThread, &creation, &exit, &kernel, &user))
-        times.gui = ms(kernel, user);
-    if (GetProcessTimes(GetCurrentProcess(), &creation, &exit, &kernel, &user))
-        times.process = ms(kernel, user);
-#else
-    const auto ms = [](clockid_t clock) {
-        timespec time{};
-        return clock_gettime(clock, &time) == 0 ? qint64(time.tv_sec) * 1000 + time.tv_nsec / 1000000 : 0;
-    };
-    clockid_t clock;
-    if (pthread_getcpuclockid(guiThread, &clock) == 0)
-        times.gui = ms(clock);
-    times.process = ms(CLOCK_PROCESS_CPUTIME_ID);
-#endif
-    return times;
+    return {ThreadTimes::threadMilliseconds(quintptr(guiThread)), ThreadTimes::processMilliseconds()};
 }
 
 QString describe(const Stack &stack)

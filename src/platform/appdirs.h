@@ -10,12 +10,18 @@
 // combined Linux + Windows package it is the folder above each platform's
 // executable, so both platforms share one settings/ folder.
 QString portableHome();
-// The same, before QApplication exists (Linux; elsewhere only from the
-// launcher's OPSREMOTE_HOME).
+// The same, before QApplication exists (Linux and macOS; on Windows only
+// from the launcher's OPSREMOTE_HOME).
 QString portableHomeBeforeStart();
 // The home for an executable in executableFolder (OPSREMOTE_HOME first);
 // shared by portableHome() and the per-system portableHomeBeforeStart().
 QString portableHomeFor(const QString &executableFolder);
+#ifdef Q_OS_MACOS
+// The folder holding OpsRemote.app when executableFolder is its
+// Contents/MacOS (the .app's original place when macOS runs a moved copy of
+// a download), or an empty string.
+QString bundleHome(const QString &executableFolder);
+#endif
 // portableHome()/name, for example portableFilePath("data/icons").
 QString portableFilePath(const QString &name);
 // Makes a file (or a folder) usable by its owner only: on Linux mode 0600

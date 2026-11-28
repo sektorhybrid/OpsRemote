@@ -1,0 +1,95 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Thanos Athanasopoulos
+# Builds the Qt modules OpsRemote uses for macOS into a prefix (default
+# ~/opsremote-qt): qtbase (with macdeployqt), qtsvg, qtserialport, and
+# qttools' Linguist tools only (qtermwidget's translations). Qt 6.8 LTS: the
+# newest line that builds with Xcode 15 / the Command Line Tools (macOS 14
+# SDK) and runs on macOS 12+; Qt 6.11 (the Windows package's) needs Xcode 16
+# and macOS 14.4. The 2026 security fixes Qt 6.8.5 lacks come from
+# packaging/qt-linux/patches (packaging/qt-macos/patches: backports of them). Homebrew's Qt
+# builds every module from source on Intel Macs, and the .app needs a Qt of
+# its own anyway. No ICU: Qt's own text code, as the bundle carries no ICU.
+# Run on the Mac; needs Homebrew's cmake, ninja, pkgconf.
+set -euo pipefail
+
+PROJECT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
+# shellcheck source=lib/errors.sh
+source "${PROJECT_DIR}/scripts/internal/lib/errors.sh"
+PREFIX="${1:-${HOME}/opsremote-qt}"
+QT_VERSION=6.8.5
+# SHA-256 of the archives, pinned when checked against Qt's md5sums.txt
+# (Qt publishes no SHA-256 for its delayed open-source LTS releases).
+MODULES=(
+    "qtbase fc95010e94d8b1ec342eda9281fd278d5f096cf9ad8f1a0adfba9575438b0abc"
+    "qtsvg 8ef4841a8b81d7192d908ea344137cf66a29cc110382588d91c62508e0e15e3a"
+    "qtserialport 477129e3ff191cf9c969964349b82679cfb5ebe6894d7c80af3cd99bef302bcf"
+    "qttools e8a1d632f9e9091852244b83c7b77f7dad0e1213e4e5b8b612071ae169659aa9"
+)
+
+main() {
+    local work entry module sha source options patch
+    # The real path: Qt refuses build folders behind symlinks (/var is one).
+    work="$(cd "$(mktemp -d)" && pwd -P)"
+    on_exit_remove "${work}"
+    for entry in "${MODULES[@]}"; do
+        module="${entry%% *}" sha="${entry#* }"
+        # A module built before (same version) is kept: rerunning after a
+        # failure goes on from there.
+        if [[ -f "${PREFIX}/.built-${module}-${QT_VERSION}" && -d "${PREFIX}/licenses/qt-${module}" ]]; then
+            echo "==> ${module} ${QT_VERSION}: already built"
+            continue
+        fi
+        echo "==> ${module} ${QT_VERSION}"
+        source="${work}/${module}"
+        curl -fsSLo "${source}.tar.xz" \
+            "https://download.qt.io/archive/qt/${QT_VERSION%.*}/${QT_VERSION}/submodules/${module}-everywhere-opensource-src-${QT_VERSION}.tar.xz"
+        echo "${sha}  ${source}.tar.xz" | shasum -a 256 -c -
+        mkdir -p "${source}" && tar -C "${source}" --strip-components=1 -xf "${source}.tar.xz"
+        # Its licence texts, for the package's licenses/ folder (also for a
+        # module built before they were kept).
+        mkdir -p "${PREFIX}/licenses/qt-${module}"
+        cp "${source}"/LICENSES/* "${PREFIX}/licenses/qt-${module}/"
+        if [[ -f "${PREFIX}/.built-${module}-${QT_VERSION}" ]]; then
+            echo "    already built: licence texts kept"
+            rm -rf "${source}" "${source}.tar.xz"
+            continue
+        fi
+        if [[ "${module}" == qtbase ]]; then
+            # Linux's fixes, each replaced by packaging/qt-macos/patches' file of
+            # the same name where Qt 6.8 needs a backport. git apply, not
+            # patch: macOS's BSD patch differs; a patch that no longer
+            # applies exactly stops the build.
+            for patch in "${PROJECT_DIR}"/packaging/qt-linux/patches/*.patch; do
+                [[ -f "${PROJECT_DIR}/packaging/qt-macos/patches/${patch##*/}" ]] \
+                    && patch="${PROJECT_DIR}/packaging/qt-macos/patches/${patch##*/}"
+                echo "    ${patch#"${PROJECT_DIR}"/}"
+                git -C "${source}" apply "${patch}"
+            done
+        fi
+        case "${module}" in
+            qtbase)
+                options=(-DCMAKE_INSTALL_PREFIX="${PREFIX}" -DFEATURE_icu=OFF -DFEATURE_sql=OFF
+                    -DFEATURE_dbus=OFF) ;;
+            qttools)
+                options=(-DFEATURE_assistant=OFF -DFEATURE_designer=OFF -DFEATURE_distancefieldgenerator=OFF
+                    -DFEATURE_pixeltool=OFF -DFEATURE_qtdiag=OFF -DFEATURE_qtplugininfo=OFF
+                    -DFEATURE_qdoc=OFF -DFEATURE_clang=OFF -DFEATURE_qtattributionsscanner=OFF) ;;
+            *) options=() ;;
+        esac
+        # Modules after qtbase find it through CMAKE_PREFIX_PATH. Qt reads
+        # Xcode's version from xcodebuild, which the Command Line Tools lack;
+        # their compiler and SDK are Xcode 15's, so its check only warns.
+        cmake -S "${source}" -B "${source}/build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_PREFIX_PATH="${PREFIX}" -DQT_BUILD_EXAMPLES=OFF -DQT_BUILD_TESTS=OFF \
+            -DQT_FORCE_WARN_APPLE_SDK_AND_XCODE_CHECK=ON \
+            ${options[@]+"${options[@]}"}
+        cmake --build "${source}/build"
+        cmake --install "${source}/build"
+        touch "${PREFIX}/.built-${module}-${QT_VERSION}"
+        rm -rf "${source}" "${source}.tar.xz"
+    done
+    echo "==> Installed in ${PREFIX}"
+}
+
+main "$@"

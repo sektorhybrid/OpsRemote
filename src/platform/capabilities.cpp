@@ -20,10 +20,10 @@ QString problem(Feature feature)
 #endif
         return {};
     case Feature::LocalFileDrop:
-#ifdef Q_OS_LINUX
+#if defined(Q_OS_LINUX) || defined(Q_OS_MACOS)
         return {};
 #else
-        return QStringLiteral("The folder of a local terminal is known only on Linux.");
+        return QStringLiteral("The folder of a local terminal is known only on Linux and macOS.");
 #endif
     case Feature::LocalScripts:
 #ifdef Q_OS_WIN

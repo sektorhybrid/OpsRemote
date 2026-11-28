@@ -214,7 +214,8 @@ SshOptionsEditor::SshOptionsEditor(const SshOptions &value, const SshPreferences
     m_forwardX11 = makeSwitch(QStringLiteral("Forward X11 (ssh -Y)"),
                               QStringLiteral("Graphical programs started on the server show on "
                                              "this computer. Needs a local X server (on Windows: "
-                                             "VcXsrv or Xming). Only for servers you trust."),
+                                             "VcXsrv or Xming; on macOS: XQuartz). Only for "
+                                             "servers you trust."),
                               value.forwardX11, defaults.forwardX11);
     m_fileTransfer = new QComboBox(this);
     for (const auto &[choice, label] : sshFileTransferChoices()) {

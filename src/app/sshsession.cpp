@@ -32,6 +32,7 @@
 #include <QHostAddress>
 #include <QLocalSocket>
 #include <QProcess>
+#include <QStandardPaths>
 #include <QTcpSocket>
 #include <QTcpServer>
 #include <QtEndian>
@@ -1546,7 +1547,8 @@ void SshWorker::closeAgentForward(ssh_channel channel)
     }
 }
 
-// The local X server: DISPLAY, or :0 (on Windows, VcXsrv or Xming).
+// The local X server: DISPLAY, or :0 (on Windows, VcXsrv or Xming; on macOS,
+// XQuartz sets DISPLAY to its socket's path, "/private/tmp/…/org.xquartz:0").
 static QString localX11Display()
 {
     const QString display = QString::fromLocal8Bit(qgetenv("DISPLAY")).trimmed();
@@ -1561,7 +1563,13 @@ QPair<QByteArray, int> SshWorker::localX11Cookie()
     const QString display = localX11Display();
     const int screen = display.section(QLatin1Char('.'), 1).toInt();
     QProcess xauth;
+#ifdef Q_OS_MACOS
+    // XQuartz's programs are not in the PATH of programs started from Finder.
+    const QString program = QStandardPaths::findExecutable(QStringLiteral("xauth"), {QStringLiteral("/opt/X11/bin")});
+    xauth.start(program.isEmpty() ? QStringLiteral("xauth") : program, {QStringLiteral("list"), display});
+#else
     xauth.start(QStringLiteral("xauth"), {QStringLiteral("list"), display});
+#endif
     if (xauth.waitForFinished(2000)) {
         for (const auto &line : QString::fromLocal8Bit(xauth.readAllStandardOutput()).split(QLatin1Char('\n'))) {
             const auto fields = line.simplified().split(QLatin1Char(' '));
@@ -1576,7 +1584,8 @@ QPair<QByteArray, int> SshWorker::localX11Cookie()
 }
 
 // Connects new X11 channels to the local X server: its socket in
-// /tmp/.X11-unix for ":N", TCP port 6000+N otherwise (and on Windows).
+// /tmp/.X11-unix for ":N", the path itself for "/path:N" (XQuartz), TCP port
+// 6000+N otherwise (and on Windows).
 void SshWorker::startX11Forwards()
 {
     const QString display = localX11Display();
@@ -1585,16 +1594,18 @@ void SshWorker::startX11Forwards()
     for (ssh_channel channel : std::exchange(m_newX11Channels, {})) {
         QIODevice *socket = nullptr;
 #ifndef _WIN32
-        if (host.isEmpty() || host == QStringLiteral("unix")) {
+        if (host.isEmpty() || host == QStringLiteral("unix") || host.startsWith(QLatin1Char('/'))) {
             auto *local = new QLocalSocket(this);
-            local->connectToServer(QStringLiteral("/tmp/.X11-unix/X%1").arg(number));
+            local->connectToServer(host.startsWith(QLatin1Char('/'))
+                                       ? display.section(QLatin1Char('.'), 0, 0)
+                                       : QStringLiteral("/tmp/.X11-unix/X%1").arg(number));
             if (local->waitForConnected(2000))
                 socket = local;
             else
                 delete local;
         }
 #endif
-        if (!socket) {
+        if (!socket && !host.startsWith(QLatin1Char('/'))) {
             auto *tcp = new QTcpSocket(this);
             tcp->connectToHost(host.isEmpty() || host == QStringLiteral("unix")
                                    ? QStringLiteral("127.0.0.1")

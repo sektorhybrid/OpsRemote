@@ -18,6 +18,10 @@ QString portableHomeFor(const QString &executableFolder)
     // Otherwise: the executable's folder, or its parent when the
     // executable was started directly from inside the combined package.
     QDir directory(executableFolder);
+#ifdef Q_OS_MACOS
+    if (const auto home = bundleHome(executableFolder); !home.isEmpty())
+        return home;
+#endif
     if (directory.exists(QStringLiteral("data")))
         return directory.absolutePath();
     if (directory.cdUp() && directory.exists(QStringLiteral("data")))
