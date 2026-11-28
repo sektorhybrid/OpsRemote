@@ -20,7 +20,16 @@ source "${PROJECT_DIR}/scripts/internal/lib/errors.sh"
 REF="${1:-HEAD}"
 # shellcheck source=lib/version.sh
 source "${PROJECT_DIR}/scripts/internal/lib/version.sh"
-VERSION="$(opsremote_version "${PROJECT_DIR}")"
+
+work="$(mktemp -d)"
+on_exit_remove "${work}"
+# The version and the library pins as REF has them, not as the working
+# folder does: an older tag's archive must hold that release's sources.
+mkdir -p "${work}/ref/packaging/linux" "${work}/ref/packaging/windows"
+for file in CMakeLists.txt packaging/linux/Dockerfile packaging/windows/Dockerfile; do
+    git -C "${PROJECT_DIR}" show "${REF}:${file}" > "${work}/ref/${file}"
+done
+VERSION="$(opsremote_version "${work}/ref")"
 NAME="OpsRemote-${VERSION}-source"
 OUT="${PROJECT_DIR}/dist/${NAME}.tar.xz"
 
@@ -30,20 +39,23 @@ fi
 
 # An ARG value from the Dockerfiles (the same in both when shared).
 arg() {
-    sed -n "s/^ARG $1=//p" "${PROJECT_DIR}"/packaging/*/Dockerfile | awk 'NR == 1'
+    sed -n "s/^ARG $1=//p" "${work}"/ref/packaging/*/Dockerfile | awk 'NR == 1'
 }
 
-work="$(mktemp -d)"
-on_exit_remove "${work}"
 mkdir -p "${work}/${NAME}/upstream"
 
 echo "==> OpsRemote at ${REF}"
 git -C "${PROJECT_DIR}" archive --format=tar --prefix="${NAME}/opsremote/" "${REF}" | tar -C "${work}" -x
 commit="$(git -C "${PROJECT_DIR}" rev-parse "${REF}")"
 
-# Downloads an upstream archive and checks it against the Dockerfile's checksum.
+# Downloads an upstream archive and checks it against the Dockerfile's
+# checksum; a library REF's Dockerfiles do not build (no checksum) is skipped.
 fetch() {
     local url="$1" sha256="$2" file="${work}/${NAME}/upstream/$3"
+    if [[ -z "${sha256}" ]]; then
+        echo "==> ${3}: not built by this release, skipped"
+        return 0
+    fi
     echo "==> ${3}"
     curl -fsSL -o "${file}" "${url}"
     echo "${sha256}  ${file}" | sha256sum -c --quiet -
