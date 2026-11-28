@@ -27,19 +27,21 @@ GPL-3.0-or-later licence as the program.
 The packages also include these libraries, dynamically linked and unmodified,
 except Qt Core on Windows (below).
 They are built from the pinned sources in `packaging/*/Dockerfile`, or taken
-from the AlmaLinux 9 (Linux) and Fedora MinGW (Windows) packages. Every
-package carries the full licence texts in `licenses/<platform>/`.
+from the AlmaLinux 9 (Linux) and Fedora MinGW (Windows) packages; for macOS,
+Qt is built from Qt's own archives and libssh, OpenSSL, libsodium, yaml-cpp
+and libjpeg-turbo come from Homebrew. Every package carries the full licence
+texts in `licenses/<platform>/`.
 
 | Component | Licence | Use |
 |---|---|---|
-| [Qt 6](https://www.qt.io) (Base, SVG, Serial Port, Wayland, image formats) | LGPL-3.0 | User interface. On Windows, `Qt6Core.dll` is **modified** by Thanos Athanasopoulos (2026): Fedora's MinGW Qt base package rebuilt with the patches in [packaging/qt/patches](packaging/qt/patches) (a fix for a fault each time a thread ends; see the patch). On Linux, `libQt6Core` and `libQt6Network` are **modified** the same way: AlmaLinux's Qt base package rebuilt with Qt's published security fixes, listed in [packaging/qt-linux/OPSREMOTE-CHANGES.md](packaging/qt-linux/OPSREMOTE-CHANGES.md). |
+| [Qt 6](https://www.qt.io) (Base, SVG, Serial Port, Wayland, image formats) | LGPL-3.0 | User interface. On Windows, `Qt6Core.dll` is **modified** by Thanos Athanasopoulos (2026): Fedora's MinGW Qt base package rebuilt with the patches in [packaging/qt/patches](packaging/qt/patches) (a fix for a fault each time a thread ends; see the patch). On Linux, `libQt6Core` and `libQt6Network` are **modified** the same way: AlmaLinux's Qt base package rebuilt with Qt's published security fixes, listed in [packaging/qt-linux/OPSREMOTE-CHANGES.md](packaging/qt-linux/OPSREMOTE-CHANGES.md). On macOS, Qt 6.8.5 is built from Qt's archives with the same fixes (one backported to 6.8: [packaging/qt-macos/OPSREMOTE-CHANGES.md](packaging/qt-macos/OPSREMOTE-CHANGES.md)), so `QtCore` and `QtNetwork` are **modified** there too. |
 | [FreeRDP](https://www.freerdp.com) 3.33.1 | Apache-2.0 | Remote desktop (RDP) |
 | [LibVNCServer](https://libvnc.github.io)'s libvncclient 0.9.15, **modified**: three upstream security fixes applied ([packaging/libvncserver](packaging/libvncserver/OPSREMOTE-CHANGES.md)) | GPL-2.0-or-later | VNC |
 | [libssh](https://www.libssh.org) 0.12.2 | LGPL-2.1-or-later | SSH and SFTP |
 | [libfido2](https://developers.yubico.com/libfido2/) (1.17.0 on Windows) | BSD-2-Clause | FIDO2 security keys for SSH |
 | [libcbor](https://github.com/PJK/libcbor) (0.14.1 on Windows) | MIT | Used by libfido2 |
 | [MIT Kerberos](https://web.mit.edu/kerberos/) (Linux) | MIT-style (see `licenses/`) | Kerberos (GSSAPI) logons for SSH |
-| [OpenSSL](https://www.openssl.org) 3 (3.5.9 on Windows, built from the release; Linux: AlmaLinux's) | Apache-2.0 | TLS and cryptography |
+| [OpenSSL](https://www.openssl.org) (3.5.9 on Windows, built from the release; Linux: AlmaLinux's 3; macOS: Homebrew's 4) | Apache-2.0 | TLS and cryptography |
 | [libsodium](https://libsodium.org) | ISC | Credential vault encryption |
 | [yaml-cpp](https://github.com/jbeder/yaml-cpp) | MIT | Settings files |
 | [zstd](https://facebook.github.io/zstd/) 1.5.7 | BSD-3-Clause | Unpacking the program at startup |
@@ -65,6 +67,12 @@ package carries the full licence texts in `licenses/<platform>/`.
 - **Patched Qt (Linux):** AlmaLinux's source package for the Qt version shown
   in `DISTRIBUTION-PACKAGES.txt`, plus the patches in `packaging/qt-linux/patches`,
   rebuilt by `scripts/internal/build-qt-linux.sh`.
+- **Patched Qt (macOS):** Qt's own source archives (versions and checksums in
+  `scripts/internal/build-qt-macos.sh`), plus the patches in
+  `packaging/qt-linux/patches`, replaced by `packaging/qt-macos/patches` where
+  Qt 6.8 needs a backport, built by that script.
+- **Libraries from Homebrew (macOS):** `licenses/macos-<arch>/HOMEBREW-PACKAGES.txt`
+  names each one's version and source archive.
 - **Libraries from distribution packages** (Qt, OpenSSL and the rest): each
   package lists them with their exact source packages in
   `licenses/<platform>/DISTRIBUTION-PACKAGES.txt`. Their sources are published
@@ -72,4 +80,5 @@ package carries the full licence texts in `licenses/<platform>/`.
   offer to provide any of these sources for at least three years.
 - **Replacing libraries:** Qt and the other LGPL libraries are separate shared
   libraries in the package (`lib/` on Linux, next to `OpsRemote.exe` on
-  Windows), so you can replace them with your own builds.
+  Windows, `OpsRemote.app/Contents/Frameworks` on macOS), so you can replace
+  them with your own builds.

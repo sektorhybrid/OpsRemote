@@ -19,6 +19,12 @@ QString problem(Feature feature)
             return QStringLiteral("Local terminals need Windows 10 version 1809 or newer");
 #endif
         return {};
+    case Feature::PkexecElevation:
+#ifdef Q_OS_LINUX
+        return {};
+#else
+        return QStringLiteral("pkexec (polkit) is a Linux program.");
+#endif
     case Feature::LocalFileDrop:
 #if defined(Q_OS_LINUX) || defined(Q_OS_MACOS)
         return {};

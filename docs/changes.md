@@ -2,6 +2,12 @@
 
 Back to the [README](../README.md). Each version's details are in [Features](features.md).
 
+## Next
+
+- **OpsRemote for macOS:** the package now includes `OpsRemote.app`, for macOS 12 and newer (built for Intel Macs). It offers the same sessions and tools; what differs on a Mac is listed under **On macOS** in the features (for example, X11 forwarding needs XQuartz). Keyboard shortcuts use ⌘ as on other Mac programs, while Control in a terminal still sends control keys. OpsRemote is not signed by an Apple developer account, so the first start asks you to confirm: Control-click `OpsRemote.app` → **Open** (see the README).
+- **One package for three systems:** Linux, Windows and macOS are in one folder and share `settings/`: sessions, preferences, the vault and known hosts work on each of them, from a USB stick too. Your sessions and settings are unaffected.
+- **Passwords in the macOS keychain:** on macOS, **Preferences → Security & vault → Password storage** can keep passwords in your login keychain instead of, or besides, the vault. macOS asks once whether OpsRemote may read them; choose **Always Allow**.
+
 ## 0.6.6
 
 - **Save passwords typed at log-on:** when a saved SSH, SFTP, SCP or RDP session (or one of its jump hosts) logs on with a password you typed, the tab now asks **Save the password?**, and keeps it in the session's password store (the vault, the system store, or both). If the saved password was rejected and the typed one worked, it offers to replace it. Before, typed passwords were never saved; only the session window could save one. One-time codes and PINs are never offered. Turn it off in **Preferences → Security & vault → Password storage → Offer to save passwords typed at log-on** (on by default).

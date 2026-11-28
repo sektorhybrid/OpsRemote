@@ -13,6 +13,7 @@ namespace Platform {
 enum class Feature {
     LocalTerminals,         // a pseudo-terminal (Windows: ConPTY, 10 1809 or newer)
     AdministratorTerminals, // local terminals run as administrator or root
+    PkexecElevation,        // root through pkexec (polkit), besides sudo
     LocalFileDrop,          // files dropped on a local terminal go to its program's folder (not Windows)
     LocalScripts,           // saved scripts run in local terminals
     WslSessions,            // Windows Subsystem for Linux

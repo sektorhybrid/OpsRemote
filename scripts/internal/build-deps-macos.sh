@@ -39,7 +39,7 @@ fetch() {
 }
 
 main() {
-    local work freerdp_version libvnc_version patch
+    local work freerdp_version libvnc_version patch stamp
     work="$(mktemp -d)"
     on_exit_remove "${work}"
     export PKG_CONFIG_PATH="${BREW}/opt/openssl@4/lib/pkgconfig:${BREW}/opt/jpeg-turbo/lib/pkgconfig:${PKG_CONFIG_PATH:-}"
@@ -48,6 +48,15 @@ main() {
         -DCMAKE_INSTALL_NAME_DIR="${PREFIX}/lib")
 
     freerdp_version="$(pin FREERDP_VERSION)"
+    libvnc_version="$(pin LIBVNC_VERSION)"
+    # Built before with the same pins and patches: nothing to do (the
+    # package build runs this every time).
+    stamp="${PREFIX}/.built-$(cat "${DOCKERFILE}" "${PROJECT_DIR}"/packaging/libvncserver/patches/*.patch \
+        "${BASH_SOURCE[0]}" | shasum -a 256 | cut -c1-16)"
+    if [[ -f "${stamp}" && -d "${PREFIX}/licenses" ]]; then
+        echo "==> FreeRDP ${freerdp_version}, LibVNCServer ${libvnc_version}: already built"
+        return 0
+    fi
     echo "==> FreeRDP ${freerdp_version}"
     fetch "https://github.com/FreeRDP/FreeRDP/releases/download/${freerdp_version}/freerdp-${freerdp_version}.tar.gz" \
         "$(pin FREERDP_SHA256)" "${work}/freerdp"
@@ -68,7 +77,6 @@ main() {
     cmake --install "${work}/freerdp/build"
     keep_licences "${work}/freerdp" FreeRDP
 
-    libvnc_version="$(pin LIBVNC_VERSION)"
     echo "==> LibVNCServer ${libvnc_version}"
     fetch "https://github.com/LibVNC/libvncserver/archive/refs/tags/LibVNCServer-${libvnc_version}.tar.gz" \
         "$(pin LIBVNC_SHA256)" "${work}/libvnc"
@@ -86,6 +94,8 @@ main() {
     cmake --build "${work}/libvnc/build"
     cmake --install "${work}/libvnc/build"
     keep_licences "${work}/libvnc" libvncserver
+    rm -f "${PREFIX}"/.built-*
+    touch "${stamp}"
     echo "==> Installed in ${PREFIX}"
 }
 
