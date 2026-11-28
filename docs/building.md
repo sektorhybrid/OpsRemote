@@ -5,13 +5,13 @@ Back to the [README](../README.md). Licences: [THIRD_PARTY.md](../THIRD_PARTY.md
 ## What you need
 
 - Linux with **Docker**. The Linux and Windows programs are built in containers, so they run on many Linux distributions and on Windows.
-- For the macOS program: a Mac reachable over SSH with key login, with the Command Line Tools (`xcode-select --install`) and Homebrew's `cmake ninja pkgconf openssl@4 jpeg-turbo libssh libsodium yaml-cpp`. Put its `user@host` in `scripts/macos-host.local` (not part of the repository). Without a Mac, `OPSREMOTE_SKIP_MACOS=<reason>` builds the package without macOS.
+- For the macOS (Intel) program: an Intel Mac reachable over SSH with key login, with the Command Line Tools (`xcode-select --install`) and Homebrew's `cmake ninja pkgconf openssl@4 jpeg-turbo libssh libsodium yaml-cpp`. Put its `user@host` in `scripts/macos-host.local` (not part of the repository). Without a Mac, `OPSREMOTE_SKIP_MACOS=<reason>` builds the package without macOS.
 - For a quick local build only: CMake 3.21+, a C++20 compiler, Qt 6 Widgets (6.4+), yaml-cpp, libsodium and libssh 0.12+.
 
 ## Build
 
 ```sh
-./scripts/build-and-run.sh package-all         # Linux, Windows and macOS, into dist/OpsRemote/
+./scripts/build-and-run.sh package-all         # Linux, Windows and macOS (Intel), into dist/OpsRemote/
 ./scripts/build-and-run.sh package-macos       # only the macOS program, built on the Mac
 ./scripts/build-and-run.sh run-package         # start the Linux version
 ./scripts/build-and-run.sh dev-build-and-run   # a quick local build in build/dev (not portable)
@@ -22,7 +22,7 @@ Back to the [README](../README.md). Licences: [THIRD_PARTY.md](../THIRD_PARTY.md
 The result, `dist/OpsRemote/`, is one folder with the three programs and one shared `settings/` folder. It runs on:
 - 64-bit Linux with glibc 2.34 or newer: RHEL, Alma and Rocky 9, Ubuntu 22.04+, Debian 12+, and current Fedora and Arch;
 - 64-bit Windows 10 (1809) or 11;
-- macOS 12 or newer (built for Intel Macs).
+- macOS (Intel) 12 or newer: built for Macs with an Intel processor, on an Intel Mac.
 
 On the Mac, the package build copies this source to `~/opsremote`, builds Qt and the libraries once (`scripts/internal/build-qt-macos.sh`, about an hour; `build-deps-macos.sh`; both skip what is already built), then the program and `OpsRemote.app` (`make-bundle-macos.sh`: its own copies of every library, signed), and fetches it. The app is signed ad hoc, or with a certificate of your own made by `scripts/internal/make-signing-cert-macos.sh` (no Apple account needed), so that macOS keeps the permissions you give it from one build to the next.
 

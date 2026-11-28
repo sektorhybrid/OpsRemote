@@ -27,7 +27,7 @@ GPL-3.0-or-later licence as the program.
 The packages also include these libraries, dynamically linked and unmodified,
 except Qt Core on Windows (below).
 They are built from the pinned sources in `packaging/*/Dockerfile`, or taken
-from the AlmaLinux 9 (Linux) and Fedora MinGW (Windows) packages; for macOS,
+from the AlmaLinux 9 (Linux) and Fedora MinGW (Windows) packages; for macOS (Intel),
 Qt is built from Qt's own archives and libssh, OpenSSL, libsodium, yaml-cpp
 and libjpeg-turbo come from Homebrew. Every package carries the full licence
 texts in `licenses/<platform>/`.

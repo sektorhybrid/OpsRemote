@@ -161,12 +161,12 @@ if [[ " ${platforms[*]} " == *" windows "* ]]; then
 fi
 
 sed 's/$/\r/' > "${PACKAGE}/README.txt" <<EOF
-OpsRemote for Linux, Windows and macOS (x86_64)
+OpsRemote for Linux, Windows and macOS (Intel), all x86_64
 
 Start it from this folder, without installation or administrator rights:
   Linux:    OpsRemote
   Windows:  OpsRemote.exe
-  macOS:    OpsRemote.app
+  macOS:    OpsRemote.app (Intel)
 (The scripts in the legacy folder do the same on Linux and Windows; they are
 kept as fallbacks.)
 
@@ -198,8 +198,8 @@ It comes with ABSOLUTELY NO WARRANTY, to the extent permitted by law.
 Included: ${platforms[*]}
   Linux:    glibc 2.34 or newer, an X11 or Wayland desktop
   Windows:  64-bit Windows 10 version 1809 or newer, or Windows 11
-  macOS:    macOS 12 or newer, built for Intel Macs (Apple silicon Macs
-            should run it through Rosetta 2; not tested yet)
+  macOS:    macOS 12 or newer on a Mac with an Intel processor (Apple
+            silicon only through Rosetta 2, not tested yet)
 EOF
 
 # Where the source of everything in this package is (GPLv3 section 6).

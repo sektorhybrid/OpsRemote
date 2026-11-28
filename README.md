@@ -1,13 +1,35 @@
 # OpsRemote
 
-A portable terminal and remote-access workspace for Linux, Windows and macOS. Local terminals, SSH with file transfer, remote desktop (RDP), VNC, tunnels and network tools in one program, run straight from a folder or a USB stick. There is nothing to install and no administrator rights are needed.
+**Your whole remote-access toolkit in one portable folder, for Linux, Windows and macOS (Intel).**
 
-Free software under the [GNU GPL, version 3 or later](LICENSE).
-Created by Thanos Athanasopoulos ([@sektorhybrid](https://github.com/sektorhybrid)).  
-
-I started OpsRemote nearly eight years ago to put my own ideas for remote-access tools into practice and bring together features I needed in my daily work as an engineer. Its design reflects that experience, with room to rethink familiar workflows and explore less conventional approaches where they make everyday tasks easier. Development progressed around limited spare time and the challenges of building a secure and portable application with a flexible interface, custom remote sessions and integrated file transfer. More recently, substantial development and refactoring have been carried out with assistance from Claude and Codex, guided by that original requirements.
+[![Platforms: Linux, Windows, macOS (Intel)](https://img.shields.io/badge/platforms-Linux%20%7C%20Windows%20%7C%20macOS%20(Intel)-informational)](#download)
+[![Latest release](https://img.shields.io/github/v/release/sektorhybrid/OpsRemote?include_prereleases&label=release)](https://github.com/sektorhybrid/OpsRemote/releases)
+[![Licence: GPL-3.0-or-later](https://img.shields.io/badge/licence-GPL--3.0--or--later-blue)](LICENSE)
 
 ![OpsRemote in WhiteSur Dark: session tree with status dots and an SSH terminal running htop](docs/screenshots/00-main-ssh-dark.png)
+
+## What is OpsRemote?
+
+OpsRemote puts local terminals, SSH with file transfer, remote desktop (RDP), VNC, SSH tunnels and network tools into one window. It runs straight from a folder or a USB stick: nothing to install, no administrator rights. One download holds the programs for **Linux, Windows and macOS (Intel)**, side by side, sharing one `settings/` folder: plug the same stick into a Linux laptop, a Windows workstation or an Intel Mac, and your sessions, preferences and encrypted passwords are already there.
+
+- **One package, three systems.** Linux, Windows and macOS (Intel) in one folder; a session saved on one system opens on the others.
+- **Everything in tabs.** SSH, SFTP, FTP, RDP, VNC, Telnet, serial, containers and local shells open next to each other and split into panes, with a files panel for the server you are on.
+- **Your passwords stay yours.** An encrypted vault that travels with the folder (Argon2id + XChaCha20-Poly1305), or the system's own store: Windows Credential Manager, the macOS keychain or the Linux keyring.
+- **Native and open.** A fast Qt program, not a web page in a window. Free software under the GPL, and every release ships its complete source.
+
+## Download
+
+Download the package from the [releases](https://github.com/sektorhybrid/OpsRemote/releases): one archive for all three systems. Extract it anywhere you can write, such as a folder of your own or a USB stick (exFAT, the usual format for a stick shared by Windows and Mac, works), then start the program for your system:
+
+| System | Start | Needs |
+|---|---|---|
+| **Linux** | `OpsRemote` | 64-bit, glibc 2.34 or newer (RHEL/Alma/Rocky 9, Ubuntu 22.04+, Debian 12+, current Fedora and Arch), an X11 or Wayland desktop |
+| **Windows** | `OpsRemote.exe` | 64-bit Windows 10 (1809) or 11 |
+| **macOS (Intel)** | `OpsRemote.app` | macOS 12 or newer on a Mac with an Intel processor. Apple silicon (M1 and later) is not supported yet: it may run through Rosetta 2, untested. |
+
+**First start on macOS:** OpsRemote is not signed by an Apple developer account, so macOS says it cannot check it. Control-click `OpsRemote.app`, choose **Open**, then **Open** again (macOS 14 and newer: **System Settings → Privacy & Security → Open Anyway**). Keep the folder somewhere macOS does not ask about, such as `~/Applications/OpsRemote` or a USB stick, rather than Desktop, Documents or Downloads.
+
+On Linux and Windows, the first start of each version unpacks the program, which takes a few seconds. Your sessions, preferences and vault stay in the package's `settings/` folder, shared by all three systems.
 
 ## Features
 
@@ -21,9 +43,9 @@ I started OpsRemote nearly eight years ago to put my own ideas for remote-access
 - **Tools:** run a command or a saved script on many hosts, multi-exec and broadcast, recordings, SSH key and Kubernetes credential managers, local TFTP and HTTP servers. The network tools cover ping, traceroute, port scan, iperf3 bandwidth, downloads and HTTP requests.
 - **Secure passwords:** an encrypted, portable vault (Argon2id + XChaCha20-Poly1305) or the system credential store.
 - **Looks:** ready-made themes (light, dark, macOS-like WhiteSur and Mojave, Nord, Dracula and more), 89 terminal colour schemes and 15 icon themes. You can save looks of your own.
-- **Portable:** Linux, Windows and macOS in one folder, sharing the same `settings/`.
+- **Portable:** Linux, Windows and macOS (Intel) in one folder, sharing the same `settings/`.
 
-The full list is in **[docs/features.md](docs/features.md)**.
+The full list, with what differs per system, is in **[docs/features.md](docs/features.md)**.
 
 ## Screenshots
 
@@ -34,16 +56,6 @@ The full list is in **[docs/features.md](docs/features.md)**.
 | ![Network tools](docs/screenshots/06-network-tools-light.png) Network tools: iperf3 bandwidth test | ![Main window](docs/screenshots/01-main-ssh-light.png) WhiteSur: session tree with status dots and htop |
 | ![SSH tunnels](docs/screenshots/08-tunnels-dark.png) SSH tunnels | ![Terminal appearance](docs/screenshots/09-terminal-appearance-dark.png) Terminal colours and font |
 | ![Connections](docs/screenshots/10-connections-dark.png) Preferences → Connections | ![Dark theme with Files pane](docs/screenshots/07-main-files-dark.png) WhiteSur Dark: Files pane and htop |
-
-## Getting started
-
-Download the package from the [releases](https://github.com/sektorhybrid/OpsRemote/releases), extract it anywhere, and start:
-
-- **Linux:** `OpsRemote`. Needs glibc 2.34 or newer (RHEL/Alma/Rocky 9, Ubuntu 22.04+, Debian 12+, current Fedora and Arch) and an X11 or Wayland desktop.
-- **Windows:** `OpsRemote.exe`. Needs 64-bit Windows 10 (1809) or 11.
-- **macOS:** `OpsRemote.app`. Needs macOS 12 or newer; built for Intel Macs (Apple silicon Macs should run it through Rosetta 2, not tested yet). OpsRemote is not signed by an Apple developer account, so the first start says macOS cannot check it: Control-click `OpsRemote.app`, choose **Open**, then **Open** again (macOS 14 and newer: **System Settings → Privacy & Security → Open Anyway**). Keep the folder somewhere macOS does not ask about, such as a folder of your own (`~/Applications/OpsRemote`) or a USB stick, rather than Desktop, Documents or Downloads.
-
-On Linux and Windows, the first start of each version unpacks the program, which takes a few seconds. Your sessions, preferences and vault stay in the package's `settings/` folder, shared by all three systems.
 
 ## Documentation
 
@@ -60,3 +72,7 @@ On Linux and Windows, the first start of each version unpacks the program, which
 OpsRemote is © 2026 Thanos Athanasopoulos and is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, either version 3 of the License or (at your option) any later version. It comes with ABSOLUTELY NO WARRANTY, to the extent permitted by law. See [LICENSE](LICENSE).
 
 It includes and bundles third-party components under their own compatible licences, including modified copies of QTermWidget and Kvantum. See [THIRD_PARTY.md](THIRD_PARTY.md). Release packages carry every component's licence text in `licenses/`, and `SOURCES.txt` says where the source of everything in them is.
+
+---
+
+[@sektorhybrid](https://github.com/sektorhybrid) with development assistance from Claude and Codex.
