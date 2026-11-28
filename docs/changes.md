@@ -2,7 +2,7 @@
 
 Back to the [README](../README.md). Each version's details are in [Features](features.md).
 
-## Next
+## 0.6.6
 
 - **Save passwords typed at log-on:** when a saved SSH, SFTP, SCP or RDP session (or one of its jump hosts) logs on with a password you typed, the tab now asks **Save the password?**, and keeps it in the session's password store (the vault, the system store, or both). If the saved password was rejected and the typed one worked, it offers to replace it. Before, typed passwords were never saved; only the session window could save one. One-time codes and PINs are never offered. Turn it off in **Preferences → Security & vault → Password storage → Offer to save passwords typed at log-on** (on by default).
 - **Password prompt on more SSH servers:** servers that offer "keyboard-interactive" log-on without anything behind it (no PAM) refused it at once, and OpsRemote counted that as three wrong passwords and gave up before asking. It now goes on to the password prompt.
