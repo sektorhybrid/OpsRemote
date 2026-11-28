@@ -2,10 +2,10 @@
 # SPDX-FileCopyrightText: 2026 Thanos Athanasopoulos
 cmake_minimum_required(VERSION 3.21)
 
-project(OpsRemote VERSION 0.6.6 LANGUAGES CXX)
+project(OpsRemote VERSION 0.7.0 LANGUAGES CXX)
 # A pre-release label ("beta.1", "rc.1"; empty for a release): the version
 # is then 0.6.6-beta.1 (About page, archive names, tag v0.6.6-beta.1).
-set(OPSREMOTE_VERSION_LABEL "")
+set(OPSREMOTE_VERSION_LABEL "rc.1")
 if(OPSREMOTE_VERSION_LABEL)
     set(OPSREMOTE_FULL_VERSION "${PROJECT_VERSION}-${OPSREMOTE_VERSION_LABEL}")
 else()
