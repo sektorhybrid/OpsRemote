@@ -101,7 +101,10 @@ from_source_package() {
     # reported, and the package's information is written instead.
     if (cd "${work}" && HOME="${work}" dnf -q download --source "${source%.src.rpm}" \
             </dev/null >"${work}/download.log" 2>&1); then
-        (cd "${work}" && rpm2cpio ./*.src.rpm | cpio -idm --quiet)
+        # Through a file, not a pipe: cpio stops reading at the archive's end,
+        # and rpm2cpio, still writing, then fails with SIGPIPE (exit 141).
+        (cd "${work}" && rpm2cpio ./*.src.rpm > source.cpio && cpio -idm --quiet < source.cpio \
+            && rm source.cpio)
         mkdir -p "${work}/unpacked"
         for archive in "${work}"/*; do
             # Source archives only, not their signatures (.asc, .sig).
