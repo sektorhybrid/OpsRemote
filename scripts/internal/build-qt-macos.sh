@@ -10,6 +10,9 @@
 # packaging/qt-linux/patches (packaging/qt-macos/patches: backports of them). Homebrew's Qt
 # builds every module from source on Intel Macs, and the .app needs a Qt of
 # its own anyway. No ICU: Qt's own text code, as the bundle carries no ICU.
+# Plain libraries, not frameworks: a framework is held together by symlinks,
+# which FAT32 and exFAT USB sticks cannot store and Windows does not unpack,
+# and the .app travels in the package shared with Windows and Linux.
 # Run on the Mac; needs Homebrew's cmake, ninja, pkgconf.
 set -euo pipefail
 
@@ -18,6 +21,8 @@ PROJECT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
 source "${PROJECT_DIR}/scripts/internal/lib/errors.sh"
 PREFIX="${1:-${HOME}/opsremote-qt}"
 QT_VERSION=6.8.5
+# Part of the built-module markers: a prefix built another way is rebuilt.
+BUILD_KIND=dylib
 # SHA-256 of the archives, pinned when checked against Qt's md5sums.txt
 # (Qt publishes no SHA-256 for its delayed open-source LTS releases).
 MODULES=(
@@ -32,11 +37,19 @@ main() {
     # The real path: Qt refuses build folders behind symlinks (/var is one).
     work="$(cd "$(mktemp -d)" && pwd -P)"
     on_exit_remove "${work}"
+    # Frameworks from an earlier build would be found before the new
+    # libraries: such a prefix is started again.
+    if compgen -G "${PREFIX}/lib/Qt*.framework" > /dev/null \
+        && [[ ! -f "${PREFIX}/.built-qtbase-${QT_VERSION}-${BUILD_KIND}" ]]; then
+        echo "==> ${PREFIX} holds a framework build of Qt: moved to ${PREFIX}.frameworks"
+        rm -rf "${PREFIX}.frameworks"
+        mv "${PREFIX}" "${PREFIX}.frameworks"
+    fi
     for entry in "${MODULES[@]}"; do
         module="${entry%% *}" sha="${entry#* }"
         # A module built before (same version) is kept: rerunning after a
         # failure goes on from there.
-        if [[ -f "${PREFIX}/.built-${module}-${QT_VERSION}" && -d "${PREFIX}/licenses/qt-${module}" ]]; then
+        if [[ -f "${PREFIX}/.built-${module}-${QT_VERSION}-${BUILD_KIND}" && -d "${PREFIX}/licenses/qt-${module}" ]]; then
             echo "==> ${module} ${QT_VERSION}: already built"
             continue
         fi
@@ -50,7 +63,7 @@ main() {
         # module built before they were kept).
         mkdir -p "${PREFIX}/licenses/qt-${module}"
         cp "${source}"/LICENSES/* "${PREFIX}/licenses/qt-${module}/"
-        if [[ -f "${PREFIX}/.built-${module}-${QT_VERSION}" ]]; then
+        if [[ -f "${PREFIX}/.built-${module}-${QT_VERSION}-${BUILD_KIND}" ]]; then
             echo "    already built: licence texts kept"
             rm -rf "${source}" "${source}.tar.xz"
             continue
@@ -70,7 +83,7 @@ main() {
         case "${module}" in
             qtbase)
                 options=(-DCMAKE_INSTALL_PREFIX="${PREFIX}" -DFEATURE_icu=OFF -DFEATURE_sql=OFF
-                    -DFEATURE_dbus=OFF) ;;
+                    -DFEATURE_dbus=OFF -DFEATURE_framework=OFF) ;;
             qttools)
                 options=(-DFEATURE_assistant=OFF -DFEATURE_designer=OFF -DFEATURE_distancefieldgenerator=OFF
                     -DFEATURE_pixeltool=OFF -DFEATURE_qtdiag=OFF -DFEATURE_qtplugininfo=OFF
@@ -86,7 +99,7 @@ main() {
             ${options[@]+"${options[@]}"}
         cmake --build "${source}/build"
         cmake --install "${source}/build"
-        touch "${PREFIX}/.built-${module}-${QT_VERSION}"
+        touch "${PREFIX}/.built-${module}-${QT_VERSION}-${BUILD_KIND}"
         rm -rf "${source}" "${source}.tar.xz"
     done
     echo "==> Installed in ${PREFIX}"

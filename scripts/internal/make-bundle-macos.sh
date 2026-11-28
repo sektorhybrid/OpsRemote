@@ -79,6 +79,12 @@ EOF
     echo "    signing: ${identity/#-/ad hoc}"
     codesign --force --deep --sign "${identity}" "${app}"
     codesign --verify --deep --strict "${app}"
+    # No symlinks: FAT32 and exFAT sticks cannot store them, Windows does not
+    # unpack them, and the package is shared with both.
+    if find "${app}" -type l | grep .; then
+        echo "The links above would break the app on a USB stick or after unpacking on Windows." >&2
+        return 1
+    fi
     # Nothing may still load from this Mac's build folders.
     if otool -L "${app}/Contents/MacOS/OpsRemote" "${app}"/Contents/Frameworks/*.dylib \
         | grep -E "^[[:space:]]+(${HOME}|/usr/local/|/opt/homebrew/)"; then
