@@ -19,11 +19,17 @@ QString problem(Feature feature)
             return QStringLiteral("Local terminals need Windows 10 version 1809 or newer");
 #endif
         return {};
-    case Feature::LocalFileDrop:
+    case Feature::PkexecElevation:
 #ifdef Q_OS_LINUX
         return {};
 #else
-        return QStringLiteral("The folder of a local terminal is known only on Linux.");
+        return QStringLiteral("pkexec (polkit) is a Linux program.");
+#endif
+    case Feature::LocalFileDrop:
+#if defined(Q_OS_LINUX) || defined(Q_OS_MACOS)
+        return {};
+#else
+        return QStringLiteral("The folder of a local terminal is known only on Linux and macOS.");
 #endif
     case Feature::LocalScripts:
 #ifdef Q_OS_WIN

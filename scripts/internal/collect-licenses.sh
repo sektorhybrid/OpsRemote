@@ -9,9 +9,12 @@
 #   - libraries built from source in the image: /opt/licenses/<name>/;
 #   - the bundled QTermWidget.
 # The icon themes and colour schemes carry their own licence files in data/.
-# Runs inside the Docker build images.
+# Runs inside the Docker build images; for macOS on the Mac, where libraries
+# come from Homebrew (each formula's licence files) and from the prefixes
+# that build-qt-macos.sh and build-deps-macos.sh filled (<prefix>/licenses/).
 #
 #   collect-licenses.sh <bundle folder> <linux|windows> [sysroot]
+#   collect-licenses.sh <bundle folder> macos <prefix>...
 set -euo pipefail
 
 BUNDLE="$1"
@@ -21,7 +24,10 @@ PROJECT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
 # shellcheck source=lib/errors.sh
 source "${PROJECT_DIR}/scripts/internal/lib/errors.sh"
 OUT="${BUNDLE}/licenses"
-DISTRIBUTION="$( . /etc/os-release && echo "${PRETTY_NAME:-}")"
+DISTRIBUTION=""
+if [[ -f /etc/os-release ]]; then
+    DISTRIBUTION="$( . /etc/os-release && echo "${PRETTY_NAME:-}")"
+fi
 
 rm -rf "${OUT}"
 mkdir -p "${OUT}"
@@ -160,15 +166,63 @@ source_of() {
     return 0
 }
 
-while IFS= read -r -d '' file; do
-    relative="${file#"${BUNDLE}/"}"
-    source="$(source_of "${relative}")"
-    [[ -n "${source}" ]] || continue
-    package="$(owner_of "${source}")"
-    if [[ -n "${package}" ]]; then
-        copy_package "${package}"
+# The Homebrew formula a bundled library came from: its licence files, and
+# its version and source for HOMEBREW-PACKAGES.txt.
+copy_formula() {
+    local name="$1" library formula folder file
+    for library in "$(brew --prefix)"/opt/*/lib/"${name}"; do
+        [[ -e "${library}" ]] || continue
+        folder="${library%/lib/*}"
+        formula="${folder##*/}"
+        [[ -d "${OUT}/${formula}" ]] && return 0
+        mkdir -p "${OUT}/${formula}"
+        for file in "${folder}"/*; do
+            case "$(basename "${file}" | tr '[:upper:]' '[:lower:]')" in
+                *licen[cs]e* | copying* | notice* | copyright*) cp "${file}" "${OUT}/${formula}/" ;;
+            esac
+        done
+        brew info --json=v2 "${formula}" | python3 -c 'import json, sys
+f = json.load(sys.stdin)["formulae"][0]
+installed = f["installed"][0]["version"]
+# The formula names only its current version'"'"'s archive.
+source = f["urls"]["stable"]["url"] if installed.split("_")[0] == f["versions"]["stable"] else "%s (version %s)" % (f["homepage"], installed.split("_")[0])
+print("%s %s  (licence: %s; source: %s)" % (f["full_name"], installed, f["license"], source))' \
+            >> "${OUT}/.homebrew"
+        return 0
+    done
+}
+
+if [[ "${PLATFORM}" == macos ]]; then
+    while IFS= read -r -d '' file; do
+        copy_formula "$(basename "${file}")"
+    done < <(find "${BUNDLE}" -name '*.dylib' -print0)
+    # Built from source (Qt, FreeRDP, libvncserver).
+    for folder in "${@:3}"; do
+        if [[ ! -d "${folder}/licenses" ]]; then
+            echo "No licence texts in ${folder}/licenses: rerun the build script that filled ${folder}." >&2
+            exit 1
+        fi
+        cp -R "${folder}/licenses/." "${OUT}/"
+    done
+    if [[ -f "${OUT}/.homebrew" ]]; then
+        {
+            echo "Libraries in this package taken from Homebrew, with their sources:"
+            echo
+            sort -u "${OUT}/.homebrew"
+        } > "${OUT}/HOMEBREW-PACKAGES.txt"
+        rm -f "${OUT}/.homebrew"
     fi
-done < <(find "${BUNDLE}" -type f \( -name '*.so*' -o -iname '*.dll' \) -print0)
+else
+    while IFS= read -r -d '' file; do
+        relative="${file#"${BUNDLE}/"}"
+        source="$(source_of "${relative}")"
+        [[ -n "${source}" ]] || continue
+        package="$(owner_of "${source}")"
+        if [[ -n "${package}" ]]; then
+            copy_package "${package}"
+        fi
+    done < <(find "${BUNDLE}" -type f \( -name '*.so*' -o -iname '*.dll' \) -print0)
+fi
 
 # Built from source in the image (FreeRDP, libvncserver, zstd, and on
 # Windows OpenSSL, libssh and utf8proc).

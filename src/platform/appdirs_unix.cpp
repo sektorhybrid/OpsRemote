@@ -6,6 +6,11 @@
 #include <QFile>
 #include <QFileInfo>
 
+#ifdef Q_OS_MACOS
+#include <climits>
+#include <mach-o/dyld.h>
+#endif
+
 #include <cerrno>
 #include <cstdio>
 #include <cstring>
@@ -14,6 +19,12 @@ QString portableHomeBeforeStart()
 {
 #ifdef Q_OS_LINUX
     return portableHomeFor(QFileInfo(QStringLiteral("/proc/self/exe")).canonicalFilePath().section(QLatin1Char('/'), 0, -2));
+#elif defined(Q_OS_MACOS)
+    char path[PATH_MAX];
+    uint32_t size = sizeof path;
+    if (_NSGetExecutablePath(path, &size) == 0)
+        return portableHomeFor(QFileInfo(QFile::decodeName(path)).canonicalPath());
+    return portableHomeFor(QString());
 #else
     return portableHomeFor(QString());
 #endif

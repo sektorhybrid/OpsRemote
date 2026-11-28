@@ -306,7 +306,10 @@ TerminalPage *MainWindow::administratorTerminal(const LocalSessionOptions &optio
         connection = new ElevatedConsoleConnection(shell.program, shell.arguments, *label, start);
     return new TerminalPage(connection, appearance, m_sessionTabs);
 #else
-    const auto method = options.elevation.isEmpty() ? m_localShell.linuxElevation : options.elevation;
+    auto method = options.elevation.isEmpty() ? m_localShell.linuxElevation : options.elevation;
+    // pkexec chosen on Linux, in settings shared with this system.
+    if (!Platform::has(Platform::Feature::PkexecElevation))
+        method = QStringLiteral("sudo");
     const auto elevator = QStandardPaths::findExecutable(method);
     if (elevator.isEmpty()) {
         QMessageBox::information(this, QStringLiteral("Administrator Terminal"),

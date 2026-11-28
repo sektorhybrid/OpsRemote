@@ -612,8 +612,11 @@ QList<QPair<QString, QString>> elevationChoices()
     return {{QStringLiteral("sudo"), QStringLiteral("Windows sudo when it is turned on, else OpsRemote's helper")},
             {QStringLiteral("helper"), QStringLiteral("OpsRemote's elevated helper (UAC)")}};
 #else
-    return {{QStringLiteral("sudo"), QStringLiteral("sudo (asks for the password in the terminal)")},
-            {QStringLiteral("pkexec"), QStringLiteral("pkexec (asks in a system window)")}};
+    QList<QPair<QString, QString>> choices{
+        {QStringLiteral("sudo"), QStringLiteral("sudo (asks for the password in the terminal)")}};
+    if (Platform::has(Platform::Feature::PkexecElevation))
+        choices.append({QStringLiteral("pkexec"), QStringLiteral("pkexec (asks in a system window)")});
+    return choices;
 #endif
 }
 

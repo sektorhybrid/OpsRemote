@@ -1,0 +1,92 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Thanos Athanasopoulos
+# Makes the macOS bundle from a Mac build: OUT/OpsRemote.app (the program
+# with its own Qt, FreeRDP, LibVNCServer and Homebrew libraries, signed),
+# OUT/data and OUT/licenses. make-package.sh puts it into the combined
+# package (make-bundle-macos-remote.sh fetches it); a folder like OUT runs
+# on its own too: settings/ is made beside the .app at the first start,
+# outside it so its signature stays valid. Run on the Mac:
+#   make-bundle-macos.sh [BUILD_DIR] [OUT] (default build/mac, dist/mac/OpsRemote)
+set -euo pipefail
+
+PROJECT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
+# shellcheck source=lib/errors.sh
+source "${PROJECT_DIR}/scripts/internal/lib/errors.sh"
+# shellcheck source=lib/version.sh
+source "${PROJECT_DIR}/scripts/internal/lib/version.sh"
+BUILD_DIR="${1:-${PROJECT_DIR}/build/mac}"
+OUT="${2:-${PROJECT_DIR}/dist/mac/OpsRemote}"
+QT_PREFIX="${QT_PREFIX:-${HOME}/opsremote-qt}"
+DEPS_PREFIX="${DEPS_PREFIX:-${HOME}/opsremote-deps}"
+
+# The Dock and Finder icon, from the program's PNG.
+make_icon() {
+    local png="$1" icns="$2" set size
+    set="$(mktemp -d)/OpsRemote.iconset"
+    mkdir -p "${set}"
+    for size in 16 32 128 256 512; do
+        sips -z "${size}" "${size}" "${png}" --out "${set}/icon_${size}x${size}.png" >/dev/null
+        sips -z "$((size * 2))" "$((size * 2))" "${png}" --out "${set}/icon_${size}x${size}@2x.png" >/dev/null
+    done
+    iconutil -c icns "${set}" -o "${icns}"
+    rm -rf "${set%/*}"
+}
+
+main() {
+    local app="${OUT}/OpsRemote.app" version
+    version="$(opsremote_version "${PROJECT_DIR}")"
+    rm -rf "${OUT}"
+    mkdir -p "${app}/Contents/MacOS" "${app}/Contents/Resources" "${OUT}/data"
+    cp "${BUILD_DIR}/opsremote" "${app}/Contents/MacOS/OpsRemote"
+    cp -R "${BUILD_DIR}/data/qtermwidget" "${BUILD_DIR}/data/color-schemes" "${BUILD_DIR}/data/icons" \
+        "${BUILD_DIR}/data/Kvantum" "${BUILD_DIR}/data/opsremote.png" "${OUT}/data/"
+    make_icon "${BUILD_DIR}/data/opsremote.png" "${app}/Contents/Resources/OpsRemote.icns"
+    cat > "${app}/Contents/Info.plist" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleExecutable</key><string>OpsRemote</string>
+    <key>CFBundleIdentifier</key><string>io.github.sektorhybrid.OpsRemote</string>
+    <key>CFBundleName</key><string>OpsRemote</string>
+    <key>CFBundleIconFile</key><string>OpsRemote</string>
+    <key>CFBundlePackageType</key><string>APPL</string>
+    <key>CFBundleShortVersionString</key><string>${version%%-*}</string>
+    <key>CFBundleVersion</key><string>${version%%-*}</string>
+    <key>LSMinimumSystemVersion</key><string>12.0</string>
+    <key>NSHighResolutionCapable</key><true/>
+    <key>NSPrincipalClass</key><string>NSApplication</string>
+</dict>
+</plist>
+EOF
+    # Qt and every library the program links (QTermWidget by @rpath, the
+    # others by their install paths) into Contents/Frameworks, rewritten to
+    # load from there; then signed (Apple Silicon refuses unsigned code, and
+    # the keychain and privacy settings remember a signed app). The
+    # offscreen platform too, for the test hooks (pictures, checks).
+    mkdir -p "${app}/Contents/PlugIns/platforms"
+    cp "${QT_PREFIX}/plugins/platforms/libqoffscreen.dylib" "${app}/Contents/PlugIns/platforms/"
+    "${QT_PREFIX}/bin/macdeployqt" "${app}" -always-overwrite \
+        -libpath="${BUILD_DIR}/third_party/qtermwidget" -libpath="${DEPS_PREFIX}/lib"
+    # With make-signing-cert-macos.sh's certificate, every build keeps one
+    # identity; otherwise ad hoc (a new identity for each build).
+    local identity=- keychain="${HOME}/Library/Keychains/opsremote-signing.keychain-db"
+    if [[ -f "${keychain}" && -f "${HOME}/.opsremote-signing-pass" ]]; then
+        security unlock-keychain -p "$(cat "${HOME}/.opsremote-signing-pass")" "${keychain}"
+        identity="OpsRemote Local Signing"
+    fi
+    echo "    signing: ${identity/#-/ad hoc}"
+    codesign --force --deep --sign "${identity}" "${app}"
+    codesign --verify --deep --strict "${app}"
+    # Nothing may still load from this Mac's build folders.
+    if otool -L "${app}/Contents/MacOS/OpsRemote" "${app}"/Contents/Frameworks/*.dylib \
+        | grep -E "^[[:space:]]+(${HOME}|/usr/local/|/opt/homebrew/)"; then
+        echo "Libraries above still load from outside the bundle." >&2
+        return 1
+    fi
+    "${PROJECT_DIR}/scripts/internal/collect-licenses.sh" "${OUT}" macos "${QT_PREFIX}" "${DEPS_PREFIX}"
+    echo "==> ${OUT} ($(du -sh "${OUT}" | cut -f1))"
+}
+
+main "$@"

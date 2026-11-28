@@ -211,6 +211,10 @@ XServerProgram findXServer(const QString &choice)
     found.problem = QStringLiteral(
         "XDMCP shows the login screen in an X server, which Windows does not have. Install VcXsrv "
         "(free, sourceforge.net/projects/vcxsrv) or Xming, or choose another X server program.");
+#elif defined(Q_OS_MACOS)
+    found.problem = QStringLiteral(
+        "XDMCP shows the login screen in a nested X server (Xephyr or Xnest), which XQuartz does not "
+        "include. Choose another X server program, or use VNC or RDP to reach this host.");
 #else
     found.problem = QStringLiteral(
         "XDMCP shows the login screen in a nested X server: install Xephyr (the \"xserver-xephyr\" or "

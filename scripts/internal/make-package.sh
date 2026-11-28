@@ -1,16 +1,20 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 Thanos Athanasopoulos
-# Assembles the combined Linux + Windows package, dist/OpsRemote/, from
-# the single-platform bundles built by make-bundle-docker.sh and
-# make-bundle-windows-docker.sh. Both platforms share one settings/ folder,
-# so the same sessions, vault, and preferences work on either OS.
+# Assembles the combined Linux + Windows + macOS package, dist/OpsRemote/,
+# from the single-platform bundles built by make-bundle-docker.sh,
+# make-bundle-windows-docker.sh and make-bundle-macos-remote.sh. All share
+# one settings/ folder, so the same sessions, vault, and preferences work on
+# each OS.
 #
 # Each platform's program is stored as compressed/<platform>.tar.zst plus
 # compressed/<platform>.id (part of the archive's hash). The launchers
 # (OpsRemote, OpsRemote.exe; the scripts in legacy/ are fallbacks) extract it
 # once into runtime/<platform>-<id>/ and reuse that copy until the archive
-# changes; settings/ and data/ always stay outside. --uncompressed keeps
+# changes; settings/ and data/ always stay outside. macOS's OpsRemote.app is
+# stored as it is (macOS checks an app's signature where it lies, and runs it
+# from Finder without a launcher); the folder holding it is its home.
+# --uncompressed keeps
 # plain <platform>/ folders instead (quicker while developing); the launchers
 # handle both layouts.
 set -euo pipefail
@@ -25,6 +29,7 @@ PACKAGE_NAME="OpsRemote"
 PACKAGE="${DIST_DIR}/${PACKAGE_NAME}"
 LINUX_BUNDLE="${STAGE_DIR}/OpsRemote-linux-x86_64"
 WINDOWS_BUNDLE="${STAGE_DIR}/OpsRemote-windows-x86_64"
+MACOS_BUNDLE="$(find "${STAGE_DIR}" -maxdepth 1 -type d -name 'OpsRemote-macos-*' 2>/dev/null | sort | tail -n 1)"
 STATE_FILES=(sessions.yaml settings.yaml credentials.vault known_hosts color-schemes)
 # User state kept from an earlier package, next to settings/.
 KEPT_FOLDERS=(settings backups)
@@ -42,6 +47,7 @@ done
 platforms=()
 [[ -x "${LINUX_BUNDLE}/opsremote" ]] && platforms+=(linux)
 [[ -f "${WINDOWS_BUNDLE}/OpsRemote.exe" ]] && platforms+=(windows)
+[[ -n "${MACOS_BUNDLE}" && -d "${MACOS_BUNDLE}/OpsRemote.app" ]] && platforms+=(macos)
 if (( ${#platforms[@]} == 0 )); then
     echo "No platform bundle found in ${STAGE_DIR}; build one first." >&2
     exit 1
@@ -85,7 +91,7 @@ if [[ ! -d "${PACKAGE}/settings" ]]; then
     [[ -f "${PACKAGE}/settings/credentials.vault" ]] && chmod 0600 "${PACKAGE}/settings/credentials.vault"
 fi
 
-# Shared resources; both bundles ship the same data/.
+# Shared resources; all bundles ship the same data/.
 source_data="${LINUX_BUNDLE}/data"
 [[ -d "${source_data}" ]] || source_data="${WINDOWS_BUNDLE}/data"
 cp -r "${source_data}" "${PACKAGE}/data"
@@ -126,6 +132,13 @@ add_platform() {
     rm -rf "${staging}"
 }
 
+if [[ " ${platforms[*]} " == *" macos "* ]]; then
+    # cp -a: the frameworks' symlinks, which its signature covers.
+    cp -a "${MACOS_BUNDLE}/OpsRemote.app" "${PACKAGE}/OpsRemote.app"
+    mkdir -p "${PACKAGE}/licenses"
+    cp -r "${MACOS_BUNDLE}/licenses" "${PACKAGE}/licenses/${MACOS_BUNDLE##*/OpsRemote-}"
+fi
+
 if [[ " ${platforms[*]} " == *" linux "* ]]; then
     add_platform linux-x86_64 "${LINUX_BUNDLE}" zstd-linux-x86_64
     install -D -m 0755 "${PROJECT_DIR}/packaging/launchers/OpsRemote.sh" \
@@ -148,21 +161,32 @@ if [[ " ${platforms[*]} " == *" windows "* ]]; then
 fi
 
 sed 's/$/\r/' > "${PACKAGE}/README.txt" <<EOF
-OpsRemote for Linux and Windows (x86_64)
+OpsRemote for Linux, Windows and macOS (x86_64)
 
 Start it from this folder, without installation or administrator rights:
   Linux:    OpsRemote
   Windows:  OpsRemote.exe
-(The scripts in the legacy folder do the same; they are kept as fallbacks.)
+  macOS:    OpsRemote.app
+(The scripts in the legacy folder do the same on Linux and Windows; they are
+kept as fallbacks.)
 
-Both platforms share the settings/ folder (sessions, preferences, known SSH
+All systems share the settings/ folder (sessions, preferences, known SSH
 hosts, and the encrypted credential vault), so the whole folder can be
-carried on a USB stick and used on either system. data/ holds shared
+carried on a USB stick and used on each of them. data/ holds shared
 resources (color schemes, icon themes, keyboard layouts).
 
-The programs are stored in the compressed folder. The first start of each
-version unpacks it into the runtime folder here, which takes a few
-seconds; later starts reuse it. Keep this folder writable.
+On macOS, keep the folder where it can be written to and where macOS does
+not ask first: for example a folder of your own, ~/Applications/OpsRemote,
+or a USB stick, not Desktop, Documents or Downloads. OpsRemote is not
+signed by an Apple developer account, so the first start of a download
+says macOS cannot check it: Control-click OpsRemote.app, choose Open, then
+Open again (macOS 14 and newer: System Settings > Privacy & Security >
+Open Anyway), or run in Terminal, in this folder:
+  xattr -dr com.apple.quarantine OpsRemote.app
+
+The Linux and Windows programs are stored in the compressed folder. The
+first start of each version unpacks it into the runtime folder here, which
+takes a few seconds; later starts reuse it. Keep this folder writable.
 
 OpsRemote is free software by Thanos Athanasopoulos, under the GNU GPL
 version 3 or later (LICENSE). It includes third-party components under their
@@ -174,6 +198,8 @@ It comes with ABSOLUTELY NO WARRANTY, to the extent permitted by law.
 Included: ${platforms[*]}
   Linux:    glibc 2.34 or newer, an X11 or Wayland desktop
   Windows:  64-bit Windows 10 version 1809 or newer, or Windows 11
+  macOS:    macOS 12 or newer, built for Intel Macs (Apple silicon Macs
+            should run it through Rosetta 2; not tested yet)
 EOF
 
 # Where the source of everything in this package is (GPLv3 section 6).
@@ -193,7 +219,10 @@ under the GPL or LGPL too, so you are entitled to their complete source.
 
 2. Libraries built from source for this package (FreeRDP, LibVNCServer,
    zstd, and on Windows libssh and utf8proc): their exact upstream archives
-   are in the "upstream" folder of that same source archive.
+   are in the "upstream" folder of that same source archive. On macOS, Qt
+   is built from source too: its archives from https://download.qt.io/archive/qt/
+   (version and checksums in scripts/internal/build-qt-macos.sh), with the
+   changes in packaging/qt-linux/patches and packaging/qt-macos/patches.
 
 3. Libraries taken from Linux distributions (Qt, OpenSSL, and their
    dependencies): AlmaLinux 9 for Linux, Fedora's MinGW packages for
@@ -202,6 +231,10 @@ under the GPL or LGPL too, so you are entitled to their complete source.
    those distributions:
      AlmaLinux: https://vault.almalinux.org (source RPMs)
      Fedora:    https://src.fedoraproject.org and https://koji.fedoraproject.org
+
+4. Libraries taken from Homebrew for macOS (libssh, OpenSSL, libsodium,
+   yaml-cpp, libjpeg-turbo): licenses/macos-<arch>/HOMEBREW-PACKAGES.txt
+   names each one's version and source archive.
 
 Written offer: for at least three years from the date you received this
 package, Thanos Athanasopoulos will give anyone who asks, at no charge,
@@ -218,7 +251,8 @@ if (( make_archive )); then
     # OpsRemote-x86_64-linux-windows-0.5.0. The folder inside stays
     # OpsRemote. A .tar.gz, and a .zip for Windows.
     arches=() systems=()
-    for program in "${PACKAGE}"/compressed/*.tar.zst; do
+    for program in "${PACKAGE}"/compressed/*.tar.zst "${PACKAGE}"/licenses/macos-*; do
+        [[ -e "${program}" ]] || continue
         platform="$(basename "${program}" .tar.zst)"
         systems+=("${platform%%-*}") arches+=("${platform#*-}")
     done

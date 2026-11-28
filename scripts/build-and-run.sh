@@ -14,13 +14,18 @@ usage() {
     cat <<'EOF'
 Usage: ./scripts/build-and-run.sh <command>
 
-The portable package, dist/OpsRemote/ (the Linux and Windows programs
-in one folder with a shared settings/ folder; built in Docker containers):
+The portable package, dist/OpsRemote/ (the Linux, Windows and macOS programs
+in one folder with a shared settings/ folder; Linux and Windows built in
+Docker containers, macOS on a Mac over SSH):
   package-linux              Build the Linux program and update the package.
                              The package keeps the last Windows build, if any.
   package-windows            Build the Windows program and update the package.
                              The package keeps the last Linux build, if any.
-  package-all                Build both programs and update the package.
+  package-macos              Build the macOS app on the Mac (scripts/macos-host.local)
+                             and update the package.
+  package-all                Build all three programs and update the package.
+                             OPSREMOTE_SKIP_MACOS=<reason> leaves out macOS
+                             (the package keeps the last macOS build, if any).
   package-zip                Pack the current package as dist/OpsRemote-<arch>-<systems>-<version>.tar.gz
                              and .zip (version from CMakeLists.txt),
                              for handing out (without your settings and backups).
@@ -76,6 +81,14 @@ build_windows_program() {
     "${PROJECT_DIR}/scripts/internal/make-bundle-windows-docker.sh" --no-archive
 }
 
+build_macos_program() {
+    if [[ -n "${OPSREMOTE_SKIP_MACOS:-}" ]]; then
+        echo "==> macOS skipped: ${OPSREMOTE_SKIP_MACOS}"
+        return 0
+    fi
+    "${PROJECT_DIR}/scripts/internal/make-bundle-macos-remote.sh"
+}
+
 zip_package() {
     "${PROJECT_DIR}/scripts/internal/make-package.sh"
 }
@@ -114,11 +127,12 @@ command="${1:-package-linux-and-run}"
 case "${command}" in
     package-linux) local_checks; build_linux_program; update_package ;;
     package-windows) local_checks; build_windows_program; update_package ;;
-    package-all) local_checks; build_linux_program; build_windows_program; update_package ;;
+    package-macos) local_checks; build_macos_program; update_package ;;
+    package-all) local_checks; build_linux_program; build_windows_program; build_macos_program; update_package ;;
     package-zip) zip_package ;;
     run-package) run_package ;;
     package-linux-and-run) local_checks; build_linux_program; update_package; run_package ;;
-    package-all-and-run) local_checks; build_linux_program; build_windows_program; update_package; run_package ;;
+    package-all-and-run) local_checks; build_linux_program; build_windows_program; build_macos_program; update_package; run_package ;;
     build-qt-windows) "${PROJECT_DIR}/scripts/internal/build-qt-windows-docker.sh" ;;
     build-qt-linux) "${PROJECT_DIR}/scripts/internal/build-qt-linux-docker.sh" ;;
     dev-build) dev_build ;;

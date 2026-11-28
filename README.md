@@ -1,6 +1,6 @@
 # OpsRemote
 
-A portable terminal and remote-access workspace for Linux and Windows. Local terminals, SSH with file transfer, remote desktop (RDP), VNC, tunnels and network tools in one program, run straight from a folder or a USB stick. There is nothing to install and no administrator rights are needed.
+A portable terminal and remote-access workspace for Linux, Windows and macOS. Local terminals, SSH with file transfer, remote desktop (RDP), VNC, tunnels and network tools in one program, run straight from a folder or a USB stick. There is nothing to install and no administrator rights are needed.
 
 Free software under the [GNU GPL, version 3 or later](LICENSE).
 Created by Thanos Athanasopoulos ([@sektorhybrid](https://github.com/sektorhybrid)).  
@@ -21,7 +21,7 @@ I started OpsRemote nearly eight years ago to put my own ideas for remote-access
 - **Tools:** run a command or a saved script on many hosts, multi-exec and broadcast, recordings, SSH key and Kubernetes credential managers, local TFTP and HTTP servers. The network tools cover ping, traceroute, port scan, iperf3 bandwidth, downloads and HTTP requests.
 - **Secure passwords:** an encrypted, portable vault (Argon2id + XChaCha20-Poly1305) or the system credential store.
 - **Looks:** ready-made themes (light, dark, macOS-like WhiteSur and Mojave, Nord, Dracula and more), 89 terminal colour schemes and 15 icon themes. You can save looks of your own.
-- **Portable:** Linux and Windows in one folder, sharing the same `settings/`.
+- **Portable:** Linux, Windows and macOS in one folder, sharing the same `settings/`.
 
 The full list is in **[docs/features.md](docs/features.md)**.
 
@@ -41,8 +41,9 @@ Download the package from the [releases](https://github.com/sektorhybrid/OpsRemo
 
 - **Linux:** `OpsRemote`. Needs glibc 2.34 or newer (RHEL/Alma/Rocky 9, Ubuntu 22.04+, Debian 12+, current Fedora and Arch) and an X11 or Wayland desktop.
 - **Windows:** `OpsRemote.exe`. Needs 64-bit Windows 10 (1809) or 11.
+- **macOS:** `OpsRemote.app`. Needs macOS 12 or newer; built for Intel Macs (Apple silicon Macs should run it through Rosetta 2, not tested yet). OpsRemote is not signed by an Apple developer account, so the first start says macOS cannot check it: Control-click `OpsRemote.app`, choose **Open**, then **Open** again (macOS 14 and newer: **System Settings → Privacy & Security → Open Anyway**). Keep the folder somewhere macOS does not ask about, such as a folder of your own (`~/Applications/OpsRemote`) or a USB stick, rather than Desktop, Documents or Downloads.
 
-The first start of each version unpacks the program, which takes a few seconds. Your sessions, preferences and vault stay in the package's `settings/` folder.
+On Linux and Windows, the first start of each version unpacks the program, which takes a few seconds. Your sessions, preferences and vault stay in the package's `settings/` folder, shared by all three systems.
 
 ## Documentation
 
