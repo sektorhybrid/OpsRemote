@@ -2,6 +2,8 @@
 // SPDX-FileCopyrightText: 2026 Thanos Athanasopoulos
 
 #include "testhooks.h"
+#include "looks.h"
+#include "networktools.h"
 #include "appdirs.h"
 #include "mainwindow.h"
 #include "sessionendedpanel.h"
@@ -36,6 +38,7 @@
 #include <QListWidget>
 #include <QMouseEvent>
 #include <QMenu>
+#include <QPainter>
 #include <QBuffer>
 #include <QMessageBox>
 #include <QCheckBox>
@@ -155,6 +158,24 @@ int runHeadlessTest()
         savePrivateFile(file, "secret");
         for (const auto &[name, path] : {std::pair{"folder", keys}, {"file in folder", key.fileName()}, {"file", file}})
             std::printf("private %s: %s\n", name, qPrintable(ownerOnlyReport(path)));
+        // A vault in settings/, backed up and restored (code-security S12):
+        // the backup's copy and the restored file stay owner-only.
+        const QString vault = portableFilePath(QStringLiteral("settings/credentials.vault"));
+        savePrivateFile(vault, "secret vault");
+        QString error;
+        const QString backup = createBackup(&error);
+        if (backup.isEmpty()) {
+            std::printf("private backup: failed %s\n", qPrintable(error));
+            return 1;
+        }
+        std::printf("private backup copy: %s\n",
+                    qPrintable(ownerOnlyReport(QDir(backup).filePath(QStringLiteral("credentials.vault")))));
+        QFile::remove(vault);
+        if (!restoreBackup(QFileInfo(backup).fileName(), &error)) {
+            std::printf("private restore: failed %s\n", qPrintable(error));
+            return 1;
+        }
+        std::printf("private restored file: %s\n", qPrintable(ownerOnlyReport(vault)));
         return 0;
     }
     // OPSREMOTE_TEST_SETTINGS_CACHE=1: settings.yaml read through the cache:
@@ -196,6 +217,14 @@ int runHeadlessTest()
 
 void installWindowTestHooks(MainWindow &window)
 {
+    // OPSREMOTE_TEST_LOOK=id: a built-in look (e.g. nord, kvantum-whitesur-dark)
+    // applied at start, for pictures (it is saved like a choice of the user's,
+    // so use a scratch settings folder).
+    if (const auto id = qEnvironmentVariable("OPSREMOTE_TEST_LOOK"); !id.isEmpty()) {
+        for (const auto &look : builtInLooks())
+            if (look.id == QStringLiteral("builtin:") + id)
+                window.applyLook(look);
+    }
     // For automated tests: open Preferences on a page and save a picture
     // of it (OPSREMOTE_TEST_PREFERENCES=page, OPSREMOTE_TEST_SCREENSHOT=file,
     // OPSREMOTE_TEST_DELAY_MS=wait before the picture, 700 by default,
@@ -860,35 +889,60 @@ void installWindowTestHooks(MainWindow &window)
         answer->start();
     }
     // OPSREMOTE_TEST_TYPE_PASSWORD=file: types the password read from file
-    // (never printed) into the terminal's log-on prompt after 4 s.
+    // (never printed) into every terminal's log-on prompt after 4 s (split
+    // panes each have their own).
     if (const auto file = qEnvironmentVariable("OPSREMOTE_TEST_TYPE_PASSWORD"); !file.isEmpty()) {
         QTimer::singleShot(4000, &window, [&window, file] {
             QFile secret(file);
-            auto *terminal = window.findChild<TerminalPage *>();
-            if (terminal && secret.open(QIODevice::ReadOnly))
-                terminal->typeText(QString::fromUtf8(secret.readAll()).trimmed() + QLatin1Char('\r'));
+            if (!secret.open(QIODevice::ReadOnly))
+                return;
+            const QString password = QString::fromUtf8(secret.readAll()).trimmed();
+            for (auto *terminal : window.findChildren<TerminalPage *>())
+                terminal->typeText(password + QLatin1Char('\r'));
         });
     }
     // OPSREMOTE_TEST_LOGIN_FILE=file: answers a remote desktop's questions
     // for a test: its certificate with Connect Once (nothing saved), its
     // log-on with the password read from file (never printed or logged).
+    // Also an SSH files tab's log-on, the FTP log-on and an FTPS
+    // certificate (Accept Once).
     if (const auto file = qEnvironmentVariable("OPSREMOTE_TEST_LOGIN_FILE"); !file.isEmpty()) {
         auto *answer = new QTimer(&window);
         answer->setInterval(300);
         QObject::connect(answer, &QTimer::timeout, &window, [answer, file] {
             auto *modal = QApplication::activeModalWidget();
+            // On macOS a message box owned by a window is a sheet, not an
+            // application-modal dialog: look among the open windows too.
+            if (!modal) {
+                for (auto *widget : QApplication::topLevelWidgets())
+                    if (widget->isVisible() && qobject_cast<QMessageBox *>(widget))
+                        modal = widget;
+            }
             if (!modal)
                 return;
-            if (auto *box = qobject_cast<QMessageBox *>(modal);
-                box && box->windowTitle() == QStringLiteral("Remote Desktop Certificate")) {
+            // A certificate question, known by its buttons: macOS shows message
+            // boxes without a title (watch pictures, 2026-12-09).
+            const auto isCertificateQuestion = [](QMessageBox *box) {
                 for (auto *button : box->buttons())
-                    if (button->text() == QStringLiteral("Connect Once")) {
+                    if (button->text() == QStringLiteral("Connect Once")
+                        || button->text() == QStringLiteral("Accept Once"))
+                        return true;
+                return false;
+            };
+            if (auto *box = qobject_cast<QMessageBox *>(modal); box && isCertificateQuestion(box)) {
+                for (auto *button : box->buttons())
+                    if (button->text() == QStringLiteral("Connect Once")
+                        || button->text() == QStringLiteral("Accept Once")) {
+                        // Which question it was (new or changed), for tests.
+                        std::fprintf(stderr, "test login: certificate question: %s\n",
+                                     qPrintable(box->text()));
                         std::fprintf(stderr, "test login: certificate answered with Connect Once\n");
                         button->click();
                     }
                 return;
             }
-            if (!modal->windowTitle().startsWith(QStringLiteral("Log On to")))
+            if (!modal->windowTitle().startsWith(QStringLiteral("Log On to"))
+                && modal->windowTitle() != QStringLiteral("FTP Log-on"))
                 return;
             QFile secret(file);
             if (!secret.open(QIODevice::ReadOnly)) {
@@ -1098,10 +1152,20 @@ void installWindowTestHooks(MainWindow &window)
                     QMetaObject::invokeMethod(&window, "createSessionOver", Q_ARG(QWidget *, &window),
                                               Q_ARG(QString, protocol));
                 });
+            // OPSREMOTE_TEST_TYPE_MS: when, instead of 3 s (after a password
+            // typed by OPSREMOTE_TEST_TYPE_PASSWORD at 4 s, say).
             if (const auto text = qEnvironmentVariable("OPSREMOTE_TEST_TYPE"); !text.isEmpty()) {
-                QTimer::singleShot(3000, &window, [&window, text] {
-                    if (auto *terminal = window.findChild<TerminalPage *>())
-                        terminal->typeText(text + QLatin1Char('\r'));
+                const int typeAt = qEnvironmentVariableIntValue("OPSREMOTE_TEST_TYPE_MS");
+                // OPSREMOTE_TEST_TYPE_OTHERS=text: typed into every other
+                // terminal (split panes) at the same time.
+                QTimer::singleShot(typeAt > 0 ? typeAt : 3000, &window, [&window, text] {
+                    const auto terminals = window.findChildren<TerminalPage *>();
+                    if (terminals.isEmpty())
+                        return;
+                    terminals.first()->typeText(text + QLatin1Char('\r'));
+                    if (const auto others = qEnvironmentVariable("OPSREMOTE_TEST_TYPE_OTHERS"); !others.isEmpty())
+                        for (auto *terminal : terminals.mid(1))
+                            terminal->typeText(others + QLatin1Char('\r'));
                 });
             }
             if (qEnvironmentVariableIsSet("OPSREMOTE_TEST_SPLIT")) {
@@ -1131,6 +1195,16 @@ void installWindowTestHooks(MainWindow &window)
                         window.openInSplit(Qt::Horizontal, id);
                         std::fprintf(stderr, "test split: right done\n");
                     });
+                } else if (qEnvironmentVariable("OPSREMOTE_TEST_SPLIT") == QStringLiteral("sessions")) {
+                    // =sessions: right, then down, both with the first pane's
+                    // saved session (OPSREMOTE_TEST_SPLIT_SESSION): no local
+                    // terminal, for pictures.
+                    QString id;
+                    for (auto *terminal : window.findChildren<TerminalPage *>())
+                        if (!terminal->property("sessionId").toString().isEmpty())
+                            id = terminal->property("sessionId").toString().section(QLatin1Char('#'), 0, 0);
+                    window.openInSplit(Qt::Horizontal, id);
+                    window.openInSplit(Qt::Vertical, id);
                 } else {
                     window.openInSplit(Qt::Horizontal, QStringLiteral("local"));
                     window.openInSplit(Qt::Vertical, QStringLiteral("local"));
@@ -1420,6 +1494,13 @@ void installWindowTestHooks(MainWindow &window)
                 const auto file = qEnvironmentVariable("OPSREMOTE_TEST_SCREENSHOT");
                 if (file.isEmpty())
                     return;
+                // Said once the picture is there, for scripts that check it.
+                QTimer::singleShot(1500, qApp, [file] {
+                    if (QFile::exists(file)) {
+                        std::printf("preferences pictured\n");
+                        std::fflush(stdout);
+                    }
+                });
                 if (page == QStringLiteral("main")) {
                     window.grab().save(file);
                     return;
@@ -1582,6 +1663,176 @@ void installWindowTestHooks(MainWindow &window)
                 QMetaObject::invokeMethod(&window, "editSelectedSession");
             });
         }
+    }
+    // OPSREMOTE_TEST_CONNECTION_INFO=picture ("-": none): once the current
+    // tab's connection info is known (a local terminal is opened when
+    // OPSREMOTE_TEST_OPEN is not set), prints it ("connection info: …",
+    // "connection detail: label: value") and pictures its Connection Info
+    // window. OPSREMOTE_TEST_CONNECTION_INFO_FULLSCREEN=picture: a remote
+    // screen first goes full screen, its bar pictured and its lock printed.
+    if (const auto picture = qEnvironmentVariable("OPSREMOTE_TEST_CONNECTION_INFO"); !picture.isEmpty()) {
+        if (qEnvironmentVariable("OPSREMOTE_TEST_OPEN").isEmpty())
+            QTimer::singleShot(400, &window, [&window] { window.openLocalTerminal(); });
+        auto *poll = new QTimer(&window);
+        poll->setInterval(300);
+        QObject::connect(poll, &QTimer::timeout, &window, [&window, poll, picture] {
+            const auto info = window.connectionInfoOf(nullptr);
+            if (!info.isKnown())
+                return;
+            poll->stop();
+            std::printf("connection info: %s\n", qPrintable(info.summary));
+            for (const auto &[label, value] : info.details)
+                std::printf("connection detail: %s: %s\n", qPrintable(label), qPrintable(value));
+            std::fflush(stdout);
+            const auto showWindow = [&window, picture] {
+                if (picture == QStringLiteral("-"))
+                    return;
+                QTimer::singleShot(400, &window, [picture] {
+                    if (auto *dialog = QApplication::activeModalWidget()) {
+                        dialog->grab().save(picture);
+                        std::printf("connection info pictured\n");
+                        std::fflush(stdout);
+                        dialog->close();
+                    }
+                });
+                window.showConnectionInfo(nullptr);
+            };
+            const auto full = qEnvironmentVariable("OPSREMOTE_TEST_CONNECTION_INFO_FULLSCREEN");
+            auto *screen = window.findChild<RemoteScreenPage *>();
+            if (full.isEmpty() || !screen) {
+                showWindow();
+                return;
+            }
+            screen->setFullScreen(true);
+            QTimer::singleShot(800, &window, [screen, full, showWindow] {
+                if (auto *lock = screen->findChild<QPushButton *>(QStringLiteral("fullScreenLock")))
+                    std::printf("full-screen lock: %s\n", lock->isVisible() ? qPrintable(lock->text()) : "hidden");
+                screen->window()->grab().save(full);
+                std::fflush(stdout);
+                screen->setFullScreen(false);
+                QTimer::singleShot(500, screen, showWindow);
+            });
+        });
+        poll->start();
+    }
+    // OPSREMOTE_TEST_TOOL=network|tunnels with OPSREMOTE_TEST_TOOL_PICTURE=file:
+    // that tool window opens beside the main window and, after
+    // OPSREMOTE_TEST_TOOL_MS (12 s), is pictured over it, as on a desktop.
+    // OPSREMOTE_TEST_IPERF=host: Network Tools runs a bandwidth test
+    // against host (iperf3 -s there) first.
+    if (const auto tool = qEnvironmentVariable("OPSREMOTE_TEST_TOOL"); !tool.isEmpty()) {
+        const auto picture = qEnvironmentVariable("OPSREMOTE_TEST_TOOL_PICTURE");
+        QTimer::singleShot(1500, &window, [&window, tool] {
+            if (tool == QStringLiteral("tunnels"))
+                window.showTunnels();
+            else
+                window.showNetworkTools();
+            const auto iperf = qEnvironmentVariable("OPSREMOTE_TEST_IPERF");
+            auto *tools = window.findChild<NetworkToolsWindow *>();
+            if (iperf.isEmpty() || !tools)
+                return;
+            if (auto *tabs = tools->findChild<QTabWidget *>())
+                for (int i = 0; i < tabs->count(); ++i)
+                    if (tabs->tabText(i).startsWith(QStringLiteral("Bandwidth")))
+                        tabs->setCurrentIndex(i);
+            for (auto *field : tools->findChildren<QLineEdit *>())
+                if (field->placeholderText().startsWith(QStringLiteral("host running iperf3")))
+                    field->setText(iperf);
+            for (auto *button : tools->findChildren<QPushButton *>())
+                if (button->text() == QStringLiteral("Start") && button->isVisibleTo(tools))
+                    button->click();
+        });
+        const int at = qEnvironmentVariableIntValue("OPSREMOTE_TEST_TOOL_MS");
+        QTimer::singleShot(at > 0 ? at : 12000, &window, [&window, tool, picture] {
+            QWidget *top = nullptr;
+            for (auto *widget : QApplication::topLevelWidgets())
+                if (widget != &window && widget->isVisible() && widget->isWindow()
+                    && (tool == QStringLiteral("tunnels") ? widget->windowTitle() == QStringLiteral("SSH Tunnels")
+                                                          : qobject_cast<NetworkToolsWindow *>(widget) != nullptr))
+                    top = widget;
+            if (!top || picture.isEmpty())
+                return;
+            const QPixmap back = window.grab();
+            const QPixmap front = top->grab();
+            const QPoint offset(back.width() / 5, back.height() / 7);
+            QPixmap shot(qMax(back.width(), offset.x() + front.width() + 24),
+                         qMax(back.height(), offset.y() + front.height() + 24));
+            shot.fill(Qt::transparent);
+            QPainter painter(&shot);
+            painter.setRenderHint(QPainter::Antialiasing);
+            painter.drawPixmap(0, 0, back);
+            // A soft shadow under the tool window.
+            for (int step = 12; step > 0; --step) {
+                painter.setPen(Qt::NoPen);
+                painter.setBrush(QColor(0, 0, 0, 6));
+                painter.drawRoundedRect(QRect(offset + QPoint(step / 2, step), front.size()).adjusted(-step, -step, step, step), 10, 10);
+            }
+            painter.drawPixmap(offset, front);
+            painter.end();
+            shot.save(picture);
+            std::printf("tool pictured\n");
+            std::fflush(stdout);
+        });
+    }
+    // OPSREMOTE_TEST_WATCH=folder[,seconds]: OpsRemote watches itself, for a
+    // test that cannot see the screen: every few seconds (3) each visible
+    // window, dialogs and macOS sheets included, is pictured into folder
+    // (watch-<n>-<index>.png) and listed ("watch <n>: <class> '<title>'
+    // modal|-"). Needs no screen-recording permission: Qt draws them itself.
+    if (const auto spec = qEnvironmentVariable("OPSREMOTE_TEST_WATCH"); !spec.isEmpty()) {
+        const QString folder = spec.section(QLatin1Char(','), 0, 0);
+        const int seconds = spec.section(QLatin1Char(','), 1, 1).toInt();
+        QDir().mkpath(folder);
+        auto *watch = new QTimer(&window);
+        watch->setInterval((seconds > 0 ? seconds : 3) * 1000);
+        QObject::connect(watch, &QTimer::timeout, &window, [folder, round = 0]() mutable {
+            ++round;
+            int index = 0;
+            for (auto *widget : QApplication::topLevelWidgets()) {
+                if (!widget->isVisible() || !widget->isWindow())
+                    continue;
+                ++index;
+                const bool modal = widget->isModal() || widget == QApplication::activeModalWidget();
+                std::printf("watch %d: %s '%s' %s\n", round, widget->metaObject()->className(),
+                            qPrintable(widget->windowTitle()), modal ? "modal" : "-");
+                if (auto *box = qobject_cast<QMessageBox *>(widget))
+                    std::printf("watch %d:   text: %s\n", round, qPrintable(box->text()));
+                widget->grab().save(QDir(folder).filePath(QStringLiteral("watch-%1-%2.png").arg(round).arg(index)));
+            }
+            std::fflush(stdout);
+        });
+        watch->start();
+    }
+    // OPSREMOTE_TEST_MENU_PICTURE=file: after OPSREMOTE_TEST_MENU_MS (8 s),
+    // the first terminal's right-click menu opens with "Connection Info…"
+    // highlighted, and the window with the menu over it is pictured.
+    if (const auto picture = qEnvironmentVariable("OPSREMOTE_TEST_MENU_PICTURE"); !picture.isEmpty()) {
+        const int at = qEnvironmentVariableIntValue("OPSREMOTE_TEST_MENU_MS");
+        QTimer::singleShot(at > 0 ? at : 8000, &window, [&window, picture] {
+            auto *terminal = window.findChild<QTermWidget *>();
+            if (!terminal)
+                return;
+            QTimer::singleShot(500, &window, [&window, picture] {
+                auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+                if (!menu)
+                    return;
+                for (auto *action : menu->actions())
+                    if (action->text().startsWith(QStringLiteral("Connection Info")))
+                        menu->setActiveAction(action);
+                QTimer::singleShot(200, menu, [&window, menu, picture] {
+                    QPixmap shot = window.grab();
+                    QPainter painter(&shot);
+                    painter.drawPixmap(window.mapFromGlobal(menu->pos()), menu->grab());
+                    painter.end();
+                    shot.save(picture);
+                    std::printf("menu pictured\n");
+                    std::fflush(stdout);
+                    menu->close();
+                });
+            });
+            // Near the top, so the whole menu fits in the window.
+            emit terminal->customContextMenuRequested(QPoint(terminal->width() / 3, terminal->height() / 10));
+        });
     }
     // OPSREMOTE_TEST_CLOSE_MS=ms (automated tests): closes the window after
     // ms, like the user would.

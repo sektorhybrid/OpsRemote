@@ -9,7 +9,7 @@ FROM fedora:45
 # this layer until REFRESHED changes, so the date is raised on purpose (at
 # least monthly) with the base image pulled again; every step below is then
 # built again.
-ARG REFRESHED=2026-11-22
+ARG REFRESHED=2026-12-08
 RUN echo "distribution updates of ${REFRESHED}" && dnf -y upgrade --refresh && dnf clean all
 
 RUN dnf -y install \
@@ -115,8 +115,8 @@ RUN curl -fsSLo /tmp/utf8proc.tar.gz \
 # use __thread for its thread-local storage instead. FreeRDP 3.32.2 passes
 # DWORD* for UINT32* in deprecated keyboard code; both are 32-bit on Windows,
 # but GCC 14 rejects it unless that check is only a warning.
-ARG FREERDP_VERSION=3.33.1
-ARG FREERDP_SHA256=4431bbf04d370545cfe2924b9d9f116b95c90c64ff156b2550bbaf82d34e7124
+ARG FREERDP_VERSION=3.34.2
+ARG FREERDP_SHA256=190007b45a08cccc9a46cd1f792e7e67680a2c545398a3a9a3e99b142e64ba94
 RUN curl -fsSLo /tmp/freerdp.tar.gz \
         "https://github.com/FreeRDP/FreeRDP/releases/download/${FREERDP_VERSION}/freerdp-${FREERDP_VERSION}.tar.gz" \
     && echo "${FREERDP_SHA256}  /tmp/freerdp.tar.gz" | sha256sum -c - \

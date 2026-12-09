@@ -291,6 +291,6 @@ TerminalAppearance loadTerminalAppearance();
 void saveTerminalAppearance(const TerminalAppearance &appearance);
 
 YAML::Node folderToYaml(const QTreeWidgetItem *folder,
-                        const QHash<QString, SessionDefinition> &sessions);
+                        const QHash<QString, SessionDefinition> &sessions, int position = -1);
 
 } // namespace mainwindow_p

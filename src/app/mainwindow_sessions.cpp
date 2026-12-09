@@ -4,6 +4,7 @@
 // MainWindow: the session list: sessions.yaml, folders, import and export, recent sessions, filtering and fitting the side panel, host status.
 
 #include "mainwindow_p.h"
+#include <limits>
 
 using namespace mainwindow_p;
 
@@ -60,6 +61,7 @@ QByteArray settingsSnapshot()
     saveSftpPreferences(loadSftpPreferences());
     saveSecurityPreferences(loadSecurityPreferences());
     saveLoggingPreferences(loadLoggingPreferences());
+    saveConnectionInfoPreferences(loadConnectionInfoPreferences());
     saveLocalServersPreferences(loadLocalServersPreferences());
     saveLocalShellPreferences(loadLocalShellPreferences());
     saveSessionListPreferences(loadSessionListPreferences());
@@ -327,10 +329,8 @@ bool MainWindow::appendCompactSessionYaml(const YAML::Node &folders, QTreeWidget
     if (!validateSessions(rootSessions))
         return false;
 
-    const auto addSessions = [this](const YAML::Node &sessions, QTreeWidgetItem *destination) {
-        if (!sessions)
-            return;
-        for (const auto &value : sessions) {
+    const auto addSessionYaml = [this](const YAML::Node &value, QTreeWidgetItem *destination) {
+        {
             SessionDefinition session;
             session.id = QString::fromStdString(value["id"].as<std::string>(""));
             if (session.id.isEmpty() || m_sessions.contains(session.id))
@@ -371,7 +371,32 @@ bool MainWindow::appendCompactSessionYaml(const YAML::Node &folders, QTreeWidget
         }
     };
     std::function<void(const YAML::Node &, QTreeWidgetItem *)> addFolder;
-    addFolder = [this, &addFolder, &addSessions](const YAML::Node &node,
+    // Sessions keep their list order; a folder's "position" is its place
+    // among both. Without one (older files), folders go first at the top
+    // level and after the sessions inside a folder.
+    const auto addChildren = [&addSessionYaml, &addFolder](const YAML::Node &sessions,
+                                                       const YAML::Node &folders,
+                                                       QTreeWidgetItem *destination,
+                                                       int unplacedFolders) {
+        const std::size_t sessionCount = sessions ? sessions.size() : 0;
+        const std::size_t folderCount = folders ? folders.size() : 0;
+        std::size_t nextSession = 0;
+        std::size_t nextFolder = 0;
+        for (int placed = 0; nextSession < sessionCount || nextFolder < folderCount; ++placed) {
+            bool folderNow = nextSession >= sessionCount;
+            if (!folderNow && nextFolder < folderCount) {
+                const auto position = folders[nextFolder]["position"];
+                const int wanted = position && position.IsScalar() ? position.as<int>(unplacedFolders)
+                                                                   : unplacedFolders;
+                folderNow = wanted <= placed;
+            }
+            if (folderNow)
+                addFolder(folders[nextFolder++], destination);
+            else
+                addSessionYaml(sessions[nextSession++], destination);
+        }
+    };
+    addFolder = [this, &addFolder, &addChildren](const YAML::Node &node,
                                                  QTreeWidgetItem *destination) {
         const auto name = QString::fromStdString(node["name"].as<std::string>());
         auto *folder = destination ? new QTreeWidgetItem(destination, {name})
@@ -385,19 +410,12 @@ bool MainWindow::appendCompactSessionYaml(const YAML::Node &folders, QTreeWidget
             folder->setData(0, FolderKerberosRole, node["kerberos"].as<bool>(false) ? 1 : 0);
         folder->setData(0, FolderAutomationRole,
                         automationToText(automationFromYaml(node["automation"])));
-        addSessions(node["sessions"], folder);
-        const auto children = node["folder"];
-        if (children) {
-            for (const auto &child : children)
-                addFolder(child, folder);
-        }
+        addChildren(node["sessions"], node["folder"], folder, std::numeric_limits<int>::max());
         folder->setExpanded(true);
     };
 
-    for (const auto &folder : folders)
-        addFolder(folder, parent);
     // Sessions outside any folder (or, when importing, into the chosen one).
-    addSessions(rootSessions, parent);
+    addChildren(rootSessions, folders, parent, -1);
     return true;
 }
 
@@ -532,7 +550,10 @@ bool MainWindow::ensureVaultUnlocked()
                 QString(), &accepted);
             if (!accepted)
                 return false;
+            // Deriving the key takes up to a few seconds (Vault key strength).
+            QApplication::setOverrideCursor(Qt::WaitCursor);
             const bool unlocked = m_vault.unlock(masterPassword, &error);
+            QApplication::restoreOverrideCursor();
             masterPassword.fill(QChar(0));
             if (unlocked) {
                 return true;
@@ -547,7 +568,9 @@ bool MainWindow::ensureVaultUnlocked()
         return false;
     auto masterPassword = dialog.newPassword();
     QString error;
+    QApplication::setOverrideCursor(Qt::WaitCursor);
     const bool created = m_vault.initialize(masterPassword, &error);
+    QApplication::restoreOverrideCursor();
     masterPassword.fill(QChar(0));
     if (!created) {
         QMessageBox::warning(this, QStringLiteral("Could not create vault"), error);
@@ -565,7 +588,9 @@ YAML::Node MainWindow::sessionsDocument(const QTreeWidgetItem *root) const
     for (int index = 0; index < root->childCount(); ++index) {
         const auto *item = root->child(index);
         if (isFolder(item)) {
-            folders.push_back(folderToYaml(item, m_sessions));
+            // Pinned and Recent do not count for its position.
+            folders.push_back(folderToYaml(item, m_sessions,
+                                           static_cast<int>(folders.size() + sessions.size())));
             continue;
         }
         const auto session = m_sessions.constFind(item->data(0, SessionIdRole).toString());

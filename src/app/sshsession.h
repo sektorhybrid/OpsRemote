@@ -12,6 +12,7 @@
 #include <optional>
 #include <QStringList>
 
+#include "connectioninfo.h"
 #include "portforward.h"
 #include "proxy.h"
 #include "reconnect.h"
@@ -157,6 +158,8 @@ public:
     // sftpReady() or sftpUnavailable() reports the outcome. Remote paths are
     // absolute and use '/'.
     QString fileProtocol() const override { return m_fileProtocol; }
+    // How the connection is protected; empty until connectionInfoChanged().
+    const ConnectionInfo &connectionInfo() const { return m_connectionInfo; }
     void listDirectory(const QString &path) override;
     void queryShellFolder() override;
     // The program in front of this tab's shell, for dropped files: answered
@@ -183,6 +186,8 @@ signals:
     // replaces: the stored password was tried first and rejected.
     void typedPasswordWorked(const QString &password, bool replaces);
     void connected();
+    // connectionInfo() is filled in (just before connected()).
+    void connectionInfoChanged();
     // Tunnel mode: the local port (on 127.0.0.1) to connect to.
     void forwardReady(quint16 localPort);
     // Whether forwards[index] could start listening, and what it does or
@@ -206,4 +211,5 @@ private:
     SshWorker *m_worker = nullptr;
     int m_nextJobId = 1;
     QString m_fileProtocol = QStringLiteral("SFTP");
+    ConnectionInfo m_connectionInfo;
 };

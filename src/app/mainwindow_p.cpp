@@ -454,10 +454,13 @@ void saveTerminalAppearance(const TerminalAppearance &appearance)
 }
 
 YAML::Node folderToYaml(const QTreeWidgetItem *folder,
-                        const QHash<QString, SessionDefinition> &sessions)
+                        const QHash<QString, SessionDefinition> &sessions, int position)
 {
     YAML::Node node;
     node["name"] = folder->text(0).toStdString();
+    // Its place among the folders and sessions next to it.
+    if (position >= 0)
+        node["position"] = position;
     if (const auto jumpHost = folder->data(0, FolderJumpHostRole).toString(); !jumpHost.isEmpty())
         node["jump_host"] = jumpHost.toStdString();
     if (const auto proxy = folder->data(0, FolderProxyRole).toString(); !proxy.isEmpty())
@@ -475,7 +478,8 @@ YAML::Node folderToYaml(const QTreeWidgetItem *folder,
     for (int index = 0; index < folder->childCount(); ++index) {
         const auto *child = folder->child(index);
         if (child->data(0, ItemKindRole).toString() == QStringLiteral("folder")) {
-            folderNodes.push_back(folderToYaml(child, sessions));
+            folderNodes.push_back(folderToYaml(
+                child, sessions, static_cast<int>(folderNodes.size() + sessionNodes.size())));
             continue;
         }
         const auto session = sessions.constFind(child->data(0, SessionIdRole).toString());

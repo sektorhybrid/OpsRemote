@@ -574,6 +574,7 @@ void PreferencesWindow::buildPages()
     buildKubernetesPage();
     if (Platform::has(Platform::Feature::WslSessions))
         buildWslPage();
+    buildConnectionInfoPage();
     endCategory();
     // Shared by several protocols.
     beginCategory(QStringLiteral("network"), QStringLiteral("Network"),
@@ -3323,7 +3324,9 @@ void PreferencesWindow::buildSecurityPage()
         auto oldPassword = dialog.currentPassword();
         auto newPassword = dialog.newPassword();
         QString error;
+        QApplication::setOverrideCursor(Qt::WaitCursor);
         mainWindow->vault().changeMasterPassword(oldPassword, newPassword, &error);
+        QApplication::restoreOverrideCursor();
         oldPassword.fill(QChar(0));
         newPassword.fill(QChar(0));
         if (error.isEmpty())
@@ -3333,6 +3336,19 @@ void PreferencesWindow::buildSecurityPage()
             QMessageBox::warning(this, QStringLiteral("Change Master Password"), error);
         refreshState();
     });
+
+    auto *strength = choiceBox({{QStringLiteral("strong"), QStringLiteral("Strong (256 MB)")},
+                                {QStringLiteral("standard"), QStringLiteral("Standard (64 MB)")}},
+                               current.vaultKeyStrength);
+    vault->addRow(QStringLiteral("Vault key strength"),
+                  QStringLiteral("How hard the master password is to guess from a copy of the "
+                                 "vault. Strong takes about a second and 256 MB of memory to "
+                                 "unlock; choose Standard on computers with little memory. Applies "
+                                 "the next time the vault is unlocked. Earlier versions (up to "
+                                 "0.7.0-rc.2) cannot open a vault saved by this one (the old file "
+                                 "is kept as credentials.v1.vault)."),
+                  strength, QStringLiteral("argon2 kdf key derivation memory cost"));
+    bindChoice(this, strength, update, &SecurityPreferences::vaultKeyStrength);
 
     page = addPage(QStringLiteral("locking"), QStringLiteral("Locking"),
                    QStringLiteral("system-lock-screen"), QStyle::SP_MessageBoxWarning);
@@ -3425,6 +3441,43 @@ void PreferencesWindow::buildSecurityPage()
         if (const auto result = mainWindow->copyPasswords(false); !result.isEmpty())
             QMessageBox::information(this, QStringLiteral("Copy Passwords"), result);
     });
+}
+
+void PreferencesWindow::buildConnectionInfoPage()
+{
+    auto *page = addPage(QStringLiteral("connection-info"), QStringLiteral("Connection info"),
+                         QStringLiteral("security-high"), QStyle::SP_MessageBoxInformation);
+    auto update = PREFERENCE_UPDATER(ConnectionInfoPreferences, connectionInfoPreferences,
+                                     setConnectionInfoPreferences);
+    const auto current = m_mainWindow->connectionInfoPreferences();
+    auto *card = page->addCard(QStringLiteral("Where to show how a connection is protected"));
+    // Faded, like the explanations under every setting.
+    auto *intro = secondaryLabel(QStringLiteral(
+        "For every tab: SSH, SFTP and SCP (key exchange, post-quantum or not, cipher, host key), "
+        "RDP and VNC (TLS, security type, certificate), FTP, Telnet, Rlogin, Mosh and local tabs. "
+        "SSH uses post-quantum key exchange (ML-KEM, sntrup761) whenever the server offers it."),
+        nullptr);
+    card->addWideRow(intro, QStringLiteral("post quantum mlkem kex cipher encryption tls"));
+    auto *tooltip = toggle(current.tabToolTip);
+    card->addRow(QStringLiteral("Tab tooltip"),
+                 QStringLiteral("One line under the host when you hold the pointer over a tab, "
+                                "e.g. \"Post-quantum key exchange (ML-KEM)\"."),
+                 tooltip, QStringLiteral("hover"));
+    bindToggle(this, tooltip, update, &ConnectionInfoPreferences::tabToolTip);
+    auto *indicator = toggle(current.statusIndicator);
+    card->addRow(QStringLiteral("Status bar indicator"),
+                 QStringLiteral("A lock in the status bar for the current tab or pane: "
+                                "post-quantum, encrypted, weak encryption, not encrypted or local. Also on the bar at "
+                                "the top of a full-screen remote desktop (RDP, VNC). Click it for "
+                                "the details."),
+                 indicator, QStringLiteral("lock icon"));
+    bindToggle(this, indicator, update, &ConnectionInfoPreferences::statusIndicator);
+    auto *menu = toggle(current.menuItem);
+    card->addRow(QStringLiteral("Connection Info… menu item"),
+                 QStringLiteral("In the tab's and the terminal's right-click menus and in the Tabs "
+                                "menu: a window with all the details."),
+                 menu, QStringLiteral("details window"));
+    bindToggle(this, menu, update, &ConnectionInfoPreferences::menuItem);
 }
 
 void PreferencesWindow::buildLoggingPage()

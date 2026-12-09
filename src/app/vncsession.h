@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include "connectioninfo.h"
 #include "vncoptions.h"
 
 #include <QImage>
@@ -42,6 +43,9 @@ class VncSession final : public QObject
 public:
     explicit VncSession(QObject *parent = nullptr);
     ~VncSession() override;
+    // The VNC security type (not an SSH tunnel around it, see VncPage);
+    // empty until connectionInfoChanged().
+    const ConnectionInfo &connectionInfo() const { return m_connectionInfo; }
 
     void connectToHost(const VncConnectionSettings &settings);
     void disconnectFromHost();
@@ -80,11 +84,13 @@ signals:
     void remoteClipboardText(const QString &text);
     // error: lost or refused, as opposed to closed normally by the user.
     void disconnected(const QString &reason, bool error);
+    void connectionInfoChanged();
     // Answered by setting the values before returning.
     void credentialsRequired(QString *username, QString *password, bool needUsername,
                              bool *accepted);
 
 private:
+    ConnectionInfo m_connectionInfo;
     friend struct VncCallbacks;
 
     struct InputEvent

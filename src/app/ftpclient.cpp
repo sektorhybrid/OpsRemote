@@ -6,6 +6,7 @@
 #include "appdirs.h"
 
 #include <QCryptographicHash>
+#include <QSslCipher>
 #include <QDeadlineTimer>
 #include <QDir>
 #include <QElapsedTimer>
@@ -249,6 +250,36 @@ public:
     }
     bool isEncrypted() const { return m_socket && m_socket->isEncrypted(); }
     bool dataEncrypted() const { return m_dataEncrypted; }
+    // TLS version, cipher and certificate, for the tab's connection info.
+    ConnectionInfo connectionInfo() const
+    {
+        if (!isEncrypted())
+            return unencryptedConnectionInfo(QStringLiteral("FTP"));
+        ConnectionInfo info;
+        info.security = m_dataEncrypted ? ConnectionInfo::Security::Encrypted
+                                        : ConnectionInfo::Security::Weak;
+        info.summary = m_dataEncrypted ? QStringLiteral("Encrypted (TLS, classic key exchange)")
+                                       : QStringLiteral("Log-on encrypted, files not");
+        const auto cipher = m_socket->sessionCipher();
+        const auto certificate = m_socket->peerCertificate();
+        const auto version = [](QSsl::SslProtocol protocol) {
+            switch (protocol) {
+            case QSsl::TlsV1_3: return QStringLiteral("TLS 1.3");
+            case QSsl::TlsV1_2: return QStringLiteral("TLS 1.2");
+            default: return QStringLiteral("TLS");
+            }
+        };
+        info.details = {{QStringLiteral("Protocol"), QStringLiteral("FTPS")},
+                        {QStringLiteral("TLS"), version(m_socket->sessionProtocol())},
+                        {QStringLiteral("Cipher"), cipher.name()},
+                        {QStringLiteral("File transfers"), m_dataEncrypted ? QStringLiteral("Encrypted")
+                                                                           : QStringLiteral("Not encrypted")},
+                        {QStringLiteral("Certificate"), certificate.subjectDisplayName()},
+                        {QStringLiteral("Issued by"), certificate.issuerDisplayName()},
+                        {QStringLiteral("Fingerprint"),
+                         QStringLiteral("SHA256:") + QString::fromLatin1(certificate.digest(QCryptographicHash::Sha256).toHex(':'))}};
+        return info;
+    }
     QString home() const { return m_home; }
     bool hasMlst() const { return m_mlst; }
     bool hasMfmt() const { return m_mfmt; }
@@ -1199,6 +1230,7 @@ signals:
     void loginFailed(const QString &message);
     void plainTextQuestion(const QString &message);
     void connected(const QString &protocol);
+    void connectionInfo(const ConnectionInfo &info);
     void sftpReady(const QString &homePath);
     void disconnected(const QString &reason, bool error);
 
@@ -1238,6 +1270,7 @@ private:
             emit statusMessage(QStringLiteral("The server encrypts the log-on but not file "
                                               "transfers."));
         const QString home = control.home();
+        emit connectionInfo(control.connectionInfo());
         m_backend = backend.get();
         m_files->setBackend(std::move(backend));
         emit connected(protocol);
@@ -1280,6 +1313,9 @@ FtpSession::FtpSession(QObject *parent)
     connect(m_worker, &FtpWorker::certificateQuestion, this, &FtpSession::certificateQuestion);
     connect(m_worker, &FtpWorker::loginFailed, this, &FtpSession::loginFailed);
     connect(m_worker, &FtpWorker::plainTextQuestion, this, &FtpSession::plainTextQuestion);
+    connect(m_worker, &FtpWorker::connectionInfo, this, [this](const ConnectionInfo &info) {
+        m_connectionInfo = info;
+    });
     connect(m_worker, &FtpWorker::connected, this, [this](const QString &protocol) {
         m_protocol = protocol;
         emit connected(protocol);

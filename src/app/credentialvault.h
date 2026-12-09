@@ -22,6 +22,10 @@ inline QString keyPassphraseVaultKey(const QString &keyPath)
 // (written to both, read from the system first).
 enum class PasswordStore { Vault, System, Both };
 
+// The Argon2id cost of the vault key: Standard (libsodium "interactive",
+// 64 MB) or Strong ("moderate", 256 MB, about 1 s). Kept in the file.
+enum class VaultStrength : unsigned char { Standard = 0, Strong = 1 };
+
 class CredentialVault final
 {
 public:
@@ -58,9 +62,13 @@ public:
     bool changeMasterPassword(const QString &currentPassword, const QString &newPassword,
                               QString *error = nullptr);
     void lock();
+    // The cost for new keys; an unlocked vault with another one (or an old
+    // PTVAULT1 file) is re-keyed with it at the next unlock.
+    void setWantedStrength(VaultStrength strength) { m_wantedStrength = strength; }
+    VaultStrength strength() const { return m_strength; }
 
 private:
-    bool deriveKey(const QString &masterPassword, QString *error);
+    bool deriveKey(const QString &masterPassword, VaultStrength strength, QString *error);
     bool loadEncryptedData(const QString &masterPassword, QString *error);
     bool saveEncryptedData(QString *error);
 
@@ -69,6 +77,8 @@ private:
     std::array<unsigned char, 16> m_salt{};
     QHash<QString, QString> m_passwords;
     bool m_unlocked = false;
+    VaultStrength m_strength = VaultStrength::Strong; // of m_key
+    VaultStrength m_wantedStrength = VaultStrength::Strong;
     std::function<PasswordStore(const QString &key)> m_storeRule;
     bool m_initializationError = false;
 };

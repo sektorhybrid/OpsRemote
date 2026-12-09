@@ -15,6 +15,7 @@
 #include <QAction>
 #include <QDateTime>
 #include <QFile>
+#include <QFileInfo>
 #include <QFileDialog>
 #include <QDir>
 #include <QApplication>
@@ -62,6 +63,7 @@ TerminalPage::TerminalPage(const TerminalAppearance &appearance, QWidget *parent
 {
     createTerminal();
     reportLocalTyping();
+    m_connectionInfo = localConnectionInfo(QStringLiteral("Local shell"));
     m_terminal->setWorkingDirectory(QDir::homePath());
     m_terminal->setShellProgram(qEnvironmentVariable("SHELL", QStringLiteral("/bin/bash")));
     m_terminal->startShellProgram();
@@ -82,6 +84,7 @@ TerminalPage::TerminalPage(const QString &program, const QStringList &arguments,
 {
     createTerminal();
     reportLocalTyping();
+    m_connectionInfo = programConnectionInfo(QFileInfo(program).fileName());
     m_terminal->setWorkingDirectory(QDir::homePath());
     m_terminal->setShellProgram(program);
     m_terminal->setArgs(arguments);
@@ -349,6 +352,12 @@ void TerminalPage::setShortcuts(const QHash<QString, QKeySequence> &shortcuts)
     m_pasteAction->setShortcuts(pasteKeys);
     m_findAction->setShortcut(shortcuts.value(QStringLiteral("find")));
     m_clearAction->setShortcut(shortcuts.value(QStringLiteral("clear")));
+}
+
+void TerminalPage::setConnectionInfo(const ConnectionInfo &info)
+{
+    m_connectionInfo = info;
+    emit connectionInfoChanged();
 }
 
 bool TerminalPage::isConnected() const
@@ -636,6 +645,9 @@ void TerminalPage::startSsh()
     m_sshSettings.rows = m_terminal->screenLinesCount();
     m_inputMode = InputMode::Idle;
     m_ssh = new SshSession(this);
+    setConnectionInfo({}); // until this connection's is known
+    connect(m_ssh, &SshSession::connectionInfoChanged, this,
+            [this] { setConnectionInfo(m_ssh->connectionInfo()); });
     connect(m_ssh, &SshSession::statusMessage, this, [this](const QString &message) {
         showLocalText(message + QLatin1Char('\n'));
     });
@@ -971,6 +983,14 @@ TerminalPage::TerminalPage(StreamConnection *connection, const TerminalAppearanc
     : QWidget(parent), m_stream(connection), m_appearance(appearance)
 {
     m_stream->setParent(this);
+    // Telnet, Rlogin and RSH cross the network as they are; the rest
+    // (serial ports, Windows' local consoles) stay on this computer.
+    if (qobject_cast<TelnetConnection *>(m_stream))
+        m_connectionInfo = unencryptedConnectionInfo(QStringLiteral("Telnet"));
+    else if (qobject_cast<RServiceConnection *>(m_stream))
+        m_connectionInfo = unencryptedConnectionInfo(QStringLiteral("Rlogin / RSH"));
+    else
+        m_connectionInfo = localConnectionInfo(m_stream->description());
     createTerminal();
     m_terminal->setFlowControlEnabled(false);
     connect(m_terminal, &QTermWidget::sendData, this, &TerminalPage::handleTerminalInput);

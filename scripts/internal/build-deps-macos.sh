@@ -1,14 +1,16 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 Thanos Athanasopoulos
-# Builds FreeRDP and LibVNCServer for macOS into a prefix (default
-# ~/opsremote-deps), with the options of packaging/linux/Dockerfile: no
+# Builds OpenSSL, libssh, FreeRDP and LibVNCServer for macOS into a prefix
+# (default ~/opsremote-deps), with the options of packaging/*/Dockerfile: no
 # ffmpeg, codecs or X11, which Homebrew's formulas pull in (and build from
-# source on Intel Macs). OpenSSL 4, as Homebrew's libssh: one OpenSSL in the
-# program, and its headers are the ones in Homebrew's include folder.
-# Versions, checksums and patches come from that Dockerfile, so both stay
+# source on Intel Macs). OpenSSL is the one pinned for Windows (3.5 LTS):
+# one OpenSSL in the program, the same on all systems (dependency-check D9b,
+# 2026-12-09: with Homebrew's OpenSSL 4 the RDP certificate check failed;
+# macos-port-todo.md). Qt does not use it: TLS through SecureTransport.
+# Versions, checksums and patches come from the Dockerfiles, so they stay
 # pinned in one place. Run on the Mac, from the project folder; needs
-# Homebrew's cmake, ninja, pkgconf, openssl@4, jpeg-turbo.
+# Homebrew's cmake, ninja, pkgconf, jpeg-turbo.
 set -euo pipefail
 
 PROJECT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -16,9 +18,11 @@ PROJECT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
 source "${PROJECT_DIR}/scripts/internal/lib/errors.sh"
 PREFIX="${1:-${HOME}/opsremote-deps}"
 DOCKERFILE="${PROJECT_DIR}/packaging/linux/Dockerfile"
+WINDOWS_DOCKERFILE="${PROJECT_DIR}/packaging/windows/Dockerfile"
 BREW="$(brew --prefix)"
 
 pin() { sed -n "s/^ARG $1=//p" "${DOCKERFILE}"; }
+windows_pin() { sed -n "s/^ARG $1=//p" "${WINDOWS_DOCKERFILE}"; }
 
 # Keeps a source's licence texts in PREFIX/licenses/NAME (the package's
 # licences/ folder takes them from there; collect-licenses.sh).
@@ -39,24 +43,53 @@ fetch() {
 }
 
 main() {
-    local work freerdp_version libvnc_version patch stamp
+    local work freerdp_version libvnc_version openssl_version libssh_version patch stamp
     work="$(mktemp -d)"
     on_exit_remove "${work}"
-    export PKG_CONFIG_PATH="${BREW}/opt/openssl@4/lib/pkgconfig:${BREW}/opt/jpeg-turbo/lib/pkgconfig:${PKG_CONFIG_PATH:-}"
+    export PKG_CONFIG_PATH="${PREFIX}/lib/pkgconfig:${BREW}/opt/jpeg-turbo/lib/pkgconfig:${PKG_CONFIG_PATH:-}"
     local common=(-G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="${PREFIX}"
-        -DCMAKE_PREFIX_PATH="${BREW}/opt/openssl@4;${BREW}/opt/jpeg-turbo"
-        -DCMAKE_INSTALL_NAME_DIR="${PREFIX}/lib")
+        -DCMAKE_PREFIX_PATH="${PREFIX};${BREW}/opt/jpeg-turbo" -DOPENSSL_ROOT_DIR="${PREFIX}"
+        -DCMAKE_INSTALL_NAME_DIR="${PREFIX}/lib"
+        # Our headers first: Homebrew links openssl@4's into /usr/local/include,
+        # which compilers search before the prefix path (2026-12-09: FreeRDP
+        # compiled against OpenSSL 4 headers would not link to 3.5).
+        -DCMAKE_C_FLAGS="-I${PREFIX}/include" -DCMAKE_CXX_FLAGS="-I${PREFIX}/include")
 
+    openssl_version="$(windows_pin OPENSSL_VERSION)"
+    libssh_version="$(pin LIBSSH_VERSION)"
     freerdp_version="$(pin FREERDP_VERSION)"
     libvnc_version="$(pin LIBVNC_VERSION)"
     # Built before with the same pins and patches: nothing to do (the
     # package build runs this every time).
-    stamp="${PREFIX}/.built-$(cat "${DOCKERFILE}" "${PROJECT_DIR}"/packaging/libvncserver/patches/*.patch \
+    stamp="${PREFIX}/.built-$(cat "${DOCKERFILE}" "${WINDOWS_DOCKERFILE}" "${PROJECT_DIR}"/packaging/libvncserver/patches/*.patch \
         "${BASH_SOURCE[0]}" | shasum -a 256 | cut -c1-16)"
     if [[ -f "${stamp}" && -d "${PREFIX}/licenses" ]]; then
-        echo "==> FreeRDP ${freerdp_version}, LibVNCServer ${libvnc_version}: already built"
+        echo "==> OpenSSL ${openssl_version}, libssh ${libssh_version}, FreeRDP ${freerdp_version}, LibVNCServer ${libvnc_version}: already built"
         return 0
     fi
+    # A prefix from before holds libraries built against another OpenSSL.
+    rm -rf "${PREFIX}"
+    mkdir -p "${PREFIX}"
+
+    echo "==> OpenSSL ${openssl_version}"
+    fetch "https://github.com/openssl/openssl/releases/download/openssl-${openssl_version}/openssl-${openssl_version}.tar.gz" \
+        "$(windows_pin OPENSSL_SHA256)" "${work}/openssl"
+    (cd "${work}/openssl" \
+        && ./Configure darwin64-x86_64-cc shared no-tests --prefix="${PREFIX}" --libdir=lib --openssldir="${PREFIX}/ssl" > /dev/null \
+        && make -j"$(sysctl -n hw.ncpu)" > /dev/null && make install_sw > /dev/null)
+    keep_licences "${work}/openssl" openssl
+
+    echo "==> libssh ${libssh_version}"
+    fetch "https://www.libssh.org/files/${libssh_version%.*}/libssh-${libssh_version}.tar.xz" \
+        "$(pin LIBSSH_SHA256)" "${work}/libssh"
+    # As Homebrew's libssh was: GSSAPI through the system's Kerberos, no FIDO2.
+    cmake -S "${work}/libssh" -B "${work}/libssh/build" "${common[@]}" \
+        -DWITH_GSSAPI=ON -DWITH_FIDO2=OFF -DWITH_EXAMPLES=OFF -DUNIT_TESTING=OFF \
+        -DCLIENT_TESTING=OFF -DWITH_SERVER=ON
+    cmake --build "${work}/libssh/build"
+    cmake --install "${work}/libssh/build"
+    keep_licences "${work}/libssh" libssh
+
     echo "==> FreeRDP ${freerdp_version}"
     fetch "https://github.com/FreeRDP/FreeRDP/releases/download/${freerdp_version}/freerdp-${freerdp_version}.tar.gz" \
         "$(pin FREERDP_SHA256)" "${work}/freerdp"

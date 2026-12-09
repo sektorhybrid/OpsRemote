@@ -167,7 +167,11 @@ void readChoice(const YAML::Node &node, const char *key, QString &value,
 }
 
 namespace {
-// Copies a folder tree; existing files are replaced.
+// Copies a folder tree; existing files are replaced. Every copy is
+// owner-only: a backup holds the vault, keys and credentials, and on Windows
+// copied permission bits would not carry the originals' access list
+// (code-security-2026-12-08 S12). Where the file system cannot restrict
+// (FAT sticks) restrictToOwner only warns.
 bool copyTree(const QString &from, const QString &to, QString *error)
 {
     QDir source(from);
@@ -176,6 +180,7 @@ bool copyTree(const QString &from, const QString &to, QString *error)
             *error = QStringLiteral("Cannot create %1").arg(QDir::toNativeSeparators(to));
         return false;
     }
+    restrictToOwner(to);
     for (const auto &info : source.entryInfoList(QDir::AllEntries | QDir::Hidden | QDir::NoDotAndDotDot)) {
         // Links are not followed: one could loop, or reach outside settings/.
         // Lock files belong to the moment they were taken, not to a copy.
@@ -193,7 +198,7 @@ bool copyTree(const QString &from, const QString &to, QString *error)
                 *error = QStringLiteral("Cannot copy %1").arg(QDir::toNativeSeparators(info.filePath()));
             return false;
         }
-        QFile::setPermissions(target, info.permissions());
+        restrictToOwner(target);
     }
     return true;
 }
@@ -302,6 +307,8 @@ SecurityPreferences loadSecurityPreferences()
     readChoice(node, "password_store", value.passwordStore,
                {QStringLiteral("vault"), QStringLiteral("system"), QStringLiteral("both")});
     read(node, "offer_to_save_passwords", value.offerToSave);
+    readChoice(node, "vault_key_strength", value.vaultKeyStrength,
+               {QStringLiteral("strong"), QStringLiteral("standard")});
     return value;
 }
 
@@ -313,7 +320,27 @@ void saveSecurityPreferences(const SecurityPreferences &value)
     node["unlock_at_startup"] = value.unlockAtStartup;
     node["password_store"] = value.passwordStore.toStdString();
     node["offer_to_save_passwords"] = value.offerToSave;
+    node["vault_key_strength"] = value.vaultKeyStrength.toStdString();
     saveSection("security", node);
+}
+
+ConnectionInfoPreferences loadConnectionInfoPreferences()
+{
+    const auto node = loadSection("connection_info");
+    ConnectionInfoPreferences value;
+    read(node, "tab_tooltip", value.tabToolTip);
+    read(node, "status_indicator", value.statusIndicator);
+    read(node, "menu_item", value.menuItem);
+    return value;
+}
+
+void saveConnectionInfoPreferences(const ConnectionInfoPreferences &value)
+{
+    YAML::Node node(YAML::NodeType::Map);
+    node["tab_tooltip"] = value.tabToolTip;
+    node["status_indicator"] = value.statusIndicator;
+    node["menu_item"] = value.menuItem;
+    saveSection("connection_info", node);
 }
 
 LoggingPreferences loadLoggingPreferences()
@@ -959,6 +986,8 @@ const QList<ShortcutDefinition> &shortcutDefinitions()
          QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_O)},
         {QStringLiteral("duplicate_tab"), QStringLiteral("Duplicate tab"), QStringLiteral("Tabs"),
          QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_D)},
+        {QStringLiteral("connection_info"), QStringLiteral("Connection info of the tab"),
+         QStringLiteral("Tabs"), QKeySequence()},
         {QStringLiteral("copy"), QStringLiteral("Copy"), QStringLiteral("Terminal"),
          QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_C)},
         {QStringLiteral("paste"), QStringLiteral("Paste"), QStringLiteral("Terminal"),

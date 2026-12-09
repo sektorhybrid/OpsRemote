@@ -471,7 +471,10 @@ MainWindow::MainWindow(QWidget *parent)
     m_shortcuts = loadShortcuts();
     RemoteScreenPage::setFullScreenKey(m_shortcuts.value(QStringLiteral("remote_full_screen")));
     m_security = loadSecurityPreferences();
+    applyVaultKeyStrength();
     m_logging = loadLoggingPreferences();
+    m_connectionInfo = loadConnectionInfoPreferences();
+    RemoteScreenPage::setShowFullScreenLock(m_connectionInfo.statusIndicator);
     m_presentation = loadPresentationPreferences();
     m_highlightRules = loadHighlightRules();
     m_snippets = loadSnippets();
@@ -917,6 +920,13 @@ MainWindow::MainWindow(QWidget *parent)
     });
     connect(TransferList::instance(), &TransferList::changed, this, &MainWindow::updateTransfers);
     updateTransfers();
+    m_connectionIndicator = new StatusIndicator(themedIcon(QStringLiteral("security-high"), QStyle::SP_MessageBoxInformation),
+                                                QStringLiteral("Not encrypted\nWeak encryption\nPost-quantum\nConnecting…"), this);
+    statusBar()->addPermanentWidget(m_connectionIndicator);
+    connect(m_connectionIndicator, &QAbstractButton::clicked, this,
+            [this] { showConnectionInfo(m_sessionTabs->currentWidget()); });
+    connect(m_sessionTabs, &QTabWidget::currentChanged, this, &MainWindow::updateConnectionIndicator);
+    updateConnectionIndicator();
 
     if (firstStart) {
         for (const auto &look : builtInLooks()) {
@@ -1118,6 +1128,7 @@ void MainWindow::createMenus()
         tabsMenu->addAction(action);
         bindShortcut(action, id);
         connect(action, &QAction::triggered, this, slot);
+        return action;
     };
     addTabAction(QStringLiteral("Next Tab"), QStringLiteral("next_tab"), [this] {
         if (m_sessionTabs->count() > 1)
@@ -1138,6 +1149,9 @@ void MainWindow::createMenus()
     });
     addTabAction(QStringLiteral("Multi-exec…"), QStringLiteral("multi_exec"),
                  [this] { chooseMultiExecTargets(); });
+    m_connectionInfoAction = addTabAction(QStringLiteral("Connection Info…"), QStringLiteral("connection_info"),
+                                          [this] { showConnectionInfo(m_sessionTabs->currentWidget()); });
+    m_connectionInfoAction->setVisible(m_connectionInfo.menuItem);
     // The plain splits open the same session at once; "With…" asks.
     addTabAction(QStringLiteral("Split Right"), QStringLiteral("split_right"),
                  [this] { splitActivePane(Qt::Horizontal, QStringLiteral("same")); });
@@ -1527,6 +1541,9 @@ bool MainWindow::eventFilter(QObject *watched, QEvent *event)
     default:
         break;
     }
+    if (event->type() == QEvent::ToolTip && m_sessionTabs && watched == m_sessionTabs->tabBar()
+        && showTabToolTip(static_cast<QHelpEvent *>(event)))
+        return true;
     // The side panel's tab bar, where the tab widget puts it, moved in to
     // start where the session list's box does (and no wider than the room).
     if ((event->type() == QEvent::Move || event->type() == QEvent::Resize) && m_leftTabs
@@ -1662,9 +1679,17 @@ void MainWindow::applyTabSettings(TerminalPage *page, const QString &logName)
         page->setZoomSteps(m_presentation.zoomSteps);
 }
 
+void MainWindow::applyVaultKeyStrength()
+{
+    m_vault.setWantedStrength(m_security.vaultKeyStrength == QStringLiteral("standard")
+                                  ? VaultStrength::Standard
+                                  : VaultStrength::Strong);
+}
+
 void MainWindow::setSecurityPreferences(const SecurityPreferences &preferences)
 {
     m_security = preferences;
+    applyVaultKeyStrength();
     saveSecurityPreferences(preferences);
 }
 

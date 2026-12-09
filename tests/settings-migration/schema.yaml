@@ -103,12 +103,17 @@ security:
   unlock_at_startup: false
   password_store: vault
   offer_to_save_passwords: true
+  vault_key_strength: strong
 logging:
   enabled: false
   folder: ""
   timestamps: true
   plain_text: true
   record: false
+connection_info:
+  tab_tooltip: true
+  status_indicator: false
+  menu_item: true
 local_servers:
   tftp:
     port: 69

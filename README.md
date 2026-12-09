@@ -6,7 +6,7 @@
 [![Latest release](https://img.shields.io/github/v/release/sektorhybrid/OpsRemote?include_prereleases&label=release)](https://github.com/sektorhybrid/OpsRemote/releases)
 [![Licence: GPL-3.0-or-later](https://img.shields.io/badge/licence-GPL--3.0--or--later-blue)](LICENSE)
 
-![OpsRemote in WhiteSur Dark: session tree with status dots and an SSH terminal running htop](docs/screenshots/00-main-ssh-dark.png)
+![OpsRemote in Mojave Dark Orange: session tree with status dots and an SSH terminal running htop over a post-quantum connection](docs/screenshots/00-main-ssh-mojave-dark-orange.png)
 
 ## What is OpsRemote?
 
@@ -47,15 +47,38 @@ On Linux and Windows, the first start of each version unpacks the program, which
 
 The full list, with what differs per system, is in **[docs/features.md](docs/features.md)**.
 
+## Security
+
+OpsRemote is built on established, open cryptography and tells you plainly how each connection is protected.
+
+- **Post-quantum SSH.** SSH, SFTP and SCP prefer the hybrid post-quantum key exchanges ML-KEM (`mlkem768x25519-sha256`) and sntrup761 whenever the server offers them (OpenSSH 9.9 and newer for ML-KEM), so recorded traffic stays protected against future quantum computers. Older servers fall back to Curve25519.
+- **Modern ciphers.** SSH sessions use authenticated encryption such as ChaCha20-Poly1305 or AES-256-GCM; RDP and FTPS use TLS with certificate checks you confirm before trusting a new server.
+- **A 256-bit encrypted vault.** Saved passwords are encrypted with XChaCha20-Poly1305 under a 256-bit key derived from your master password with Argon2id, set by default to use 256 MB of memory so that guessing the password from a stolen copy is slow and costly. The master password is never stored. You can also use the system's own store instead (Windows Credential Manager, the macOS keychain, the Linux keyring).
+- **See what you are connected with.** Each tab can show its key exchange, cipher, and host key or certificate, in the tab's tooltip, the status bar or a Connection Info window. Unencrypted protocols such as Telnet and plain FTP are marked as such.
+- **Careful with secrets.** Passwords and scripts reach servers through private files, never in command lines other users could read; settings and secrets on disk are readable only by you. Security keys (FIDO), SSH certificates and Kerberos are supported.
+
+Details are in [docs/features.md](docs/features.md#security).
+
+## Quality and testing
+
+Every release is tested before it is published, on all three systems it ships for.
+
+- **Real servers, not mocks.** Automated tests connect to real SSH, SFTP, FTP/FTPS, RDP, VNC, Telnet and Rlogin servers and check what a user would: file transfers with checksums, clipboard and keyboard handling, reconnecting after a network drop, and how each connection is protected.
+- **Linux, Windows and macOS.** Each release build is checked on all three systems before it is released, with the same scenarios run on each.
+- **Memory and undefined-behaviour checks.** The test suite also runs on a build instrumented with AddressSanitizer and UndefinedBehaviorSanitizer, so memory errors are caught where they happen.
+- **Security reviews every release.** OpsRemote's own code is reviewed for security before each release, and every bundled library is checked against published vulnerabilities, with updates verified against their authors' signing keys before they are used.
+- **Your settings keep working.** Every change to a saved setting comes with tested upgrade steps, and saved sessions, passwords and preferences carry over from earlier versions.
+
 ## Screenshots
 
 | | |
 |---|---|
-| ![Split panes](docs/screenshots/02-split-panes-light.png) Split panes on several servers | ![Files pane](docs/screenshots/03-files-pane-light.png) Files pane next to the terminal |
-| ![Looks](docs/screenshots/04-looks-light.png) Preferences → Appearance → Looks | ![Session editor](docs/screenshots/05-session-editor-light.png) Session editor |
-| ![Network tools](docs/screenshots/06-network-tools-light.png) Network tools: iperf3 bandwidth test | ![Main window](docs/screenshots/01-main-ssh-light.png) WhiteSur: session tree with status dots and htop |
-| ![SSH tunnels](docs/screenshots/08-tunnels-dark.png) SSH tunnels | ![Terminal appearance](docs/screenshots/09-terminal-appearance-dark.png) Terminal colours and font |
-| ![Connections](docs/screenshots/10-connections-dark.png) Preferences → Connections | ![Dark theme with Files pane](docs/screenshots/07-main-files-dark.png) WhiteSur Dark: Files pane and htop |
+| ![Main window in OpsRemote Light Orange](docs/screenshots/01-main-ssh-opsremote-orange.png) Main window (OpsRemote Light Orange) | ![Split panes in Nord](docs/screenshots/02-split-panes-nord.png) Split panes on one server (Nord) |
+| ![Files pane in Mojave Orange](docs/screenshots/03-files-pane-mojave-orange.png) Files pane next to the terminal (Mojave Orange) | ![VNC to a Linux desktop in Mojave Orange](docs/screenshots/04-vnc-linux-desktop-mojave-orange.png) VNC to a Linux desktop (Mojave Orange) |
+| ![Remote desktop to Windows 11 in Mojave Dark Orange](docs/screenshots/05-rdp-windows-desktop-mojave-dark-orange.png) Remote desktop to Windows 11 (Mojave Dark Orange) | ![Remote desktop to a Linux desktop in Mojave Dark Orange](docs/screenshots/06-rdp-linux-desktop-mojave-dark-orange.png) Remote desktop to a Linux desktop (Mojave Dark Orange) |
+| ![Terminal menu with Connection Info in Nord](docs/screenshots/07-terminal-menu-nord.png) The terminal's menu, with Connection Info (Nord) | ![Session editor in OpsRemote Light Blue](docs/screenshots/08-session-editor-opsremote-blue.png) Session editor (OpsRemote Light Blue) |
+| ![Preferences, Looks in OpsRemote Dark](docs/screenshots/09-looks-opsremote-dark.png) Preferences → Appearance → Looks (OpsRemote Dark) | ![SSH tunnels](docs/screenshots/10-tunnels-dark.png) SSH tunnels with live state (dark look) |
+| ![Network Tools in OpsRemote Light Blue](docs/screenshots/11-network-tools-opsremote-blue.png) Network Tools: iperf3 bandwidth test (OpsRemote Light Blue) | |
 
 ## Documentation
 

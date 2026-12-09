@@ -328,6 +328,7 @@ signals:
     // tried first and rejected.
     void typedPasswordWorked(const QString &password, bool replaces);
     void connected();
+    void connectionInfo(const ConnectionInfo &info);
     void forwardReady(quint16 localPort);
     void forwardStatus(int index, bool listening, const QString &message);
     void forwardConnectionFailed(int index, const QString &message);
@@ -488,6 +489,8 @@ private:
     };
     QList<X11Forward> m_x11Forwards;
     SshHostKeyStatus m_hostKeyStatus = SshHostKeyStatus::Unknown;
+    QString m_hostKeyType;        // for connectionInfo()
+    QString m_hostKeyFingerprint;
     bool m_awaitingHostKey = false;
     AuthStage m_stage = AuthStage::PublicKey;
     PendingInput m_pendingInput = PendingInput::None;
@@ -809,6 +812,8 @@ void SshWorker::verifyHostKey()
     ssh_clean_pubkey_hash(&hash);
     const auto fingerprint = QString::fromUtf8(fingerprintText);
     ssh_string_free_char(fingerprintText);
+    m_hostKeyType = keyType;
+    m_hostKeyFingerprint = fingerprint;
 
     switch (ssh_session_is_known_server(m_session)) {
     case SSH_KNOWN_HOSTS_OK:
@@ -1246,6 +1251,17 @@ void SshWorker::cancelPrompts()
 
 void SshWorker::openShell()
 {
+    // What was negotiated, for the tab's connection info.
+    {
+        const auto text = [](const char *value) { return value ? QString::fromUtf8(value) : QString(); };
+        QStringList jumps;
+        for (const auto &jump : m_settings.jumps)
+            jumps.append(jump.host);
+        emit connectionInfo(sshConnectionInfo(
+            text(ssh_get_kex_algo(m_session)), text(ssh_get_cipher_out(m_session)),
+            text(ssh_get_hmac_out(m_session)), text(ssh_get_serverbanner(m_session)),
+            m_hostKeyType, m_hostKeyFingerprint, jumps.join(QStringLiteral(" → "))));
+    }
     if (m_settings.forwardPort > 0) {
         openForward();
         return;
@@ -2821,6 +2837,10 @@ SshSession::SshSession(QObject *parent)
     connect(m_worker, &SshWorker::inputRequired, this, &SshSession::inputRequired);
     connect(m_worker, &SshWorker::typedPasswordWorked, this, &SshSession::typedPasswordWorked);
     connect(m_worker, &SshWorker::connected, this, &SshSession::connected);
+    connect(m_worker, &SshWorker::connectionInfo, this, [this](const ConnectionInfo &info) {
+        m_connectionInfo = info;
+        emit connectionInfoChanged();
+    });
     connect(m_worker, &SshWorker::forwardReady, this, &SshSession::forwardReady);
     connect(m_worker, &SshWorker::forwardStatus, this, &SshSession::forwardStatus);
     connect(m_worker, &SshWorker::forwardConnectionFailed, this, &SshSession::forwardConnectionFailed);

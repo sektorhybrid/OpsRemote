@@ -18,5 +18,6 @@ files to state. The complete diff against upstream is in
 | `lib/TerminalDisplay.h`, `lib/TerminalDisplay.cpp` | The multi-line paste confirmation is a resizable window showing the whole text, in place of a fixed-size message box; the text can be edited there before it is pasted ("Edit the text", or `setEditMultilinePaste()` to open it editable). `selectionFinished()` is emitted when a selection is finished (mouse released, double- or triple-click), and `pasteText()` pastes any text the way the clipboard is pasted. |
 | `lib/Filter.h`, `lib/Filter.cpp`, `lib/qtermwidget_interface.h` | Links (web addresses and OSC 8 hyperlinks) can be switched off: `setLinksEnabled()` / `linksEnabled()`, so the link filters find nothing while off. |
 | `lib/Vt102Emulation.cpp` | A terminal reset also switches off focus reports (mode 1004); before, they stayed on after a reset. |
+| `lib/TerminalDisplay.cpp` | `AutoScrollHandler::eventFilter` casts an event to a mouse event only in the mouse cases; before, it cast every event (input method queries too), which is undefined behaviour (found by UndefinedBehaviorSanitizer, 2026-12-09). |
 
 Changed places in the sources are marked "OpsRemote addition".

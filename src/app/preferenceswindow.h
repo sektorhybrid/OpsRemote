@@ -77,6 +77,7 @@ private:
     void buildSftpPage();
     void buildSecurityPage();
     void buildLoggingPage();
+    void buildConnectionInfoPage();
     void buildSnippetsPage();
     void buildHighlightsPage();
     void buildPresentationPage();

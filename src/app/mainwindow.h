@@ -13,6 +13,7 @@
 #include "credentialvault.h"
 #include "terminalappearance.h"
 #include "clipboard.h"
+#include "connectioninfo.h"
 #include "preferences.h"
 #include "runcommand.h"
 #include "sshsession.h"
@@ -224,6 +225,13 @@ public:
     void setSftpPreferences(const SftpPreferences &preferences) { saveSftpPreferences(preferences); }
     SecurityPreferences securityPreferences() const { return m_security; }
     void setSecurityPreferences(const SecurityPreferences &preferences);
+    ConnectionInfoPreferences connectionInfoPreferences() const { return m_connectionInfo; }
+    void setConnectionInfoPreferences(const ConnectionInfoPreferences &preferences);
+    // A tab's connection info (its active pane's, for a split tab);
+    // nullptr: the current tab's.
+    ConnectionInfo connectionInfoOf(QWidget *page) const;
+    // nullptr: the current tab's.
+    void showConnectionInfo(QWidget *page);
     LoggingPreferences loggingPreferences() const { return m_logging; }
     void setLoggingPreferences(const LoggingPreferences &preferences);
     LocalShellPreferences localShellPreferences() const { return m_localShell; }
@@ -309,7 +317,14 @@ private:
 public:
     static QPalette withFadedDisabledButtons(QPalette palette);
     QPalette paletteFor(const QString &themeKey, const QHash<QString, QColor> &customColors) const;
+private slots:
+    void updateConnectionIndicator();
+
 private:
+    void watchConnectionInfo(QObject *page);
+    bool showTabToolTip(class QHelpEvent *event);
+    // Passes the Preferences' vault key strength to m_vault.
+    void applyVaultKeyStrength();
     void syncMenuChecks();
     TerminalAppearance effectiveTerminalAppearance() const;
     bool ensureVaultUnlocked();
@@ -449,6 +464,7 @@ private:
     QHash<QString, QAction *> m_shortcutActions;
     SecurityPreferences m_security;
     LoggingPreferences m_logging;
+    ConnectionInfoPreferences m_connectionInfo;
     PresentationPreferences m_presentation;
     SessionListPreferences m_sessionList;
     LocalShellPreferences m_localShell;
@@ -488,6 +504,8 @@ private:
     MessageLog *m_messageLog = nullptr;
     class MessagesIndicator *m_messagesIndicator = nullptr;
     class StatusIndicator *m_transfersIndicator = nullptr;
+    class StatusIndicator *m_connectionIndicator = nullptr;
+    QAction *m_connectionInfoAction = nullptr; // Tabs → Connection Info…
     LocalServersWindow *m_localServersWindow = nullptr;
     QPointer<ScriptsWindow> m_scriptsWindow;
     CommandsPanel *m_commandsPanel = nullptr;

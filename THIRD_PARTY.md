@@ -35,7 +35,7 @@ texts in `licenses/<platform>/`.
 | Component | Licence | Use |
 |---|---|---|
 | [Qt 6](https://www.qt.io) (Base, SVG, Serial Port, Wayland, image formats) | LGPL-3.0 | User interface. On Windows, `Qt6Core.dll` is **modified** by Thanos Athanasopoulos (2026): Fedora's MinGW Qt base package rebuilt with the patches in [packaging/qt/patches](packaging/qt/patches) (a fix for a fault each time a thread ends; see the patch). On Linux, `libQt6Core` and `libQt6Network` are **modified** the same way: AlmaLinux's Qt base package rebuilt with Qt's published security fixes, listed in [packaging/qt-linux/OPSREMOTE-CHANGES.md](packaging/qt-linux/OPSREMOTE-CHANGES.md). On macOS, Qt 6.8.5 is built from Qt's archives with the same fixes (one backported to 6.8: [packaging/qt-macos/OPSREMOTE-CHANGES.md](packaging/qt-macos/OPSREMOTE-CHANGES.md)), so `QtCore` and `QtNetwork` are **modified** there too. |
-| [FreeRDP](https://www.freerdp.com) 3.33.1 | Apache-2.0 | Remote desktop (RDP) |
+| [FreeRDP](https://www.freerdp.com) 3.34.2 | Apache-2.0 | Remote desktop (RDP) |
 | [LibVNCServer](https://libvnc.github.io)'s libvncclient 0.9.15, **modified**: three upstream security fixes applied ([packaging/libvncserver](packaging/libvncserver/OPSREMOTE-CHANGES.md)) | GPL-2.0-or-later | VNC |
 | [libssh](https://www.libssh.org) 0.12.2 | LGPL-2.1-or-later | SSH and SFTP |
 | [libfido2](https://developers.yubico.com/libfido2/) (1.17.0 on Windows) | BSD-2-Clause | FIDO2 security keys for SSH |

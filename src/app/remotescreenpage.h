@@ -9,6 +9,8 @@
 #include <QPointer>
 #include <QWidget>
 
+#include "connectioninfo.h"
+
 class QKeyEvent;
 class QLabel;
 class QPushButton;
@@ -36,6 +38,9 @@ public:
     // The full-screen key ("remote_full_screen" in Keyboard shortcuts), for
     // every remote desktop tab; set by the main window.
     static void setFullScreenKey(const QKeySequence &key);
+    // The lock on the full-screen bar (Preferences → Connections →
+    // Connection info → Status bar indicator), for every remote screen.
+    static void setShowFullScreenLock(bool show);
 
     explicit RemoteScreenPage(QWidget *parent = nullptr);
     ~RemoteScreenPage() override;
@@ -53,6 +58,9 @@ public:
     // canSpanMonitors()); Ctrl+Alt+Enter toggles it from inside the tab.
     bool isFullScreenDesktop() const { return m_fullScreen; }
     void setFullScreen(bool on);
+    // How the connection is protected (Preferences → Connections →
+    // Connection info); empty until connected.
+    const ConnectionInfo &connectionInfo() const { return m_connectionInfo; }
 
 signals:
     void statusMessage(const QString &message);
@@ -62,8 +70,16 @@ signals:
     void fullScreenChanged(bool on);
     // The user asked to close this tab (after the session ended).
     void closeRequested();
+    void connectionInfoChanged();
+    // The full-screen bar's lock was clicked.
+    void connectionInfoRequested();
 
 protected:
+    void setConnectionInfo(const ConnectionInfo &info)
+    {
+        m_connectionInfo = info;
+        emit connectionInfoChanged();
+    }
     // The keys of a combination, pressed and released in order.
     enum class Key { Control, Alt, Delete, Backspace, Escape, Tab, Print, Windows };
     virtual void sendKey(Key key, bool down) = 0;
@@ -124,6 +140,10 @@ protected:
     qreal m_connectScale = 1.0;
 
 private:
+    void updateFullScreenLock();
+    static bool s_showFullScreenLock;
+    class QPushButton *m_fullScreenLock = nullptr;
+    ConnectionInfo m_connectionInfo;
     QTabWidget *tabWidget() const;
     void showFullScreenBar();
 

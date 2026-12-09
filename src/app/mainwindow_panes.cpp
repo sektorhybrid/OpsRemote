@@ -230,8 +230,10 @@ SplitTab *MainWindow::splitTabOf(TerminalPage *beside)
     m_sessionTabs->removeTab(index);
     auto *split = new SplitTab(beside, m_sessionTabs);
     connect(split, &SplitTab::activePaneChanged, this, [this, split] {
-        if (m_sessionTabs->currentWidget() == split)
+        if (m_sessionTabs->currentWidget() == split) {
             showSftpPanelForCurrentTab();
+            updateConnectionIndicator();
+        }
     });
     m_sessionTabs->insertTab(index, split, icon, title);
     m_sessionTabs->setTabToolTip(index, toolTip);

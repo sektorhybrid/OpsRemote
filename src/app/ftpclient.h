@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include "connectioninfo.h"
 #include "proxy.h"
 #include "remotefiles.h"
 
@@ -57,6 +58,8 @@ public:
     void retryLogin(const QString &password);
 
     QString fileProtocol() const override { return m_protocol; }
+    // TLS details; filled in just before connected().
+    const ConnectionInfo &connectionInfo() const { return m_connectionInfo; }
     void listDirectory(const QString &path) override;
     void makeDirectory(const QString &path) override;
     void renamePath(const QString &from, const QString &to) override;
@@ -90,6 +93,7 @@ private:
     FtpWorker *m_worker = nullptr;
     int m_nextJobId = 1;
     QString m_protocol = QStringLiteral("FTP");
+    ConnectionInfo m_connectionInfo;
 };
 
 // SHA-256 fingerprint as colon-separated hex.

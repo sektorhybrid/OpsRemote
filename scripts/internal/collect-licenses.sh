@@ -196,8 +196,19 @@ print("%s %s  (licence: %s; source: %s)" % (f["full_name"], installed, f["licens
 }
 
 if [[ "${PLATFORM}" == macos ]]; then
+    # Only libraries not built here: one with the same name in a built prefix
+    # (OpenSSL, libssh, FreeRDP… in ~/opsremote-deps) has its licence there,
+    # and a Homebrew keg with that file name would be credited wrongly
+    # (2026-12-09: libcrypto.3.dylib matched a stale openssl@3.2 keg).
+    built_here() {
+        local folder
+        for folder in "${@:2}"; do
+            [[ -e "${folder}/lib/$1" ]] && return 0
+        done
+        return 1
+    }
     while IFS= read -r -d '' file; do
-        copy_formula "$(basename "${file}")"
+        built_here "$(basename "${file}")" "${@:3}" || copy_formula "$(basename "${file}")"
     done < <(find "${BUNDLE}" -name '*.dylib' -print0)
     # Built from source (Qt, FreeRDP, libvncserver).
     for folder in "${@:3}"; do

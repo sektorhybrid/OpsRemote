@@ -12,6 +12,7 @@
 #include <functional>
 #include <optional>
 
+class QTabBar;
 class QLabel;
 class QTabWidget;
 class QWidget;
@@ -80,6 +81,7 @@ private:
     void showIndicator(const QRect &globalRect);
 
     QTabWidget *m_tabs;
+    QPointer<QTabBar> m_bar; // the strip whose events this filters
     QPointer<QWidget> m_dragged;
     QPointer<QWidget> m_indicator;
     QPointer<QLabel> m_picture;

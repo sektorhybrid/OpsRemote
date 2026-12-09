@@ -188,6 +188,8 @@ RdpPage::RdpPage(const RdpConnectionSettings &settings, QWidget *parent)
     });
 
     m_session = new RdpSession(this);
+    connect(m_session, &RdpSession::connectionInfoChanged, this,
+            [this] { setConnectionInfo(m_session->connectionInfo()); });
     connect(m_session, &RdpSession::resizeSupported, this, [this] {
         m_resizeSupported = true;
         // The tab may have changed size while connecting.

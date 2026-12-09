@@ -56,7 +56,7 @@ add_subdirectory(third_party/qtermwidget EXCLUDE_FROM_ALL)
 
 # Settings from earlier versions migrated (tests/settings-migration): built
 # only when asked for, not part of the package.
-#   cmake --build build/dev --target opsremote settings-migration-test && ctest --test-dir build/dev
+#   cmake --build build/dev --target opsremote settings-migration-test credential-vault-test && ctest --test-dir build/dev
 enable_testing()
 add_executable(settings-migration-test EXCLUDE_FROM_ALL
     tests/settingsmigrationtest.cpp
@@ -66,6 +66,16 @@ target_include_directories(settings-migration-test PRIVATE src/app src/platform)
 target_link_libraries(settings-migration-test PRIVATE Qt6::Gui yaml-cpp::yaml-cpp)
 add_test(NAME settings-migration
          COMMAND settings-migration-test "${CMAKE_CURRENT_SOURCE_DIR}/tests/settings-migration")
+# The credential vault file: old PTVAULT1 files, re-keying, both strengths.
+add_executable(credential-vault-test EXCLUDE_FROM_ALL
+    tests/credentialvaulttest.cpp
+    src/app/credentialvault.cpp
+    src/platform/appdirs.cpp
+    $<IF:$<BOOL:${WIN32}>,src/platform/appdirs_windows.cpp,src/platform/appdirs_unix.cpp>
+)
+target_include_directories(credential-vault-test PRIVATE src/app src/platform)
+target_link_libraries(credential-vault-test PRIVATE Qt6::Core yaml-cpp::yaml-cpp PkgConfig::SODIUM)
+add_test(NAME credential-vault COMMAND credential-vault-test)
 # Every saved setting with its default, against the committed snapshot.
 add_test(NAME settings-schema
          COMMAND "${CMAKE_COMMAND}" "-DAPP=$<TARGET_FILE:opsremote>"
@@ -88,6 +98,7 @@ qt_add_executable(opsremote
     src/app/mainwindow_sessions.cpp
     src/app/mainwindow_sessionwindow.cpp
     src/app/mainwindow_tabs.cpp
+    src/app/mainwindow_connectioninfo.cpp
     src/app/mainwindow_tools.cpp
     src/app/mainwindow.h
     src/app/session.cpp
@@ -114,6 +125,7 @@ qt_add_executable(opsremote
     src/app/vncsession.h
     src/app/sshoptions.cpp
     src/app/sshauth.cpp
+    src/app/connectioninfo.cpp
     src/app/automation.cpp
     src/app/scripts.cpp
     src/app/sidepanels.cpp

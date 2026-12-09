@@ -22,7 +22,11 @@ source "${PROJECT_DIR}/scripts/internal/lib/errors.sh"
 PREFIX="${1:-${HOME}/opsremote-qt}"
 QT_VERSION=6.8.5
 # Part of the built-module markers: a prefix built another way is rebuilt.
-BUILD_KIND=dylib
+# TLS through Apple's SecureTransport (decision of 2026-11-28), OpenSSL off:
+# otherwise Qt picks up Homebrew's OpenSSL for its optional plugin and names
+# its versioned folder, which a "brew upgrade" removes (2026-12-08). The new
+# kind rebuilds a Qt built the old way once.
+BUILD_KIND=dylib-securetransport
 # SHA-256 of the archives, pinned when checked against Qt's md5sums.txt
 # (Qt publishes no SHA-256 for its delayed open-source LTS releases).
 MODULES=(
@@ -83,7 +87,7 @@ main() {
         case "${module}" in
             qtbase)
                 options=(-DCMAKE_INSTALL_PREFIX="${PREFIX}" -DFEATURE_icu=OFF -DFEATURE_sql=OFF
-                    -DFEATURE_dbus=OFF -DFEATURE_framework=OFF) ;;
+                    -DFEATURE_dbus=OFF -DFEATURE_framework=OFF -DFEATURE_openssl=OFF) ;;
             qttools)
                 options=(-DFEATURE_assistant=OFF -DFEATURE_designer=OFF -DFEATURE_distancefieldgenerator=OFF
                     -DFEATURE_pixeltool=OFF -DFEATURE_qtdiag=OFF -DFEATURE_qtplugininfo=OFF

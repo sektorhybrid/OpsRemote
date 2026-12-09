@@ -740,6 +740,8 @@ void SftpPanel::showContextMenu(const QPoint &position)
         follow->setToolTip(QStringLiteral("For this tab only; the session's setting stays as it is."));
         connect(follow, &QAction::toggled, this, [this](bool on) { m_setFollowing(on); });
     }
+    if (m_extendMenu)
+        m_extendMenu(&menu);
     menu.exec(m_view->viewport()->mapToGlobal(position));
 }
 

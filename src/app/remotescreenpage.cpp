@@ -15,6 +15,7 @@
 #include <QPainter>
 #include <QPixmap>
 #include <QPushButton>
+#include <QStyle>
 #include <QScreen>
 #include <QTabWidget>
 #include <QTimer>
@@ -47,8 +48,18 @@ RemoteScreenPage::RemoteScreenPage(QWidget *parent)
     auto *leave = new QPushButton(m_fullScreenBar); // text in showFullScreenBar()
     m_fullScreenLeave = leave;
     leave->setFocusPolicy(Qt::NoFocus);
+    // How the connection is protected; opens Connection Info (MainWindow).
+    m_fullScreenLock = new QPushButton(m_fullScreenBar);
+    m_fullScreenLock->setObjectName(QStringLiteral("fullScreenLock"));
+    m_fullScreenLock->setFocusPolicy(Qt::NoFocus);
+    m_fullScreenLock->setFlat(true);
+    m_fullScreenLock->setToolTip(QStringLiteral("Connection Info"));
+    connect(m_fullScreenLock, &QPushButton::clicked, this, &RemoteScreenPage::connectionInfoRequested);
+    connect(this, &RemoteScreenPage::connectionInfoChanged, this, &RemoteScreenPage::updateFullScreenLock);
     layout->addWidget(m_fullScreenText);
+    layout->addWidget(m_fullScreenLock);
     layout->addWidget(leave);
+    updateFullScreenLock();
     m_fullScreenBar->hide();
     connect(leave, &QPushButton::clicked, this, [this] { setFullScreen(false); });
     m_fullScreenBarTimer = new QTimer(this);
@@ -70,6 +81,31 @@ RemoteScreenPage::~RemoteScreenPage()
         disconnect(m_placeholder, nullptr, this, nullptr);
         m_placeholder->deleteLater();
     }
+}
+
+bool RemoteScreenPage::s_showFullScreenLock = false;
+
+void RemoteScreenPage::setShowFullScreenLock(bool show)
+{
+    s_showFullScreenLock = show;
+}
+
+void RemoteScreenPage::updateFullScreenLock()
+{
+    using Security = ConnectionInfo::Security;
+    QString text = QStringLiteral("Connecting…");
+    QString icon = QStringLiteral("security-medium");
+    switch (m_connectionInfo.security) {
+    case Security::PostQuantum: text = QStringLiteral("Post-quantum"); icon = QStringLiteral("security-high"); break;
+    case Security::Encrypted: text = QStringLiteral("Encrypted"); break;
+    case Security::Unencrypted: text = QStringLiteral("Not encrypted"); icon = QStringLiteral("security-low"); break;
+    case Security::Weak: text = QStringLiteral("Weak encryption"); icon = QStringLiteral("security-low"); break;
+    case Security::Local: text = QStringLiteral("Local"); icon = QStringLiteral("computer"); break;
+    case Security::Unknown: break;
+    }
+    m_fullScreenLock->setText(text);
+    m_fullScreenLock->setIcon(QIcon::fromTheme(icon, style()->standardIcon(QStyle::SP_MessageBoxInformation)));
+    m_fullScreenLock->setVisible(s_showFullScreenLock);
 }
 
 int RemoteScreenPage::testMonitorCount()

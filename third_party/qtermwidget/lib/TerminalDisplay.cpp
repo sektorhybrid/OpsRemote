@@ -3867,11 +3867,13 @@ bool AutoScrollHandler::eventFilter(QObject* watched,QEvent* event)
     Q_ASSERT( watched == parent() );
     Q_UNUSED( watched )
 
-    QMouseEvent* mouseEvent = (QMouseEvent*)event;
+    // OpsRemote addition: cast only once the type is known; casting every event
+    // (input method queries too) is undefined behaviour (UBSan).
     switch (event->type())
     {
         case QEvent::MouseMove:
         {
+            QMouseEvent* mouseEvent = static_cast<QMouseEvent*>(event);
             bool mouseInWidget = widget()->rect().contains(mouseEvent->pos());
 
             if (mouseInWidget)
@@ -3888,7 +3890,7 @@ bool AutoScrollHandler::eventFilter(QObject* watched,QEvent* event)
                 break;
         }
         case QEvent::MouseButtonRelease:
-            if (_timerId && (mouseEvent->buttons() & ~Qt::LeftButton))
+            if (_timerId && (static_cast<QMouseEvent*>(event)->buttons() & ~Qt::LeftButton))
             {
                 killTimer(_timerId);
                 _timerId = 0;

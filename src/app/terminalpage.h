@@ -4,6 +4,7 @@
 #pragma once
 
 #include "automation.h"
+#include "connectioninfo.h"
 #include "preferences.h"
 #include "reconnect.h"
 #include "sshsession.h"
@@ -61,6 +62,11 @@ public:
     void setShortcuts(const QHash<QString, QKeySequence> &shortcuts);
     // Whether an SSH tab has a live connection (local shells count as connected).
     bool isConnected() const;
+    // How this tab's connection is protected (Preferences → Connections →
+    // Connection info). Local tabs know at once; SSH once connected. Tabs
+    // running a program (mosh, containers) get theirs from MainWindow.
+    const ConnectionInfo &connectionInfo() const { return m_connectionInfo; }
+    void setConnectionInfo(const ConnectionInfo &info);
     // Where files dropped on this terminal can go (filedrop.h); None types
     // their paths. Set by MainWindow for the kinds that support it.
     enum class FileDropKind { None, Local, Ssh, Docker, Kubernetes, Wsl };
@@ -140,6 +146,7 @@ signals:
     // Logged on: the login script finished, or there was none (after
     // connecting); for the session's "after logging on" script.
     void loggedOn();
+    void connectionInfoChanged();
 
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
@@ -221,6 +228,7 @@ private:
     QElapsedTimer m_streamLastData; // since the server last sent something
     SshSession *m_ssh = nullptr;
     StreamConnection *m_stream = nullptr;
+    ConnectionInfo m_connectionInfo;
     QPointer<JumpChain> m_jumpChain;
     QPointer<SftpPanel> m_sftpPanel;
     TerminalAppearance m_appearance;

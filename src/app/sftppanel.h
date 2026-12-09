@@ -52,6 +52,9 @@ public:
     // An SSH tab's panel: whether it follows the terminal's folder, and a way
     // to switch that for the tab (offered in the right-click menu).
     void setFollowControl(std::function<bool()> following, std::function<void(bool)> setFollowing);
+    // Adds entries of the owner's to the end of the right-click menu (the
+    // Files tab: Connection Info…).
+    void setMenuExtension(std::function<void(QMenu *)> extend) { m_extendMenu = std::move(extend); }
     void openSync();
     QString currentPath() const { return m_currentPath; }
     // The width that shows every column of the files listed without cutting
@@ -64,6 +67,7 @@ public:
 private:
     std::function<bool()> m_following;
     std::function<void(bool)> m_setFollowing;
+    std::function<void(QMenu *)> m_extendMenu;
     void showStatus(const QString &text);
     void setStatusText(const QString &text); // showStatus without the log line
     void showMessage(const QString &text, bool error);

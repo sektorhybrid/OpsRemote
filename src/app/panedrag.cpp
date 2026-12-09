@@ -55,7 +55,10 @@ PaneDrag::PaneDrag(QTabWidget *tabs) : QObject(tabs), m_tabs(tabs)
         if (m_dragged && m_overTab >= 0 && m_overTab < m_tabs->count())
             m_tabs->setCurrentIndex(m_overTab);
     });
-    m_tabs->tabBar()->installEventFilter(this);
+    // Remembered: events reach the filter while ~QTabWidget runs, when its
+    // tabBar() can no longer be called (UBSan, 2026-12-09).
+    m_bar = m_tabs->tabBar();
+    m_bar->installEventFilter(this);
     m_follow.setInterval(16);
     connect(&m_follow, &QTimer::timeout, this, [this] {
         if (m_dragged)
@@ -277,9 +280,9 @@ bool PaneDrag::eventFilter(QObject *watched, QEvent *event)
     }
 
     // A tab pulled down out of the tab strip is dragged.
-    auto *bar = m_tabs->tabBar();
-    if (watched != bar)
+    if (!m_bar || watched != m_bar)
         return false;
+    auto *bar = m_bar.data();
     if (!pullTabs)
         return false;
     if (event->type() == QEvent::MouseButtonPress) {

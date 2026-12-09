@@ -16,6 +16,7 @@
 #include <QFormLayout>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QMenu>
 #include <QLineEdit>
 #include <QMessageBox>
 #include <QPlainTextEdit>
@@ -68,6 +69,12 @@ void FilesPage::build(const QString &user, const QString &host, bool log)
 
     auto *splitter = new QSplitter(Qt::Vertical, this);
     m_panel = new SftpPanel(splitter);
+    m_panel->setMenuExtension([this](QMenu *menu) {
+        if (!m_connectionInfoItem)
+            return;
+        menu->addSeparator();
+        menu->addAction(QStringLiteral("Connection Info…"), this, &FilesPage::connectionInfoRequested);
+    });
     m_panel->setOwnerPage(this);
     m_panel->setTitle(user.isEmpty() ? host : QStringLiteral("%1@%2").arg(user, host));
     m_panel->setDisconnectedText(QStringLiteral("Disconnected."));
@@ -172,6 +179,9 @@ void FilesPage::startSsh()
         ? m_sshSettings.host
         : QStringLiteral("%1:%2").arg(m_sshSettings.host).arg(m_sshSettings.port);
     m_sshSession = new SshSession(this);
+    setConnectionInfo({});
+    connect(m_sshSession, &SshSession::connectionInfoChanged, this,
+            [this] { setConnectionInfo(m_sshSession->connectionInfo()); });
     setState(QStringLiteral("Connecting to %1…").arg(server), false);
     connect(m_sshSession, &SshSession::statusMessage, this, [this](const QString &message) {
         setState(message, false);
@@ -242,6 +252,7 @@ void FilesPage::startFtp()
         m_ftpSession->deleteLater();
     }
     m_ftpSession = new FtpSession(this);
+    setConnectionInfo({});
     setState(QStringLiteral("Connecting to %1…").arg(m_ftpSettings.host), false);
     connect(m_ftpSession, &FtpSession::logLine, this, [this](const QString &line) {
         m_log->appendPlainText(line);
@@ -250,6 +261,7 @@ void FilesPage::startFtp()
         setState(message, false); // the page's own status line, not the tab strip
     });
     connect(m_ftpSession, &FtpSession::connected, this, [this](const QString &protocol) {
+        setConnectionInfo(m_ftpSession->connectionInfo());
         // An earlier status message says when only the log-on is encrypted.
         if (protocol == QStringLiteral("FTPS") && m_state->text().startsWith(QStringLiteral("Connecting")))
             setState(QStringLiteral("Connected to %1 over FTPS (encrypted).").arg(m_ftpSettings.host), false);

@@ -40,8 +40,8 @@ main() {
         "${PROJECT_DIR}/" "${host}:${REMOTE_DIR}/"
     # The commands go on standard input, as written here. Not a login shell
     # (the user's profile is theirs): the system's PATH plus Homebrew's; its
-    # libraries are found through pkg-config (OpenSSL 4 and libssh are
-    # keg-only).
+    # tools only; OpenSSL, libssh, FreeRDP and LibVNC come from
+    # ~/opsremote-deps (build-deps-macos.sh).
     ssh "${host}" /bin/bash -s -- "${REMOTE_DIR}" <<'MAC'
 set -euo pipefail
 export PATH=/usr/bin:/bin:/usr/sbin:/sbin
@@ -55,9 +55,27 @@ cd "$1"
 ./scripts/internal/build-qt-macos.sh
 ./scripts/internal/build-deps-macos.sh
 brew="$(brew --prefix)"
-PKG_CONFIG_PATH="${HOME}/opsremote-deps/lib/pkgconfig:${brew}/opt/openssl@4/lib/pkgconfig:${brew}/opt/libssh/lib/pkgconfig" \
+# A Homebrew upgrade removes the versioned Cellar folder the CMake cache
+# named (2026-12-08: openssl@4 4.1.0 → 4.1.1): configure afresh then.
+if [[ -f build/mac/CMakeCache.txt ]]; then
+    stale=""
+    while IFS= read -r path; do
+        [[ -e "${path}" ]] || stale="${path}"
+    done < <(grep -o '/[^;:=" ]*/Cellar/[^;:=" ]*' build/mac/CMakeCache.txt | sort -u)
+    # Homebrew's OpenSSL or libssh in the cache: from before they were built
+    # in ~/opsremote-deps (2026-12-09: the app linked them, two OpenSSLs).
+    if grep -q -E 'opt/(openssl|libssh)|Cellar/(openssl|libssh)' build/mac/CMakeCache.txt; then
+        stale="Homebrew's OpenSSL or libssh"
+    fi
+    if [[ -n "${stale}" ]]; then
+        echo "==> build/mac names a removed Homebrew folder (${stale}): configured afresh"
+        rm -f build/mac/CMakeCache.txt
+    fi
+fi
+PKG_CONFIG_PATH="${HOME}/opsremote-deps/lib/pkgconfig" \
     cmake -S . -B build/mac -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo \
-    -DCMAKE_PREFIX_PATH="${HOME}/opsremote-qt;${HOME}/opsremote-deps" > /dev/null
+    -DCMAKE_PREFIX_PATH="${HOME}/opsremote-qt;${HOME}/opsremote-deps" \
+    -DCMAKE_CXX_FLAGS="-I${HOME}/opsremote-deps/include" -DCMAKE_C_FLAGS="-I${HOME}/opsremote-deps/include" > /dev/null
 ninja -C build/mac
 ./scripts/internal/make-bundle-macos.sh build/mac dist/mac/OpsRemote
 MAC

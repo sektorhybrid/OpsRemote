@@ -108,7 +108,8 @@ class StatusIndicator final : public QAbstractButton
 {
     Q_OBJECT
 public:
-    // widestText: the longest text it will show, which sets its width.
+    // widestText: the longest text it will show, which sets its width;
+    // several candidates one per line, when which is widest depends on the font.
     StatusIndicator(const QIcon &icon, const QString &widestText, QWidget *parent = nullptr);
     void setState(const QString &text, bool active);
     QString stateText() const { return m_text; }

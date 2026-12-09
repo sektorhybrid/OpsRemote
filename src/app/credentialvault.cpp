@@ -10,6 +10,7 @@
 #include <QFile>
 #include <QFileDevice>
 #include <QFileInfo>
+#include <QScopeGuard>
 
 #include <sodium.h>
 #include <yaml-cpp/yaml.h>
@@ -17,7 +18,11 @@
 #include <algorithm>
 
 namespace {
-constexpr char VaultMagic[] = "PTVAULT1";
+// PTVAULT1: magic, salt, nonce, data (key always Standard).
+// PTVAULT2: magic, one strength byte, salt, nonce, data. The magic (and the
+// strength byte) are the authenticated data, so a changed byte fails.
+constexpr char VaultMagicV1[] = "PTVAULT1";
+constexpr char VaultMagic[] = "PTVAULT2";
 constexpr qsizetype VaultMagicSize = sizeof(VaultMagic) - 1;
 
 void setError(QString *error, const QString &message)
@@ -67,7 +72,7 @@ bool CredentialVault::initialize(const QString &masterPassword, QString *error)
     }
 
     randombytes_buf(m_salt.data(), m_salt.size());
-    if (!deriveKey(masterPassword, error))
+    if (!deriveKey(masterPassword, m_wantedStrength, error))
         return false;
     m_passwords.clear();
     m_unlocked = true;
@@ -89,7 +94,39 @@ bool CredentialVault::unlock(const QString &masterPassword, QString *error)
         return false;
     }
     lock();
-    return loadEncryptedData(masterPassword, error);
+    bool oldFormat = false;
+    {
+        QFile file(m_filePath);
+        oldFormat = file.open(QIODevice::ReadOnly) && file.read(VaultMagicSize) == VaultMagicV1;
+    }
+    if (!loadEncryptedData(masterPassword, error))
+        return false;
+    if (!oldFormat && m_strength == m_wantedStrength)
+        return true;
+    // Re-key with the wanted strength. The first PTVAULT1 file is kept as
+    // credentials.v1.vault: older OpsRemote versions cannot open PTVAULT2.
+    if (oldFormat) {
+        // Written like the vault itself: owner-only on every system (S8).
+        const auto copy = QFileInfo(m_filePath).dir().filePath(QStringLiteral("credentials.v1.vault"));
+        QFile old(m_filePath);
+        if (!QFile::exists(copy)
+            && (!old.open(QIODevice::ReadOnly) || !savePrivateFile(copy, old.readAll())))
+            return true; // no copy, no upgrade
+    }
+    const auto previousSalt = m_salt;
+    auto previousKey = m_key;
+    const auto previousStrength = m_strength;
+    // The old key's copy is wiped however this ends (S10).
+    const auto wipe = qScopeGuard([&previousKey] { sodium_memzero(previousKey.data(), previousKey.size()); });
+    randombytes_buf(m_salt.data(), m_salt.size());
+    QString ignored;
+    if (!deriveKey(masterPassword, m_wantedStrength, &ignored) || !saveEncryptedData(&ignored)) {
+        // Still unlocked with the old key; the file is as it was.
+        m_salt = previousSalt;
+        m_key = previousKey;
+        m_strength = previousStrength;
+    }
+    return true;
 }
 
 void CredentialVault::setStoreRule(std::function<PasswordStore(const QString &key)> rule)
@@ -198,11 +235,14 @@ bool CredentialVault::changeMasterPassword(const QString &currentPassword,
     if (!unlock(currentPassword, error))
         return false;
     const auto previousSalt = m_salt;
-    const auto previousKey = m_key;
+    auto previousKey = m_key;
+    const auto previousStrength = m_strength;
+    const auto wipe = qScopeGuard([&previousKey] { sodium_memzero(previousKey.data(), previousKey.size()); });
     randombytes_buf(m_salt.data(), m_salt.size());
-    if (!deriveKey(newPassword, error) || !saveEncryptedData(error)) {
+    if (!deriveKey(newPassword, m_wantedStrength, error) || !saveEncryptedData(error)) {
         m_salt = previousSalt;
         m_key = previousKey;
+        m_strength = previousStrength;
         return false;
     }
     return true;
@@ -217,22 +257,31 @@ void CredentialVault::lock()
     m_unlocked = false;
 }
 
-bool CredentialVault::deriveKey(const QString &masterPassword, QString *error)
+bool CredentialVault::deriveKey(const QString &masterPassword, VaultStrength strength,
+                                QString *error)
 {
+    const bool strong = strength == VaultStrength::Strong;
     QByteArray passwordBytes = masterPassword.toUtf8();
     const int result = crypto_pwhash(m_key.data(), m_key.size(),
                                      passwordBytes.constData(),
                                      static_cast<unsigned long long>(passwordBytes.size()),
-                                     m_salt.data(), crypto_pwhash_OPSLIMIT_INTERACTIVE,
-                                     crypto_pwhash_MEMLIMIT_INTERACTIVE,
+                                     m_salt.data(),
+                                     strong ? crypto_pwhash_OPSLIMIT_MODERATE
+                                            : crypto_pwhash_OPSLIMIT_INTERACTIVE,
+                                     strong ? crypto_pwhash_MEMLIMIT_MODERATE
+                                            : crypto_pwhash_MEMLIMIT_INTERACTIVE,
                                      crypto_pwhash_ALG_ARGON2ID13);
     if (!passwordBytes.isEmpty())
         sodium_memzero(passwordBytes.data(), static_cast<size_t>(passwordBytes.size()));
     if (result != 0) {
         sodium_memzero(m_key.data(), m_key.size());
-        setError(error, QStringLiteral("Could not derive the vault encryption key."));
+        setError(error, strong ? QStringLiteral("Could not derive the vault encryption key; "
+                                                "Strong needs 256 MB of free memory (Preferences → "
+                                                "Security & vault → Vault key strength).")
+                               : QStringLiteral("Could not derive the vault encryption key."));
         return false;
     }
+    m_strength = strength;
     return true;
 }
 
@@ -244,15 +293,22 @@ bool CredentialVault::loadEncryptedData(const QString &masterPassword, QString *
         return false;
     }
     const QByteArray data = file.readAll();
-    const qsizetype headerSize = VaultMagicSize + crypto_pwhash_SALTBYTES
+    const bool version1 = data.first(std::min<qsizetype>(data.size(), VaultMagicSize)) == VaultMagicV1;
+    const qsizetype prefixSize = VaultMagicSize + (version1 ? 0 : 1);
+    const qsizetype headerSize = prefixSize + crypto_pwhash_SALTBYTES
                                  + crypto_aead_xchacha20poly1305_ietf_NPUBBYTES;
-    if (data.size() < headerSize + crypto_aead_xchacha20poly1305_ietf_ABYTES
-        || data.first(VaultMagicSize) != QByteArray(VaultMagic, VaultMagicSize)) {
+    const bool known = version1
+                       || (data.size() > VaultMagicSize && data.first(VaultMagicSize) == VaultMagic
+                           && static_cast<unsigned char>(data.at(VaultMagicSize)) <= 1);
+    if (!known || data.size() < headerSize + crypto_aead_xchacha20poly1305_ietf_ABYTES) {
         setError(error, QStringLiteral("The credential vault file is invalid."));
         return false;
     }
+    const auto strength = version1 ? VaultStrength::Standard
+                                   : static_cast<VaultStrength>(data.at(VaultMagicSize));
+    const QByteArray prefix = data.first(prefixSize);
 
-    qsizetype offset = VaultMagicSize;
+    qsizetype offset = prefixSize;
     std::copy_n(reinterpret_cast<const unsigned char *>(data.constData() + offset),
                 m_salt.size(), m_salt.data());
     offset += m_salt.size();
@@ -261,7 +317,7 @@ bool CredentialVault::loadEncryptedData(const QString &masterPassword, QString *
                 nonce.size(), nonce.data());
     offset += nonce.size();
 
-    if (!deriveKey(masterPassword, error))
+    if (!deriveKey(masterPassword, strength, error))
         return false;
 
     const auto *ciphertext = reinterpret_cast<const unsigned char *>(data.constData() + offset);
@@ -272,7 +328,8 @@ bool CredentialVault::loadEncryptedData(const QString &masterPassword, QString *
     if (crypto_aead_xchacha20poly1305_ietf_decrypt(
             reinterpret_cast<unsigned char *>(plaintext.data()), &plaintextSize, nullptr,
             ciphertext, ciphertextSize,
-            reinterpret_cast<const unsigned char *>(VaultMagic), VaultMagicSize,
+            reinterpret_cast<const unsigned char *>(prefix.constData()),
+            static_cast<unsigned long long>(prefix.size()),
             nonce.data(), m_key.data()) != 0) {
         if (!plaintext.isEmpty())
             sodium_memzero(plaintext.data(), static_cast<size_t>(plaintext.size()));
@@ -319,6 +376,8 @@ bool CredentialVault::saveEncryptedData(QString *error)
     emitter << document;
     QByteArray plaintext(emitter.c_str());
 
+    QByteArray prefix(VaultMagic, VaultMagicSize);
+    prefix.append(static_cast<char>(m_strength));
     std::array<unsigned char, crypto_aead_xchacha20poly1305_ietf_NPUBBYTES> nonce{};
     randombytes_buf(nonce.data(), nonce.size());
     QByteArray ciphertext(plaintext.size() + crypto_aead_xchacha20poly1305_ietf_ABYTES,
@@ -328,7 +387,8 @@ bool CredentialVault::saveEncryptedData(QString *error)
         reinterpret_cast<unsigned char *>(ciphertext.data()), &ciphertextSize,
         reinterpret_cast<const unsigned char *>(plaintext.constData()),
         static_cast<unsigned long long>(plaintext.size()),
-        reinterpret_cast<const unsigned char *>(VaultMagic), VaultMagicSize,
+        reinterpret_cast<const unsigned char *>(prefix.constData()),
+        static_cast<unsigned long long>(prefix.size()),
         nullptr, nonce.data(), m_key.data());
     if (!plaintext.isEmpty())
         sodium_memzero(plaintext.data(), static_cast<size_t>(plaintext.size()));
@@ -338,7 +398,7 @@ bool CredentialVault::saveEncryptedData(QString *error)
     }
     ciphertext.resize(static_cast<qsizetype>(ciphertextSize));
 
-    QByteArray contents(VaultMagic, VaultMagicSize);
+    QByteArray contents = prefix;
     contents.append(reinterpret_cast<const char *>(m_salt.data()), m_salt.size());
     contents.append(reinterpret_cast<const char *>(nonce.data()), nonce.size());
     contents.append(ciphertext);

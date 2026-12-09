@@ -183,8 +183,22 @@ struct SecurityPreferences
     QString passwordStore = QStringLiteral("vault");
     // After a log-on with a typed password: offer to save it.
     bool offerToSave = true;
+    // Argon2id cost of the vault key: strong (256 MB) or standard (64 MB).
+    QString vaultKeyStrength = QStringLiteral("strong");
 
     bool operator==(const SecurityPreferences &) const = default;
+};
+
+// Where each tab's connection info shows (settings.yaml "connection_info:"):
+// how it is protected, key exchange (post-quantum or not), cipher, host key
+// or certificate.
+struct ConnectionInfoPreferences
+{
+    bool tabToolTip = true;      // a line in the tab's tooltip
+    bool statusIndicator = false; // an icon in the status bar, for the current tab
+    bool menuItem = true;        // Connection Info… in the tab's menus and the Tabs menu
+
+    bool operator==(const ConnectionInfoPreferences &) const = default;
 };
 
 // Session logging (settings.yaml "logging:").
@@ -371,6 +385,8 @@ SftpPreferences loadSftpPreferences();
 void saveSftpPreferences(const SftpPreferences &preferences);
 SecurityPreferences loadSecurityPreferences();
 void saveSecurityPreferences(const SecurityPreferences &preferences);
+ConnectionInfoPreferences loadConnectionInfoPreferences();
+void saveConnectionInfoPreferences(const ConnectionInfoPreferences &preferences);
 LoggingPreferences loadLoggingPreferences();
 void saveLoggingPreferences(const LoggingPreferences &preferences);
 QString sessionLogFolder(const LoggingPreferences &preferences);

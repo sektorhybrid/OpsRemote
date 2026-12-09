@@ -118,6 +118,22 @@ VncPage::VncPage(const VncPageSettings &settings, QWidget *parent)
     connect(m_resizeTimer, &QTimer::timeout, this, &VncPage::requestTabSize);
 
     m_session = new VncSession(this);
+    connect(m_session, &VncSession::connectionInfoChanged, this, [this] {
+        // Through jump hosts the SSH tunnel encrypts what VNC may not.
+        auto info = m_session->connectionInfo();
+        if (!m_settings.jumps.empty()) {
+            QStringList hosts;
+            for (const auto &jump : m_settings.jumps)
+                hosts.append(jump.host);
+            if (info.security == ConnectionInfo::Security::Unencrypted) {
+                info.security = ConnectionInfo::Security::Encrypted;
+                info.summary = QStringLiteral("Encrypted by the SSH tunnel (VNC itself is not)");
+            }
+            info.details.append({QStringLiteral("Through"),
+                                 QStringLiteral("SSH jump hosts: %1").arg(hosts.join(QStringLiteral(" → ")))});
+        }
+        setConnectionInfo(info);
+    });
     connect(m_session, &VncSession::statusMessage, this, [this](const QString &message) {
         showOverlay(message, false);
     });

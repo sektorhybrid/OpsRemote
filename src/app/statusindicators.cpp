@@ -175,7 +175,11 @@ QSize StatusIndicator::sizeHint() const
 {
     const QFontMetrics metrics(font());
     const int iconSide = style()->pixelMetric(QStyle::PM_SmallIconSize);
-    return {2 * Padding + iconSide + Gap + metrics.horizontalAdvance(m_widestText),
+    int textWidth = 0;
+    for (const auto &text : m_widestText.split(QLatin1Char('\n')))
+        textWidth = qMax(textWidth, metrics.horizontalAdvance(text));
+    textWidth += 2; // fractional glyph advances: exactly as wide would still elide
+    return {2 * Padding + iconSide + Gap + textWidth,
             m_rowHeight > 0 ? m_rowHeight : qMax(iconSide, metrics.height()) + 6};
 }
 

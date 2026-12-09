@@ -30,6 +30,10 @@ public:
     // settings.fileTransfer chooses SFTP or SCP; no shell is opened.
     FilesPage(const SshConnectionSettings &settings, QWidget *parent = nullptr);
     ~FilesPage() override;
+    // Whether the files list's menu offers Connection Info… (Preferences).
+    void setConnectionInfoItem(bool on) { m_connectionInfoItem = on; }
+    // How the connection is protected; empty until connected.
+    const ConnectionInfo &connectionInfo() const { return m_connectionInfo; }
 
     QString host() const { return m_ftp ? m_ftpSettings.host : m_sshSettings.host; }
     SftpPanel *panel() const { return m_panel; }
@@ -41,8 +45,19 @@ signals:
     // empty) or that of the jump host from that saved session.
     void typedPasswordWorked(const QString &savedSession, const QString &password, bool replaces);
     void passwordSaveRequested(const QString &password);
+    void connectionInfoChanged();
+    // Connection Info… in the files list's right-click menu (MainWindow
+    // decides whether it is offered: showConnectionInfoItem).
+    void connectionInfoRequested();
 
 private:
+    void setConnectionInfo(const ConnectionInfo &info)
+    {
+        m_connectionInfo = info;
+        emit connectionInfoChanged();
+    }
+    ConnectionInfo m_connectionInfo;
+    bool m_connectionInfoItem = true;
     void build(const QString &user, const QString &host, bool log);
     void start();
     void startFtp();

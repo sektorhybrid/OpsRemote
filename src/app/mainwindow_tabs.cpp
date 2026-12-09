@@ -638,6 +638,7 @@ void MainWindow::openSession(const SessionDefinition &session)
                           : QStringLiteral("%1@%2").arg(session.username, session.host));
         auto *terminal = newLocalProgramPage(mosh, arguments, QStringLiteral("Mosh"),
                                              effectiveTerminalAppearance().overriddenBy(session.terminal));
+        terminal->setConnectionInfo(moshConnectionInfo());
         connectTerminalPage(terminal);
         applyTabSettings(terminal, session.name);
         applySessionAutomation(terminal, session);
@@ -820,7 +821,13 @@ void MainWindow::connectTerminalPage(TerminalPage *page)
             split->setActivePane(page);
         return true;
     };
+    watchConnectionInfo(page);
     connect(page, &TerminalPage::splitMenuRequested, this, [this, makeActive, page](QMenu *menu) {
+        if (m_connectionInfo.menuItem)
+            menu->addAction(QStringLiteral("Connection Info…"), this, [this, makeActive] {
+                if (makeActive())
+                    showConnectionInfo(m_sessionTabs->currentWidget());
+            });
         addSplitMenus(menu, makeActive);
         if (m_startup.moveTerminals)
             fillMoveMenu(menu->addMenu(QStringLiteral("Move")), page);
@@ -840,6 +847,7 @@ void MainWindow::addSessionTab(QWidget *page, const QString &title, const QStrin
     // Kept for a tab of its own, should it be moved out of a split tab.
     page->setProperty("opsremoteTabTitle", title);
     page->setProperty("opsremoteTabToolTip", toolTip);
+    watchConnectionInfo(page);
     // A terminal opened for Split Right / Split Down goes into that tab.
     if (const auto pending = std::exchange(m_pendingSplit, {}); pending.beside) {
         if (auto *terminal = qobject_cast<TerminalPage *>(page)) {
@@ -931,6 +939,9 @@ void MainWindow::showTabContextMenu(const QPoint &position)
         return;
     QMenu menu(this);
     menu.addAction(QStringLiteral("Duplicate Tab"), this, [this, index] { duplicateTab(index); });
+    if (m_connectionInfo.menuItem)
+        menu.addAction(QStringLiteral("Connection Info…"), this,
+                       [this, index] { showConnectionInfo(m_sessionTabs->widget(index)); });
     if (activeTerminal(m_sessionTabs->widget(index))) {
         m_sessionTabs->setCurrentIndex(index);
         if (auto *terminal = activeTerminal(m_sessionTabs->widget(index))) {

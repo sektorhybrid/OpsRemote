@@ -6,6 +6,24 @@ Everything OpsRemote does, in detail. Back to the [README](../README.md).
 
 OpsRemote is one portable program for **Linux, Windows and macOS (Intel)**: the three run from the same folder or USB stick and share its `settings/` (sessions, preferences, the vault and known hosts). Everything below works on all three unless it says otherwise; what differs on a Mac is under **On macOS (Intel)** near the end. Sessions live in a tree of folders and open in tabs that split into panes; passwords stay in an encrypted vault (Argon2id + XChaCha20-Poly1305) or the system's own store; and every terminal has copy, paste, search, zoom (`Ctrl++`, `Ctrl+-`, `Ctrl+0`), logging and links.
 
+
+## Security
+
+**SSH key exchange:** SSH, SFTP and SCP connections (and SSH tunnels under RDP, VNC and jump hosts) offer, in order, `mlkem768x25519-sha256` (ML-KEM, NIST's post-quantum standard, combined with X25519), `sntrup761x25519-sha512` and then Curve25519 and the classic exchanges. The server picks the first it shares: OpenSSH 9.9 and newer agree on ML-KEM, 9.0 and newer on sntrup761. A hybrid exchange stays at least as strong as X25519 and protects recorded sessions against a future quantum computer ("harvest now, decrypt later"). Nothing needs to be set.
+
+**Encryption in transit:** SSH uses authenticated ciphers (ChaCha20-Poly1305, AES-256-GCM, AES-128-GCM) and Ed25519, ECDSA or RSA-SHA2 host keys, checked against `settings/known_hosts` with SHA-256 fingerprints. RDP uses TLS, with Network Level Authentication when the server asks for it, and FTPS uses TLS 1.2 or 1.3; their certificates are shown for you to trust once or always, and a changed certificate is reported. VNC can require TLS (VeNCrypt) or run inside an SSH tunnel.
+
+**Password vault:** XChaCha20-Poly1305 with a 256-bit key derived from the master password by Argon2id. **Strong** (the default) uses 256 MB of memory and about a second per attempt; **Standard** 64 MB, for computers with little memory (**Preferences → Security & vault → Vault key strength**). The file's header is authenticated, the master password is never written to disk, and the vault can lock itself after inactivity or when the window is minimized. The system's credential store can be used instead of, or as well as, the vault.
+
+**Connection info:** each tab can show how it is protected (see below), and protocols that send passwords readable (Telnet, Rlogin, RSH, plain FTP, VNC without TLS) are marked "Not encrypted".
+
+**Secrets and files:** passwords and scripts sent to a server travel through a private file removed afterwards, never in a command line other users of the server could see; OpsRemote's own private files and folders are readable only by your account. Authentication can use security keys (FIDO2, `sk-` keys), OpenSSH certificates, an SSH agent and Kerberos.
+
+**Bundled components:** the libraries OpsRemote ships (libssh, FreeRDP, OpenSSL, Qt and others) are kept current with their security releases; each version's notes list the advisories it fixes.
+## Quality and testing
+
+Each release is checked on Linux, Windows and macOS before it is published. Automated tests run against real SSH, SFTP, FTP/FTPS, RDP, VNC, Telnet and Rlogin servers (file transfers with checksums, clipboard, reconnecting, connection security), also on a build instrumented with AddressSanitizer and UndefinedBehaviorSanitizer. Before every release the program's own code is reviewed for security, the bundled libraries are checked for published vulnerabilities (updates only from releases whose signatures match their authors' published keys), and changes to saved settings come with tested upgrade steps, so settings, sessions and the vault carry over between versions. Every new feature in a release has its own test.
+
 ## SSH sessions, appearance and preferences
 
 Opening a saved SSH session starts a live remote shell in its tab. The connection uses libssh on a background thread, with these behaviors:
@@ -85,7 +103,9 @@ Wherever you pick one of your saved SSH sessions (a jump host in the session and
 
 **Multi-exec:** **Tabs → Multi-exec…** (Ctrl+Shift+M) picks terminals (tabs and split panes) to type into together; the tab menu and the terminal's right-click menu toggle one. Chosen terminals have an accent bar on top, and the status bar shows **MULTI-EXEC · N** (click it to stop). Typing into a chosen terminal goes to all chosen ones. Broadcast (Ctrl+Shift+B) still sends to every terminal.
 
-**Password storage:** passwords can be kept in OpsRemote's encrypted vault (portable, behind the master password), in the system credential store (Windows Credential Manager, the macOS login keychain, or the Linux keyring through libsecret: GNOME Keyring, KWallet, KeePassXC; no master password, but it stays on that computer; macOS asks once whether OpsRemote may read it, choose **Always Allow**), or in both. Choose in **Preferences → Security & vault → Password storage**, and per session with "Keep the password in" in the session window; changing a session's store moves its saved password. After a saved session logs on with a password you typed (SSH, SFTP, SCP, RDP, jump hosts), the tab asks whether to save it there (or to replace a saved one that was rejected); never for one-time codes; **Offer to save passwords typed at log-on** turns this off. The same tab copies all saved passwords from the vault to the system store or back.
+**Connection info:** each tab can show how its connection is protected: SSH, SFTP and SCP give the key exchange (post-quantum ML-KEM or sntrup761 when the server offers it, which OpsRemote prefers), cipher, MAC, host key, server version and jump hosts; RDP its security (TLS, TLS with NLA, or weak standard RDP security), certificate and gateway; VNC its security type and any SSH tunnel; FTPS the TLS version, cipher, certificate and whether files are encrypted too; Telnet, Rlogin, RSH and plain FTP are marked "Not encrypted", standard RDP security and FTPS that encrypts only the log-on "Weak encryption"; Mosh, local shells, serial ports and container tabs say what they are. **Preferences → Connections → Connection info** chooses where: a line in the tab's tooltip, a status bar indicator for the current tab or pane, also on the bar at the top of a full-screen RDP or VNC screen (click it for the details), and **Connection Info…** (tab, terminal and Files list right-click menus, Tabs menu; a key in Keyboard shortcuts), a window with every detail and a Copy button.
+
+**Password storage:** passwords can be kept in OpsRemote's encrypted vault (portable, behind the master password), in the system credential store (Windows Credential Manager, the macOS login keychain, or the Linux keyring through libsecret: GNOME Keyring, KWallet, KeePassXC; no master password, but it stays on that computer; macOS asks once whether OpsRemote may read it, choose **Always Allow**), or in both. The vault key's strength is **Strong** (256 MB, about a second to unlock) or **Standard** (64 MB) in **Preferences → Security & vault → Vault key strength**. Choose the store in **Preferences → Security & vault → Password storage**, and per session with "Keep the password in" in the session window; changing a session's store moves its saved password. After a saved session logs on with a password you typed (SSH, SFTP, SCP, RDP, jump hosts), the tab asks whether to save it there (or to replace a saved one that was rejected); never for one-time codes; **Offer to save passwords typed at log-on** turns this off. The same tab copies all saved passwords from the vault to the system store or back.
 
 **Quick connect:** type `user@host`, `ssh://user@host:2222`, `telnet://switch`, `mosh://me@laptop`, `rdp://DOMAIN\user@desktop`, `vnc://host:1` or `serial://COM3:9600` into the box on the toolbar and press Enter. Without a protocol it is SSH. Recent targets are kept in `settings/quick-connect.yaml`.
 
@@ -121,7 +141,7 @@ Only one copy of OpsRemote runs at a time; starting it again brings the open win
 
 Press **F2** on a session or folder to rename it in place, and **Del** to delete it. Sessions can also sit outside any folder. Right-click → **Duplicate** (or **Sessions → Duplicate**) copies a session (with its saved password, when the vault is open) into the same folder as `Name (1)`, `Name (2)`, and so on.
 
-Sessions and folders in the Sessions tree can be dragged to reorder them or move them into another folder, within the three-level folder limit.
+Sessions and folders in the Sessions tree can be dragged to reorder them or move them into another folder, within the three-level folder limit; the order, sessions between folders included, is kept after a restart.
 
 ## Files pane
 

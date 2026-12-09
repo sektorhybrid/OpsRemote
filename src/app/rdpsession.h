@@ -13,6 +13,9 @@
 #include "rdpoptions.h"
 #include "sshsession.h"
 
+struct rdp_settings;
+typedef struct rdp_settings rdpSettings;
+
 #include <atomic>
 #include <memory>
 #include <thread>
@@ -56,6 +59,8 @@ public:
     explicit RdpSession(QObject *parent = nullptr);
     // Disconnects and waits for the worker thread.
     ~RdpSession() override;
+    // How the connection is protected; empty until connectionInfoChanged().
+    const ConnectionInfo &connectionInfo() const { return m_connectionInfo; }
 
     void connectToHost(const RdpConnectionSettings &settings);
     void disconnectFromHost();
@@ -125,6 +130,8 @@ signals:
     // The saved top-level paths; error is empty on success.
     void remoteFilesSaved(const QStringList &paths, const QString &error);
     void disconnected(const QString &reason, bool error);
+    // connectionInfo() is filled in.
+    void connectionInfoChanged();
 
     // Answered by setting *decision / the credentials before returning.
     void certificateVerificationRequired(const QString &host, const QString &subject,
@@ -176,6 +183,10 @@ private:
     bool m_askCredentials = true; // worker thread only
     // Through jump hosts (worker thread only); see verifyTunnelledCertificate().
     QString m_certificateName;
+    // The last certificate shown to the verify callbacks (worker thread).
+    struct { QString subject, issuer, fingerprint; } m_certificate;
+    ConnectionInfo m_connectionInfo; // GUI thread
+    void reportConnectionInfo(const rdpSettings *rdp, const RdpConnectionSettings &settings);
     QString m_configPath;
     std::atomic<quint32> m_maxMonitors{1};
     QMutex m_inputMutex;

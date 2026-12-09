@@ -294,6 +294,7 @@ struct RdpCallbacks
                                    const char *issuer, const char *fingerprint, DWORD)
     {
         Q_UNUSED(commonName);
+        ownerOf(instance->context)->m_certificate = {text(subject), text(issuer), text(fingerprint)};
         if (auto *owner = ownerOf(instance->context); !owner->m_certificateName.isEmpty())
             return owner->verifyTunnelledCertificate(text(subject), text(issuer), text(fingerprint));
         const auto decision = ownerOf(instance->context)->askCertificate(
@@ -309,6 +310,7 @@ struct RdpCallbacks
                                           const char *fingerprint, const char *, const char *,
                                           const char *, DWORD)
     {
+        ownerOf(instance->context)->m_certificate = {text(subject), text(issuer), text(fingerprint)};
         if (auto *owner = ownerOf(instance->context); !owner->m_certificateName.isEmpty())
             return owner->verifyTunnelledCertificate(text(subject), text(issuer), text(fingerprint));
         const auto decision = ownerOf(instance->context)->askCertificate(
@@ -365,6 +367,65 @@ RdpSession::~RdpSession()
         m_thread.join();
     if (m_inputEvent)
         CloseHandle(m_inputEvent);
+}
+
+namespace {
+// FreeRDP_SelectedProtocol's values (MS-RDPBCGR 2.2.1.1.1, RDP_NEG_REQ);
+// FreeRDP keeps its names for them in a private header.
+constexpr UINT32 PROTOCOL_RDP = 0x0;
+constexpr UINT32 PROTOCOL_SSL = 0x1;
+constexpr UINT32 PROTOCOL_HYBRID = 0x2;
+constexpr UINT32 PROTOCOL_RDSTLS = 0x4;
+constexpr UINT32 PROTOCOL_HYBRID_EX = 0x8;
+constexpr UINT32 PROTOCOL_RDSAAD = 0x10;
+}
+
+// On the worker thread, once connected: the security FreeRDP negotiated.
+void RdpSession::reportConnectionInfo(const rdpSettings *rdp, const RdpConnectionSettings &settings)
+{
+    const auto selected = freerdp_settings_get_uint32(rdp, FreeRDP_SelectedProtocol);
+    const bool gateway = freerdp_settings_get_bool(rdp, FreeRDP_GatewayEnabled);
+    QString security;
+    if (selected & (PROTOCOL_HYBRID | PROTOCOL_HYBRID_EX))
+        security = QStringLiteral("TLS with Network Level Authentication (CredSSP)");
+    else if (selected & PROTOCOL_RDSAAD)
+        security = QStringLiteral("TLS with Azure AD authentication");
+    else if (selected & PROTOCOL_RDSTLS)
+        security = QStringLiteral("TLS (RDSTLS)");
+    else if (selected & PROTOCOL_SSL)
+        security = QStringLiteral("TLS");
+    else
+        security = QStringLiteral("Standard RDP security (RC4, weak)");
+    ConnectionInfo info;
+    const bool weak = selected == PROTOCOL_RDP;
+    info.security = weak && settings.jumps.empty() ? ConnectionInfo::Security::Weak
+                                                  : ConnectionInfo::Security::Encrypted;
+    info.summary = weak ? QStringLiteral("Weak encryption (standard RDP security)")
+                        : QStringLiteral("Encrypted (%1, classic key exchange)")
+                              .arg(selected & (PROTOCOL_HYBRID | PROTOCOL_HYBRID_EX)
+                                       ? QStringLiteral("TLS + NLA")
+                                       : QStringLiteral("TLS"));
+    info.details = {{QStringLiteral("Protocol"), QStringLiteral("RDP")},
+                    {QStringLiteral("Security"), security}};
+    if (!m_certificate.subject.isEmpty()) {
+        info.details.append({QStringLiteral("Certificate"), m_certificate.subject});
+        info.details.append({QStringLiteral("Issued by"), m_certificate.issuer});
+        info.details.append({QStringLiteral("Fingerprint"), m_certificate.fingerprint});
+    }
+    if (gateway)
+        info.details.append({QStringLiteral("Gateway"),
+                             QString::fromUtf8(freerdp_settings_get_string(rdp, FreeRDP_GatewayHostname))});
+    if (!settings.jumps.empty()) {
+        QStringList hosts;
+        for (const auto &jump : settings.jumps)
+            hosts.append(jump.host);
+        info.details.append({QStringLiteral("Through"),
+                             QStringLiteral("SSH jump hosts: %1").arg(hosts.join(QStringLiteral(" → ")))});
+    }
+    QMetaObject::invokeMethod(this, [this, info] {
+        m_connectionInfo = info;
+        emit connectionInfoChanged();
+    }, Qt::QueuedConnection);
 }
 
 void RdpSession::connectToHost(const RdpConnectionSettings &settings)
@@ -636,6 +697,7 @@ void RdpSession::run(RdpConnectionSettings settings)
                       : QStringLiteral("Could not connect: %1")
                             .arg(text(freerdp_get_last_error_string(code)));
     } else {
+        reportConnectionInfo(context->settings, settings);
         const bool reconnect = settings.options.reconnect.autoReconnect == 1;
         for (;;) {
             HANDLE handles[MAXIMUM_WAIT_OBJECTS];

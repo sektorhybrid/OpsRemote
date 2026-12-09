@@ -460,6 +460,37 @@ void VncSession::run(VncConnectionSettings settings)
         return;
     }
     {
+        // The security type the server chose; TLS when libvncclient made a
+        // TLS session (VeNCrypt TLS/X509 types, the old "TLS" type).
+        const bool tls = client->tlsSession != nullptr;
+        const auto scheme = client->authScheme == rfbVeNCrypt ? client->subAuthScheme
+                                                              : client->authScheme;
+        QString security;
+        switch (scheme) {
+        case rfbNoAuth: security = QStringLiteral("None (no password)"); break;
+        case rfbVncAuth: security = QStringLiteral("VNC password"); break;
+        case rfbTLS: security = QStringLiteral("TLS (anonymous)"); break;
+        case rfbVeNCryptTLSNone: case rfbVeNCryptTLSVNC: case rfbVeNCryptTLSPlain:
+            security = QStringLiteral("VeNCrypt TLS (anonymous)"); break;
+        case rfbVeNCryptX509None: case rfbVeNCryptX509VNC: case rfbVeNCryptX509Plain:
+            security = QStringLiteral("VeNCrypt TLS with certificate"); break;
+        case rfbVeNCryptPlain: security = QStringLiteral("VeNCrypt plain (user name and password)"); break;
+        case rfbARD: security = QStringLiteral("Apple Remote Desktop"); break;
+        default: security = QStringLiteral("Type %1").arg(scheme);
+        }
+        ConnectionInfo info = tls ? ConnectionInfo{} : unencryptedConnectionInfo(QStringLiteral("VNC"));
+        if (tls) {
+            info.security = ConnectionInfo::Security::Encrypted;
+            info.summary = QStringLiteral("Encrypted (TLS, classic key exchange)");
+            info.details = {{QStringLiteral("Protocol"), QStringLiteral("VNC")}};
+        }
+        info.details.append({QStringLiteral("Security type"), security});
+        QMetaObject::invokeMethod(this, [this, info] {
+            m_connectionInfo = info;
+            emit connectionInfoChanged();
+        }, Qt::QueuedConnection);
+    }
+    {
         const int width = client->width;
         const int height = client->height;
         const QString name = QString::fromUtf8(client->desktopName ? client->desktopName : "");
