@@ -2,7 +2,7 @@
 
 Back to the [README](../README.md). Each version's details are in [Features](features.md).
 
-## Next
+## 0.7.0
 
 - **OpsRemote for macOS (Intel):** the package now includes `OpsRemote.app`, for Macs with an Intel processor and macOS 12 or newer (Apple silicon is not supported yet). It offers the same sessions and tools; what differs on a Mac is listed under **On macOS (Intel)** in the features (for example, X11 forwarding needs XQuartz). Keyboard shortcuts use ⌘ as on other Mac programs, while Control in a terminal still sends control keys. OpsRemote is not signed by an Apple developer account, so the first start asks you to confirm: Control-click `OpsRemote.app` → **Open** (see the README).
 - **One package for three systems:** Linux, Windows and macOS (Intel) are in one folder and share `settings/`: sessions, preferences, the vault and known hosts work on each of them, from a USB stick too. Your sessions and settings are unaffected.
