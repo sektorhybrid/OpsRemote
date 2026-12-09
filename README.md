@@ -31,6 +31,8 @@ Download the package from the [releases](https://github.com/sektorhybrid/OpsRemo
 
 On Linux and Windows, the first start of each version unpacks the program, which takes a few seconds. Your sessions, preferences and vault stay in the package's `settings/` folder, shared by all three systems.
 
+**Upgrading to 0.7.0 or later:** the first time you unlock the password vault, it is upgraded to a stronger key. Update OpsRemote on every computer that uses the same `settings/` folder: an older version then says **"The credential vault file is invalid."** The vault is not damaged; that version simply cannot read the new format. The previous file is kept as `settings/credentials.v1.vault`, should you need it there (passwords saved after the upgrade are not in it).
+
 ## Features
 
 - **One window for every connection:** SSH (with certificates, security keys and Kerberos), SFTP/SCP, FTP/FTPS, RDP, VNC, Telnet, serial, Mosh, Rlogin/RSH and XDMCP. All open in tabs, which can be split into panes.
