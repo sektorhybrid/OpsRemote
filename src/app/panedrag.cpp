@@ -279,7 +279,12 @@ bool PaneDrag::eventFilter(QObject *watched, QEvent *event)
         }
     }
 
-    // A tab pulled down out of the tab strip is dragged.
+    // A tab pulled down out of the tab strip is dragged. Only mouse events:
+    // the strip sends its last ones while it is being destroyed, when even
+    // comparing it as a QTabBar is undefined (UBSan, 2026-12-25).
+    if (event->type() != QEvent::MouseButtonPress && event->type() != QEvent::MouseButtonRelease
+        && event->type() != QEvent::MouseMove)
+        return false;
     if (!m_bar || watched != m_bar)
         return false;
     auto *bar = m_bar.data();
