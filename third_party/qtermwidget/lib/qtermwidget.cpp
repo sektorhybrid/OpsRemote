@@ -615,6 +615,11 @@ void QTermWidget::pasteSelection()
 }
 
 // OpsRemote addition.
+void QTermWidget::setPasteLineByLine(bool lineByLine)
+{
+    m_impl->m_terminalDisplay->setPasteLineByLine(lineByLine);
+}
+
 void QTermWidget::setEditMultilinePaste(bool edit)
 {
     m_impl->m_terminalDisplay->setEditMultilinePaste(edit);

@@ -17,8 +17,8 @@ class QTermWidget;
 
 // Colors and font of a terminal. Empty fields mean "not set": in the default
 // appearance they select QTermWidget's built-in scheme and font; in a session
-// override they inherit the default appearance. linksEnabled and
-// confirmMultilinePaste are per-session overrides of Preferences → Workspace
+// override they inherit the default appearance. linksEnabled,
+// confirmMultilinePaste and pasteLineByLine are per-session overrides of Preferences → Workspace
 // → Mouse and clipboard; -1 follows it.
 struct TerminalAppearance
 {
@@ -27,12 +27,13 @@ struct TerminalAppearance
     int fontSize = 0;
     int linksEnabled = -1; // -1: global behaviour, 0: disabled, 1: enabled
     int confirmMultilinePaste = -1; // -1: global behaviour, 0: off, 1: on
+    int pasteLineByLine = -1; // -1: global behaviour, 0: as one block, 1: line by line
     int uploadDroppedFiles = -1; // -1: Preferences → Terminals, 0: paste paths, 1: upload
 
     bool isEmpty() const
     {
         return colorScheme.isEmpty() && fontFamily.isEmpty() && fontSize == 0 && linksEnabled < 0
-               && confirmMultilinePaste < 0 && uploadDroppedFiles < 0;
+               && confirmMultilinePaste < 0 && pasteLineByLine < 0 && uploadDroppedFiles < 0;
     }
     // Returns this appearance with every field set in override replacing it.
     TerminalAppearance overriddenBy(const TerminalAppearance &override) const;
@@ -66,14 +67,19 @@ public:
     // Called after every change the user makes, for applying changes live.
     std::function<void()> changed;
 
+protected:
+    bool eventFilter(QObject *object, QEvent *event) override;
+
 private:
     void updatePreview();
+    void writePreview();
 
     bool m_overrideMode = false;
     TerminalAppearance m_defaults;
     QComboBox *m_schemeCombo = nullptr;
     QComboBox *m_linksCombo = nullptr;
     QComboBox *m_confirmCombo = nullptr;
+    QComboBox *m_lineByLineCombo = nullptr;
     QComboBox *m_dropCombo = nullptr;
     QCheckBox *m_overrideFont = nullptr;
     QFontComboBox *m_fontCombo = nullptr;

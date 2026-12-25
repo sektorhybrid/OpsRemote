@@ -17,6 +17,7 @@
 #include <QPointer>
 #include <QMouseEvent>
 #include <QProgressBar>
+#include <QProxyStyle>
 #include <QPushButton>
 #include <QTimer>
 #include <QToolButton>
@@ -82,8 +83,10 @@ TabPrompt *TabPrompt::of(QWidget *page)
     auto *prompt = new TabPrompt(page);
     prompt->setObjectName(QStringLiteral("tabPrompt"));
     connect(prompt, &TabPrompt::changed, hub(), &TabPrompt::changed);
-    // A closed tab's prompt goes with it.
-    connect(prompt, &QObject::destroyed, hub(), &TabPrompt::changed);
+    // A closed tab's prompt goes with it. Told once the tab is gone: right
+    // away, the tab itself would still hear it, half deleted (2026-12-25:
+    // closing a Files tab whose session had ended crashed).
+    connect(prompt, &QObject::destroyed, hub(), &TabPrompt::changed, Qt::QueuedConnection);
     return prompt;
 }
 
@@ -538,6 +541,18 @@ int panelRowHeight(const QWidget *context)
     return probe.sizeHint().height();
 }
 
+namespace {
+// macOS's own style draws a push button only at Apple's heights and cuts its
+// text in the lower strip; its tool button fits any height.
+bool pushButtonsCut()
+{
+    const QStyle *style = QApplication::style();
+    while (auto *proxy = qobject_cast<const QProxyStyle *>(style))
+        style = proxy->baseStyle();
+    return style->inherits("QMacStyle");
+}
+}
+
 TabMessageStrip::TabMessageStrip(QWidget *parent) : QWidget(parent)
 {
     setCursor(Qt::PointingHandCursor);
@@ -667,18 +682,28 @@ void TabMessageStrip::showPrompt(const QString &text, bool warning, const QStrin
     m_entry.level = warning ? MessageLog::Level::Warning : MessageLog::Level::Notice;
     m_pane = pane;
     // The same buttons again keep their widgets (no flicker on updates).
+    const bool toolButtons = pushButtonsCut();
     bool same = m_buttons.size() == buttons.size();
     for (int index = 0; same && index < buttons.size(); ++index)
-        same = m_buttons[index]->text() == buttons[index].first;
+        same = m_buttons[index]->text() == buttons[index].first
+               && bool(qobject_cast<QToolButton *>(m_buttons[index])) == toolButtons;
     if (!same) {
         qDeleteAll(m_buttons);
         m_buttons.clear();
         for (int index = 0; index < buttons.size(); ++index) {
-            auto *button = new QPushButton(buttons[index].first, this);
+            QAbstractButton *button = nullptr;
+            if (toolButtons) {
+                auto *tool = new QToolButton(this);
+                tool->setToolButtonStyle(Qt::ToolButtonTextOnly);
+                button = tool;
+            } else {
+                button = new QPushButton(this);
+            }
+            button->setText(buttons[index].first);
             // The tab keeps the keyboard focus (Enter and Esc work there).
             button->setFocusPolicy(Qt::NoFocus);
             button->setCursor(Qt::ArrowCursor);
-            connect(button, &QPushButton::clicked, this, [this, index] { emit promptActionRequested(index); });
+            connect(button, &QAbstractButton::clicked, this, [this, index] { emit promptActionRequested(index); });
             m_buttons.append(button);
         }
     }

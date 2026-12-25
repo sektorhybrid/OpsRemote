@@ -19,5 +19,14 @@ Subsets of freedesktop icon themes: only the icons Portable Terminal uses (actio
 | WhiteSur Dark Orange | (from WhiteSur-Dark) | | as WhiteSur-Dark | WhiteSur-Dark, recoloured by `update-icon-themes.py` |
 | WhiteSur Orange | (from WhiteSur) | | as WhiteSur | WhiteSur, recoloured by `update-icon-themes.py` |
 | WhiteSur Dark | (from WhiteSur) | | as WhiteSur | WhiteSur's dark variant, made as its installer makes it, by `update-icon-themes.py` |
+| Papirus Readable | (from Papirus) | | as Papirus | Papirus, its dark one-colour icons in a middle grey and its folder with a paler front, by `update-icon-themes.py` |
+| Papirus Orange Readable | (from Papirus-Orange) | | as Papirus-Orange | Papirus-Orange, its dark one-colour icons in a middle grey, by `update-icon-themes.py` |
+| Fluent Readable | (from Fluent) | | as Fluent | Fluent, its dark one-colour icons in a middle grey, by `update-icon-themes.py` |
+| WhiteSur Readable | (from WhiteSur) | | as WhiteSur | WhiteSur, its dark one-colour icons in a middle grey, by `update-icon-themes.py` |
+| WhiteSur Orange Readable | (from WhiteSur-Orange) | | as WhiteSur-Orange | WhiteSur-Orange, its dark one-colour icons in a middle grey, by `update-icon-themes.py` |
+| Adwaita Readable | (from Adwaita) | | as Adwaita | Adwaita, its dark one-colour icons in a middle grey, by `update-icon-themes.py` |
+| Breeze Readable | (from Breeze) | | as Breeze | Breeze, its dark one-colour icons in a middle grey and its folder with a paler front, by `update-icon-themes.py` |
+| Colloid Readable | (from Colloid) | | as Colloid | Colloid, its dark one-colour icons in a middle grey, by `update-icon-themes.py` |
+| Tela Readable | (from Tela) | | as Tela | Tela, its dark one-colour icons in a middle grey, by `update-icon-themes.py` |
 
-Each theme's folder contains its upstream license files. Icons a theme does not provide fall back to the application's built-in icons. Recoloured themes are modified copies: their coloured parts take a pale, matte tint (see `TINTED` in the script).
+Each theme's folder contains its upstream license files. Icons a theme does not provide fall back to the application's built-in icons. Recoloured themes are modified copies: their coloured parts take a pale, matte tint (see `TINTED` in the script). Readable themes too: one middle grey that shows on light and dark windows (see `READABLE`).

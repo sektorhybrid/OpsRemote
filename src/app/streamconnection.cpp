@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Thanos Athanasopoulos
 
 #include "streamconnection.h"
+#include "tcpconnected.h"
 #include "tcpkeepalive.h"
 
 #include <QSerialPort>
@@ -109,8 +110,10 @@ void TelnetConnection::open()
     m_state = State::Data;
     m_windowSizeAgreed = false;
     m_socket = new QTcpSocket(this);
-    connect(m_socket, &QTcpSocket::connected, this, [this] { watchForDeadNetwork(m_socket); });
-    connect(m_socket, &QTcpSocket::connected, this, &StreamConnection::connected);
+    onTcpConnected(m_socket, this, [this] {
+        watchForDeadNetwork(m_socket);
+        emit connected();
+    });
     connect(m_socket, &QTcpSocket::readyRead, this, &TelnetConnection::readSocket);
     connect(m_socket, &QTcpSocket::disconnected, this, [this] {
         if (!m_closing)
@@ -305,7 +308,7 @@ void RServiceConnection::connectWith(const QString &type, const std::function<QB
                           true);
         return;
     }
-    connect(m_socket, &QTcpSocket::connected, this, [this, request] {
+    onTcpConnected(m_socket, this, [this, request] {
         watchForDeadNetwork(m_socket);
         m_socket->write(request());
     });

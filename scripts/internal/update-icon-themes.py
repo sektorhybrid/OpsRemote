@@ -9,8 +9,10 @@ file types). Each icon is checked to be a plain, single SVG drawing (no
 scripts, event handlers, external references, or entity declarations) before
 it is kept, and the theme's license files are copied alongside.
 
-Usage: scripts/internal/update-icon-themes.py [--cache DIR]
+Usage: scripts/internal/update-icon-themes.py [--cache DIR | --readable]
   --cache DIR  keep downloaded source archives in DIR between runs
+  --readable   only make the Readable themes again, from the vendored ones
+The Readable themes need rsvg-convert, numpy and Pillow.
 """
 import argparse
 import colorsys
@@ -327,6 +329,113 @@ DARKENED = [
     ("WhiteSur-Dark", "WhiteSur Dark", "WhiteSur", {b"#363636": b"#dedede"}, ["scalable/actions"]),
 ]
 
+# "Readable" copies of the themes made for light windows: the icons drawn in one
+# dark grey or black take one middle grey, readable on light and on dark windows
+# (contrast 3 or more on both). Coloured and mixed icons stay as they are, and so
+# do the themes themselves.
+READABLE = ["Papirus", "Papirus-Orange", "Fluent", "WhiteSur", "WhiteSur-Orange",
+            "Adwaita", "Breeze", "Colloid", "Tela"]
+READABLE_GREY = "#7f7f7f"
+# That grey is as bright as the blue of a selected row. The outline icons that
+# stand in lists get a pale filling, drawn behind them, which shows there. One
+# filled all over keeps its dark lines: the filling shows it on dark windows.
+READABLE_KEEPS_LINES = {("Fluent", "places/folder"), ("Tela", "places/folder")}
+READABLE_FILLINGS = {
+    ("Fluent", "places/folder"):
+        '<path fill="#e0e0e0" d="m6 5c-1.108 0-2 0.892-2 2v10c0 1.108 0.892 2 2 2h12c1.108 0 2-0.892 '
+        '2-2v-8c0-1.108-0.892-2-2-2h-6l-2-2z"/>',
+    ("Tela", "places/folder"):
+        '<path fill="#e0e0e0" d="m20 6h-8l-2-2h-6c-1.1 0-1.99 0.9-1.99 2l-0.01 12c0 1.1 0.9 2 2 2h16c1.1 0 '
+        '2-0.9 2-2v-10c0-1.1-0.9-2-2-2z"/>',
+    ("Tela", "places/network-server"): '<circle fill="#e0e0e0" cx="8" cy="8" r="6"/>',
+}
+
+# Folders as blue as a selected row: a paler front with a darker blue edge, so
+# they show there and on light and dark windows. (old, new), each must exist.
+BREEZE_FRONT = ('<path d="M 23 21.5 L 27 17.5 H 59.5 V 56.5 H 4.5 V 21.5 Z" '
+                'style="fill:#b5dff6;stroke:#1f86bd;stroke-width:3"/>')
+READABLE_FRONTS = {
+    ("Papirus", "places/folder"): ("fill:#5294e2", "fill:#a9cdf5;stroke:#4877b1;stroke-width:3"),
+    ("Breeze", "places/folder"): ("</svg>", BREEZE_FRONT + "</svg>"),
+    # Under the server drawn on the folder.
+    ("Breeze", "places/network-server"): (
+        '<path \n     style="fill:currentColor;fill-opacity:0.6',
+        BREEZE_FRONT + '<path \n     style="fill:currentColor;fill-opacity:0.6'),
+}
+
+
+def one_dark_colour(path):
+    """Whether everything clearly visible in the drawing is a dark grey."""
+    import subprocess
+    import numpy
+    from PIL import Image
+    png = subprocess.run(["rsvg-convert", "-w", "88", "-h", "88", path], capture_output=True, check=True).stdout
+    pixels = numpy.asarray(Image.open(io.BytesIO(png)).convert("RGBA")).reshape(-1, 4).astype(int)
+    seen = pixels[pixels[:, 3] > 128][:, :3]
+    if len(seen) < 8:
+        return False
+    return bool(((seen.max(1) <= 0x68) & (seen.max(1) - seen.min(1) <= 0x18)).mean() > 0.99)
+
+
+def readable_colour(match):
+    digits = match.group(1).decode()
+    if len(digits) == 3:
+        digits = "".join(d * 2 for d in digits)
+    colour = [int(digits[i:i + 2], 16) for i in (0, 2, 4)]
+    if max(colour) <= 0x60 and max(colour) - min(colour) <= 0x10:
+        return READABLE_GREY.encode()
+    return match.group(0)
+
+
+def build_readable(base, output):
+    theme_id = base + "-Readable"
+    directory = os.path.join(output, theme_id)
+    shutil.rmtree(directory, ignore_errors=True)
+    shutil.copytree(os.path.join(output, base), directory)
+    changed = 0
+    for folder, _, files in os.walk(directory):
+        for name in files:
+            path = os.path.join(folder, name)
+            icon = (base, os.path.basename(folder) + "/" + name[:-4])
+            if icon in READABLE_FRONTS and name.endswith(".svg"):
+                old, new = (part.encode() for part in READABLE_FRONTS[icon])
+                with open(path, "rb") as svg:
+                    data = svg.read()
+                if data.count(old) != 1:
+                    raise SystemExit(f"{base} {icon[1]}.svg has not one {old!r}; update this script")
+                with open(path, "wb") as svg:
+                    svg.write(data.replace(old, new))
+                changed += 1
+                continue
+            if not name.endswith(".svg") or not (icon in READABLE_FILLINGS or one_dark_colour(path)):
+                continue
+            with open(path, "rb") as svg:
+                old = svg.read()
+            data = old if icon in READABLE_KEEPS_LINES else HEX_COLOUR.sub(readable_colour, old)
+            if data == old and icon not in READABLE_KEEPS_LINES:  # no colour written: SVG draws in black
+                data = re.sub(rb"<svg\b", b'<svg fill="' + READABLE_GREY.encode() + b'"', old, count=1)
+            filling = READABLE_FILLINGS.get(icon)
+            if filling:
+                end = data.index(b"</defs>") + len(b"</defs>")
+                data = data[:end] + filling.encode() + data[end:]
+            with open(path, "wb") as svg:
+                svg.write(data)
+            changed += 1
+    index = os.path.join(directory, "index.theme")
+    with open(index) as file:
+        text = file.read()
+    display = re.search(r"^Name=(.*)$", text, flags=re.M).group(1) + " Readable"
+    text = re.sub(r"^Name=.*$", f"Name={display}", text, count=1, flags=re.M)
+    with open(index, "w") as file:
+        file.write(re.sub(r"^Comment=(.*)$", r"Comment=\1, dark icons in a middle grey", text, count=1, flags=re.M))
+    print(f"{display}: {changed} icons changed")
+
+
+def readable_rows():
+    return "".join(f"| {base.replace('-', ' ')} Readable | (from {base}) | | as {base} | {base}, its dark one-colour "
+                   f"icons in a middle grey{' and its folder with a paler front' if (base, 'places/folder') in READABLE_FRONTS else ''}, "
+                   f"by `update-icon-themes.py` |\n" for base in READABLE)
+
 
 def tint_colour(match, tint):
     digits = match.group(1).decode()
@@ -391,7 +500,12 @@ def build_darkened(theme, output):
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--cache", help="directory to keep downloaded archives in")
+    parser.add_argument("--readable", action="store_true", help="only make the Readable themes again")
     arguments = parser.parse_args()
+    if arguments.readable:
+        for base in READABLE:
+            build_readable(base, TARGET)
+        return
 
     staging = tempfile.mkdtemp(dir=os.path.dirname(TARGET) if os.path.isdir(os.path.dirname(TARGET)) else None)
     try:
@@ -400,6 +514,8 @@ def main():
             build_darkened(theme, staging)
         for theme in TINTED:
             build_tinted(theme, staging)
+        for base in READABLE:
+            build_readable(base, staging)
         with open(os.path.join(staging, "README.md"), "w") as out:
             out.write("# Icon themes\n\nSubsets of freedesktop icon themes: only the icons Portable "
                       "Terminal uses (actions, folders, and SFTP file types). Files are copied unmodified "
@@ -414,10 +530,12 @@ def main():
             for theme_id, display, base, _, _ in DARKENED:
                 out.write(f"| {display} | (from {base}) | | as {base} | {base}'s dark variant, made as "
                           f"its installer makes it, by `update-icon-themes.py` |\n")
+            out.write(readable_rows())
             out.write("\nEach theme's folder contains its upstream license files. Icons a theme does not "
                       "provide fall back to the application's built-in icons. Recoloured themes are "
                       "modified copies: their coloured parts take a pale, matte tint "
-                      "(see `TINTED` in the script).\n")
+                      "(see `TINTED` in the script). Readable themes too: "
+                      "one middle grey that shows on light and dark windows (see `READABLE`).\n")
         if os.path.isdir(TARGET):
             shutil.rmtree(TARGET)
         os.rename(staging, TARGET)

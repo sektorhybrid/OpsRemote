@@ -36,6 +36,21 @@ ConnectionInfo MainWindow::connectionInfoOf(QWidget *page) const
     return {};
 }
 
+// Whether page's session (a split tab: its active pane's) is over or could
+// not connect, and waits for Reconnect.
+bool MainWindow::sessionEnded(QWidget *page) const
+{
+    if (!page)
+        page = m_sessionTabs->currentWidget();
+    if (auto *terminal = activeTerminal(page))
+        return terminal->hasEnded();
+    if (auto *screen = qobject_cast<RemoteScreenPage *>(page))
+        return screen->hasEnded();
+    if (auto *files = qobject_cast<FilesPage *>(page))
+        return files->hasEnded();
+    return false;
+}
+
 // Any tab or pane with a connectionInfoChanged() signal keeps the indicator
 // current.
 void MainWindow::watchConnectionInfo(QObject *page)
@@ -78,23 +93,16 @@ void MainWindow::updateConnectionIndicator()
     if (!m_connectionIndicator->isVisible())
         return;
     const auto info = connectionInfoOf(m_sessionTabs->currentWidget());
-    using Security = ConnectionInfo::Security;
-    QString icon = QStringLiteral("security-medium");
-    QString text = QStringLiteral("Connecting…");
-    switch (info.security) {
-    case Security::PostQuantum: icon = QStringLiteral("security-high"); text = QStringLiteral("Post-quantum"); break;
-    case Security::Encrypted: text = QStringLiteral("Encrypted"); break;
-    case Security::Unencrypted: icon = QStringLiteral("security-low"); text = QStringLiteral("Not encrypted"); break;
-    case Security::Weak: icon = QStringLiteral("security-low"); text = QStringLiteral("Weak encryption"); break;
-    case Security::Local: icon = QStringLiteral("computer"); text = QStringLiteral("Local"); break;
-    case Security::Unknown: break;
-    }
-    m_connectionIndicator->setIcon(themedIcon(icon, QStyle::SP_MessageBoxInformation));
-    // Greyed until the connection is up.
-    m_connectionIndicator->setState(text, info.isKnown());
-    m_connectionIndicator->setTip(info.isKnown()
-                                      ? QStringLiteral("%1\nClick for the details.").arg(info.summary)
-                                      : QStringLiteral("Not connected yet."));
+    const bool ended = sessionEnded(nullptr);
+    const auto label = connectionLabel(info, ended);
+    m_connectionIndicator->setIcon(themedIcon(label.icon, QStyle::SP_MessageBoxInformation));
+    // Greyed until the connection is up, and after it ended.
+    m_connectionIndicator->setState(label.text, info.isKnown() && !ended);
+    m_connectionIndicator->setTip(!info.isKnown() ? ended ? QStringLiteral("Not connected.")
+                                                          : QStringLiteral("Not connected yet.")
+                                  : ended ? QStringLiteral("Not connected any more. It was: %1\nClick for the details.")
+                                                .arg(info.summary)
+                                          : QStringLiteral("%1\nClick for the details.").arg(info.summary));
 }
 
 // The tab bar's tooltip: the tab's own text, then how it is protected.

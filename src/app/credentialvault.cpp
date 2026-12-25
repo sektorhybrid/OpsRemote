@@ -94,6 +94,7 @@ bool CredentialVault::unlock(const QString &masterPassword, QString *error)
         return false;
     }
     lock();
+    m_upgradeProblem.clear();
     bool oldFormat = false;
     {
         QFile file(m_filePath);
@@ -109,9 +110,14 @@ bool CredentialVault::unlock(const QString &masterPassword, QString *error)
         // Written like the vault itself: owner-only on every system (S8).
         const auto copy = QFileInfo(m_filePath).dir().filePath(QStringLiteral("credentials.v1.vault"));
         QFile old(m_filePath);
+        QString problem;
         if (!QFile::exists(copy)
-            && (!old.open(QIODevice::ReadOnly) || !savePrivateFile(copy, old.readAll())))
-            return true; // no copy, no upgrade
+            && (!old.open(QIODevice::ReadOnly) || !savePrivateFile(copy, old.readAll(), &problem))) {
+            // No copy, no upgrade.
+            m_upgradeProblem = QStringLiteral("A copy of the old vault could not be saved (%1).")
+                                   .arg(problem.isEmpty() ? old.errorString() : problem);
+            return true;
+        }
     }
     const auto previousSalt = m_salt;
     auto previousKey = m_key;
@@ -119,8 +125,8 @@ bool CredentialVault::unlock(const QString &masterPassword, QString *error)
     // The old key's copy is wiped however this ends (S10).
     const auto wipe = qScopeGuard([&previousKey] { sodium_memzero(previousKey.data(), previousKey.size()); });
     randombytes_buf(m_salt.data(), m_salt.size());
-    QString ignored;
-    if (!deriveKey(masterPassword, m_wantedStrength, &ignored) || !saveEncryptedData(&ignored)) {
+    if (!deriveKey(masterPassword, m_wantedStrength, &m_upgradeProblem)
+        || !saveEncryptedData(&m_upgradeProblem)) {
         // Still unlocked with the old key; the file is as it was.
         m_salt = previousSalt;
         m_key = previousKey;

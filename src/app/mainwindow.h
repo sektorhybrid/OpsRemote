@@ -88,6 +88,8 @@ class MainWindow final : public QMainWindow
 public:
     // A message about the tab (or split tab's pane) page, in its strip.
     void tabMessage(QWidget *page, const QString &text, bool warning = false);
+    // For tests: writes sessions.yaml as a change in the list does.
+    void saveSessionsForTest() { saveSessions(); }
     // For tests: page as a new session tab.
     void openTestTab(QWidget *page, const QString &title) { addSessionTab(page, title, title); }
     // Saved SSH sessions that can be a jump host: (id, label).
@@ -230,6 +232,7 @@ public:
     // A tab's connection info (its active pane's, for a split tab);
     // nullptr: the current tab's.
     ConnectionInfo connectionInfoOf(QWidget *page) const;
+    bool sessionEnded(QWidget *page) const;
     // nullptr: the current tab's.
     void showConnectionInfo(QWidget *page);
     LoggingPreferences loggingPreferences() const { return m_logging; }
@@ -328,6 +331,8 @@ private:
     void syncMenuChecks();
     TerminalAppearance effectiveTerminalAppearance() const;
     bool ensureVaultUnlocked();
+    // Says once per run that the vault could not be re-keyed at the unlock.
+    void reportVaultUpgradeProblem();
     // After page logged on with a password typed at a prompt: asks in the
     // tab whether to keep it for the saved session key (none for quick
     // connections); replaces: the saved one had been rejected.
@@ -362,6 +367,7 @@ private:
     void fitSessionPanel();
     void alignSidePanelRows();
     int fitSessionColumns();
+    QSize allSessionRowsSize(int column) const;
     int sessionListWidth(int columnsWidth) const;
     void fitSidePanelToContents();
     void setSidePanelWidth(int width);
@@ -475,6 +481,8 @@ private:
     QTimer *m_statusTimer = nullptr;
     QTimer *m_blinkTimer = nullptr;
     bool m_blinkOn = false;
+    bool m_vaultUpgradeReported = false;
+    bool m_sessionsNotLoaded = false; // sessions.yaml is there but could not be read
     QLineEdit *m_sessionSearch = nullptr;
     QHBoxLayout *m_sessionSearchRow = nullptr;
     int m_sidePanelInset = 0; // where the side panel's rows start (the list's frame)

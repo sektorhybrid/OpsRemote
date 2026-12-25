@@ -232,9 +232,10 @@ under the GPL or LGPL too, so you are entitled to their complete source.
      AlmaLinux: https://vault.almalinux.org (source RPMs)
      Fedora:    https://src.fedoraproject.org and https://koji.fedoraproject.org
 
-4. Libraries taken from Homebrew for macOS (libssh, OpenSSL, libsodium,
-   yaml-cpp, libjpeg-turbo): licenses/macos-<arch>/HOMEBREW-PACKAGES.txt
-   names each one's version and source archive.
+4. The other libraries for macOS (OpenSSL, libssh, libsodium, yaml-cpp,
+   libjpeg-turbo) are built unmodified from their projects' own archives:
+   scripts/internal/build-deps-macos.sh in the source of 1 names each
+   archive, its version and checksum.
 
 Written offer: for at least three years from the date you received this
 package, Thanos Athanasopoulos will give anyone who asks, at no charge,

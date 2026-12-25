@@ -61,6 +61,8 @@ public:
     // How the connection is protected (Preferences → Connections →
     // Connection info); empty until connected.
     const ConnectionInfo &connectionInfo() const { return m_connectionInfo; }
+    // Over, or could not connect: Reconnect is offered.
+    bool hasEnded() const;
 
 signals:
     void statusMessage(const QString &message);

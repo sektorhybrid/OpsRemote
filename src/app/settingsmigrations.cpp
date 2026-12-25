@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Thanos Athanasopoulos
 
 #include "settingsmigrations.h"
+#include "yamlfile.h"
 
 #include "appdirs.h"
 #include "preferences.h"
@@ -210,6 +211,50 @@ void turnOnRuntimeRemoval(YAML::Node &settings)
     }
 }
 
+// 0.7.0 → 0.7.1: session_list.fit_panel (on/off) became panel_width with
+// three values. On is "open" (the same behaviour), off is "manual": both keep
+// what the user had. Missing or not a switch: the default ("open") applies.
+void renameFitPanel(YAML::Node &settings)
+{
+    auto list = section(settings, "session_list");
+    if (!list || !list["fit_panel"])
+        return;
+    try {
+        if (!list["panel_width"])
+            list["panel_width"] = list["fit_panel"].as<bool>() ? "open" : "manual";
+    } catch (const YAML::Exception &) {
+    }
+    list.remove("fit_panel");
+}
+
+// 0.7.0 → 0.7.1: the two built-in looks that follow the system's light or dark
+// mode, "OpsRemote" and "Windows 11", took icon themes that show on both. A look
+// saves its icon theme when it is chosen, so the old one here is the look's
+// default and takes the new one. Any other theme was chosen by hand and stays,
+// and so do the same themes under another look.
+void useReadableIcons(YAML::Node &settings)
+{
+    auto ui = section(settings, "ui");
+    if (!ui)
+        return;
+    try {
+        const auto text = [&ui](const char *key) {
+            return ui[key] ? ui[key].as<std::string>() : std::string();
+        };
+        const auto icons = text("icon_theme");
+        auto look = text("base_look");
+        if (look.empty() && text("color_theme") == "auto") // saved before looks were remembered
+            look = text("style") == "opsremote" ? "builtin:opsremote"
+                 : text("style") == "windows11" ? "builtin:windows11" : "";
+        if (look == "builtin:opsremote" && icons == "Papirus")
+            ui["icon_theme"] = "Papirus-Readable";
+        else if (look == "builtin:windows11" && icons == "Fluent")
+            ui["icon_theme"] = "Fluent-Readable";
+    } catch (const YAML::Exception &) {
+        // Not text (edited by hand): left as it is.
+    }
+}
+
 const Step steps[] = {
     {1, "behaviour.copy_on_select split into copy_on_select_linux and copy_on_select_windows",
      splitCopyOnSelect},
@@ -223,6 +268,8 @@ const Step steps[] = {
      moveMouseClipboard},
     {6, "backup.remove_runtime_on_exit: the old default (off) becomes on, the new default",
      turnOnRuntimeRemoval},
+    {7, "session_list.fit_panel became panel_width (on: open, off: manual)", renameFitPanel},
+    {8, "ui.icon_theme of the looks OpsRemote and Windows 11: the readable icon themes", useReadableIcons},
 };
 static_assert(sizeof steps / sizeof *steps == CurrentSettingsVersion,
               "one step per settings version");
@@ -264,7 +311,7 @@ QStringList migrateSettings()
     const SettingsFileLock lock(path); // from reading to writing
     YAML::Node settings;
     try {
-        settings = YAML::LoadFile(path.toStdString());
+        settings = loadYamlFile(path);
     } catch (const YAML::Exception &error) {
         report << QStringLiteral("settings.yaml cannot be read (%1); not migrated").arg(QString::fromUtf8(error.what()));
         return report;

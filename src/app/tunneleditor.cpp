@@ -3,6 +3,8 @@
 
 #include "tunneleditor.h"
 
+#include "elidedcombobox.h"
+
 #include <QEvent>
 #include "icons.h"
 #include "jumphost.h"
@@ -146,6 +148,15 @@ TunnelCard::TunnelCard(const QString &icon, const QString &title, bool optional,
     m_status->setWordWrap(true);
     m_status->setVisible(false);
     layout->addWidget(m_status);
+}
+
+void TunnelCard::addFields(QWidget *fields)
+{
+    m_body->addWidget(fields);
+    // With Windows' own controls the listening fields need more than the
+    // usual limit ("this computer only" was cut, 2026-12-24).
+    const auto margins = layout()->contentsMargins();
+    setMaximumWidth(qMax(maximumWidth(), fields->sizeHint().width() + margins.left() + margins.right() + 2 * frameWidth() + 2));
 }
 
 void TunnelCard::changeEvent(QEvent *event)
@@ -449,6 +460,7 @@ TunnelEditor::TunnelEditor(TunnelsWindow::SessionChoices sessions, NewEntry::Ses
     });
     connect(m_startStop, &QPushButton::clicked, this, &TunnelEditor::startStopRequested);
     connect(remove, &QToolButton::clicked, this, &TunnelEditor::deleteRequested);
+    checks->setObjectName(QStringLiteral("tunnelChecks"));
     connect(checks, &QPushButton::clicked, this, [this] { emit checksRequested(m_forward); });
     connect(copy, &QPushButton::clicked, this, [this] {
         QApplication::clipboard()->setText(m_command->text());
@@ -591,7 +603,7 @@ QWidget *TunnelEditor::serverFields()
     auto *box = new QWidget(this);
     auto *layout = new QVBoxLayout(box);
     layout->setContentsMargins(0, 0, 0, 0);
-    auto *choice = new QComboBox(box);
+    auto *choice = new ElidedComboBox(box);
     choice->setAccessibleName(QStringLiteral("SSH server"));
     for (const auto &[id, label] : m_sessions())
         choice->addItem(QStringLiteral("Session: %1").arg(label), JumpHost::SessionPrefix + id);
@@ -668,7 +680,7 @@ void TunnelEditor::buildDiagram()
                                 first);
         what->setForegroundRole(QPalette::PlaceholderText);
         first->body()->addWidget(what);
-        first->body()->addWidget(listenFields(false));
+        first->addFields(listenFields(false));
     } else if (type == PortForward::Type::Remote) {
         first = new TunnelCard(QStringLiteral("computer"), QStringLiteral("Service here"), false, m_diagram);
         auto *what = new QLabel(QStringLiteral("Connections are handed to"), first);
@@ -750,7 +762,7 @@ void TunnelEditor::buildDiagram()
                                 serverCard);
         what->setForegroundRole(QPalette::PlaceholderText);
         serverCard->body()->addWidget(what);
-        serverCard->body()->addWidget(listenFields(true));
+        serverCard->addFields(listenFields(true));
     }
     m_scan = new QPushButton(QStringLiteral("Scan Its Ports…"), serverCard);
     m_scan->setVisible(false);
@@ -807,8 +819,12 @@ void TunnelEditor::buildDiagram()
     case PortForward::Type::HttpProxy:
         addLink(QStringLiteral("to any address"), QStringLiteral("the program asks for"), false, false);
         last = new TunnelCard(QStringLiteral("network-workgroup"), QStringLiteral("The server's networks"), true, m_diagram);
-        last->body()->addWidget(new QLabel(QStringLiteral("Any host and port, as the server sees it"), last));
+    {
+        auto *any = new QLabel(QStringLiteral("Any host and port, as the server sees it"), last);
+        any->setWordWrap(true); // the macOS font needs more room than the card has
+        last->body()->addWidget(any);
         break;
+    }
     case PortForward::Type::Remote:
     case PortForward::Type::ReverseDynamic:
         addLink(QStringLiteral("programs there"), QStringLiteral("connect"), false, true);

@@ -4,6 +4,7 @@
 // MainWindow: the session list: sessions.yaml, folders, import and export, recent sessions, filtering and fitting the side panel, host status.
 
 #include "mainwindow_p.h"
+#include "yamlfile.h"
 #include <limits>
 
 using namespace mainwindow_p;
@@ -89,6 +90,17 @@ QByteArray settingsSnapshot()
     return QByteArray(emitter.c_str()) + '\n';
 }
 
+// The format of sessions.yaml this version writes; it reads the older ones.
+static constexpr int SessionsVersion = 2;
+
+static QString newerSessionsFile(int version)
+{
+    return QStringLiteral("This file is from a newer OpsRemote (its format is version %1, this one knows up to %2). "
+                          "Update OpsRemote to use it.")
+        .arg(version)
+        .arg(SessionsVersion);
+}
+
 void MainWindow::loadSessions()
 {
     const auto dataDirectory = stateDirectory();
@@ -105,19 +117,29 @@ void MainWindow::loadSessions()
     }
 
     try {
-        const auto document = YAML::LoadFile(sourcePath.toStdString());
+        const auto document = loadYamlFile(sourcePath);
         const auto version = document["version"].as<int>(1);
-        migrateToCompactFormat = migrateToCompactFormat || version < 2;
+        migrateToCompactFormat = migrateToCompactFormat || version < SessionsVersion;
         QString error;
-        const bool loaded = version == 2
+        if (version > SessionsVersion)
+            throw YAML::Exception(YAML::Mark::null_mark(), newerSessionsFile(version).toStdString());
+        const bool loaded = version == SessionsVersion
             ? appendCompactSessionYaml(document["folder"], nullptr, &error, document["sessions"])
             : appendSessionYaml(document["items"], nullptr, &error);
         if (!loaded)
             throw YAML::Exception(YAML::Mark::null_mark(), error.toStdString());
     } catch (const YAML::Exception &error) {
-        QMessageBox::warning(this, QStringLiteral("Invalid sessions file"),
-                             QStringLiteral("Could not read %1: %2")
-                                 .arg(sourcePath, QString::fromLocal8Bit(error.what())));
+        // The list is empty now; the next save would leave nothing of the file.
+        m_sessionsNotLoaded = true;
+        const auto text = QStringLiteral("Your sessions could not be read, so the list is empty:\n%1\n\n%2\n\nThe file "
+                                         "is not changed now. If you save something in the session list, a copy of the "
+                                         "file is kept beside it first. Preferences → Data & backup can restore an "
+                                         "earlier backup.")
+                              .arg(QDir::toNativeSeparators(sourcePath), QString::fromUtf8(error.what()));
+        // Once the window is up.
+        QTimer::singleShot(0, this, [this, text] {
+            QMessageBox::warning(this, QStringLiteral("Invalid sessions file"), text);
+        });
         return;
     }
 
@@ -428,10 +450,14 @@ void MainWindow::importSessions()
         return;
 
     try {
-        const auto document = YAML::LoadFile(filePath.toStdString());
+        const auto document = loadYamlFile(filePath);
         const auto version = document["version"].as<int>(1);
         QString error;
-        const bool imported = version == 2
+        if (version > SessionsVersion) {
+            QMessageBox::warning(this, QStringLiteral("Could not import sessions"), newerSessionsFile(version));
+            return;
+        }
+        const bool imported = version == SessionsVersion
             ? appendCompactSessionYaml(document["folder"], selectedFolder(), &error,
                                        document["sessions"])
             : appendSessionYaml(document["items"], selectedFolder(), &error);
@@ -507,7 +533,7 @@ void MainWindow::exportSessions()
     if (folder) {
         YAML::Node folders(YAML::NodeType::Sequence);
         folders.push_back(folderToYaml(folder, m_sessions));
-        document["version"] = 2;
+        document["version"] = SessionsVersion;
         document["folder"] = folders;
     } else {
         document = sessionsDocument(m_sessionTree->invisibleRootItem());
@@ -556,6 +582,7 @@ bool MainWindow::ensureVaultUnlocked()
             QApplication::restoreOverrideCursor();
             masterPassword.fill(QChar(0));
             if (unlocked) {
+                reportVaultUpgradeProblem();
                 return true;
             }
         }
@@ -579,6 +606,19 @@ bool MainWindow::ensureVaultUnlocked()
     return true;
 }
 
+void MainWindow::reportVaultUpgradeProblem()
+{
+    const QString problem = m_vault.upgradeProblem();
+    if (problem.isEmpty() || m_vaultUpgradeReported)
+        return;
+    m_vaultUpgradeReported = true;
+    notify(QStringLiteral("Your password vault is open and your passwords are safe, but it could not be changed "
+                          "to the chosen key strength: %1 It stays encrypted as before; OpsRemote tries again "
+                          "each time you unlock it.").arg(problem.endsWith(QLatin1Char('.')) ? problem
+                                                                                            : problem + QLatin1Char('.')),
+           true);
+}
+
 // The sessions.yaml document for the whole tree: top-level folders under
 // "folder", sessions outside any folder under "sessions".
 YAML::Node MainWindow::sessionsDocument(const QTreeWidgetItem *root) const
@@ -598,7 +638,7 @@ YAML::Node MainWindow::sessionsDocument(const QTreeWidgetItem *root) const
             sessions.push_back(sessionToYaml(*session));
     }
     YAML::Node document;
-    document["version"] = 2;
+    document["version"] = SessionsVersion;
     document["folder"] = folders;
     if (sessions.size() > 0)
         document["sessions"] = sessions;
@@ -618,7 +658,14 @@ void MainWindow::saveSessions()
     emitter.SetIndent(2);
     emitter << sessionsDocument(m_sessionTree->invisibleRootItem());
 
-    QSaveFile file(QDir(dataDirectory).filePath(QStringLiteral("sessions.yaml")));
+    const auto path = QDir(dataDirectory).filePath(QStringLiteral("sessions.yaml"));
+    if (!mayReplaceYaml(path, m_sessionsNotLoaded)) {
+        QMessageBox::warning(this, QStringLiteral("Could not save sessions"),
+                             QStringLiteral("The sessions file cannot be read and no copy of it could be kept, so it "
+                                            "is not replaced:\n%1").arg(QDir::toNativeSeparators(path)));
+        return;
+    }
+    QSaveFile file(path);
     if (!file.open(QIODevice::WriteOnly)) {
         QMessageBox::warning(this, QStringLiteral("Could not save sessions"), file.errorString());
         return;
@@ -627,6 +674,8 @@ void MainWindow::saveSessions()
     contents.append('\n');
     if (file.write(contents) != contents.size() || !file.commit()) {
         QMessageBox::warning(this, QStringLiteral("Could not save sessions"), file.errorString());
+    } else {
+        m_sessionsNotLoaded = false;
     }
     refreshSessionList();
 }
@@ -1405,9 +1454,9 @@ void MainWindow::fitSessionPanel()
     if (!m_leftTabs || !m_leftTabs->isVisible())
         return;
     // The columns always fit their contents, so names are not cut off; the
-    // panel follows only with "Always fit the panel to the list".
+    // panel follows unless "Panel width" is "Set by hand".
     const int columns = fitSessionColumns();
-    if (!m_sessionList.fitPanel)
+    if (m_sessionList.panelWidth == QStringLiteral("manual"))
         return;
     setSidePanelWidth(sessionListWidth(columns));
 }
@@ -1415,8 +1464,11 @@ void MainWindow::fitSessionPanel()
 // Fits the session list's columns to their contents; their width together.
 // Measured with the last column not stretched: it fills the panel otherwise,
 // and reading that back made every fit a little wider than the one before.
+// Qt measures only the rows of open folders; with "Panel width" on "Fit all
+// folders" the closed ones' rows are measured too.
 int MainWindow::fitSessionColumns()
 {
+    const bool all = m_sessionList.panelWidth == QStringLiteral("all");
     int width = 0;
     auto *header = m_sessionTree->header();
     header->setStretchLastSection(false);
@@ -1424,17 +1476,55 @@ int MainWindow::fitSessionColumns()
         if (m_sessionTree->isColumnHidden(column))
             continue;
         m_sessionTree->resizeColumnToContents(column);
+        if (all)
+            m_sessionTree->setColumnWidth(column, qMax(m_sessionTree->columnWidth(column),
+                                                       allSessionRowsSize(column).width()));
         width += m_sessionTree->columnWidth(column);
     }
     header->setStretchLastSection(true);
     return width;
 }
 
+// The widest cell of a column and the height of all rows together, as if
+// every folder were open.
+QSize MainWindow::allSessionRowsSize(int column) const
+{
+    QStyleOptionViewItem option;
+    option.initFrom(m_sessionTree);
+    option.font = m_sessionTree->font();
+    option.decorationSize = m_sessionTree->iconSize();
+    if (!option.decorationSize.isValid()) {
+        const int side = m_sessionTree->style()->pixelMetric(QStyle::PM_SmallIconSize, nullptr, m_sessionTree);
+        option.decorationSize = QSize(side, side);
+    }
+    option.widget = m_sessionTree;
+    QSize size(0, 0);
+    std::function<void(const QTreeWidgetItem *, int)> measure = [&](const QTreeWidgetItem *item, int level) {
+        // Rows hidden by a search still count: the width stays while typing.
+        if (item->isHidden() && m_sessionSearch->text().trimmed().isEmpty())
+            return;
+        const auto index = m_sessionTree->indexFromItem(item, column);
+        const QSize cell = m_sessionTree->itemDelegateForIndex(index)->sizeHint(option, index);
+        const int indent = column == 0 ? level * m_sessionTree->indentation() : 0;
+        size = QSize(qMax(size.width(), cell.width() + indent), size.height() + cell.height());
+        for (int child = 0; child < item->childCount(); ++child)
+            measure(item->child(child), level + 1);
+    };
+    for (int row = 0; row < m_sessionTree->topLevelItemCount(); ++row)
+        measure(m_sessionTree->topLevelItem(row), m_sessionTree->rootIsDecorated() ? 1 : 0);
+    return size;
+}
+
 // The side panel's width for a list whose columns take columnsWidth.
 int MainWindow::sessionListWidth(int columnsWidth) const
 {
     int width = columnsWidth + 2 * m_sessionTree->frameWidth() + 8;
-    if (m_sessionTree->verticalScrollBar()->isVisible())
+    // "Fit all folders": room for the scroll bar that opening them would bring,
+    // so the width does not change when it comes.
+    const bool scrolls = m_sessionTree->verticalScrollBar()->isVisible()
+                         || (m_sessionList.panelWidth == QStringLiteral("all")
+                             && allSessionRowsSize(0).height() > m_sessionTree->viewport()->height());
+    if (scrolls)
         width += m_sessionTree->verticalScrollBar()->width();
     return width + m_leftTabs->width() - m_sessionTree->width();
 }
@@ -1457,9 +1547,9 @@ void MainWindow::fitSidePanelToContents()
 }
 
 // The side panel is at least as wide as all of Sessions | Files | Commands |
-// Scripts, so its tab bar never needs scroll buttons: with "Always fit the
-// panel to the list" off, a remembered or dragged width can be narrower than
-// a look's tabs.
+// Scripts, so its tab bar never needs scroll buttons: with "Panel width"
+// set by hand, a remembered or dragged width can be narrower than a look's
+// tabs.
 void MainWindow::updateSidePanelMinimum()
 {
     const int minimum = qMax(220, m_sidePanelInset + m_leftTabs->tabBar()->sizeHint().width() + 4);

@@ -186,6 +186,41 @@ int main(int argc, char **argv)
     run(cases, "0.6.5.yaml", "runtime-missing", [](const YAML::Node &s, const QStringList &) {
         check("0.6.5/runtime-missing", "nothing written: the default (on) applies", !s["backup"]);
     });
+    run(cases, "0.7.0.yaml", "panel-fit", [](const YAML::Node &s, const QStringList &) {
+        check("0.7.0/panel-fit", "on becomes open folders",
+              is(s["session_list"]["panel_width"], std::string("open")) && !s["session_list"]["fit_panel"]);
+        check("0.7.0/panel-fit", "other settings kept", is(s["session_list"]["indentation"], 20));
+    });
+    run(cases, "0.7.0.yaml", "panel-by-hand", [](const YAML::Node &s, const QStringList &) {
+        check("0.7.0/panel-by-hand", "off stays by hand",
+              is(s["session_list"]["panel_width"], std::string("manual")) && !s["session_list"]["fit_panel"]);
+    });
+    run(cases, "0.7.0.yaml", "panel-missing", [](const YAML::Node &s, const QStringList &) {
+        check("0.7.0/panel-missing", "nothing written: the default applies", !s["session_list"]["panel_width"]);
+    });
+    run(cases, "0.7.0.yaml", "panel-broken", [](const YAML::Node &s, const QStringList &) {
+        check("0.7.0/panel-broken", "not a switch: removed, the default applies",
+              !s["session_list"]["panel_width"] && !s["session_list"]["fit_panel"]
+                  && is(s["session_list"]["show_search"], true));
+    });
+    run(cases, "0.7.0.yaml", "icons-opsremote", [](const YAML::Node &s, const QStringList &) {
+        check("0.7.0/icons-opsremote", "the look's icons become the readable ones", is(s["ui"]["icon_theme"], std::string("Papirus-Readable")) && is(s["ui"]["corner_radius"], 4));
+    });
+    run(cases, "0.7.0.yaml", "icons-windows11", [](const YAML::Node &s, const QStringList &) {
+        check("0.7.0/icons-windows11", "the look's icons become the readable ones", is(s["ui"]["icon_theme"], std::string("Fluent-Readable")));
+    });
+    run(cases, "0.7.0.yaml", "icons-no-look", [](const YAML::Node &s, const QStringList &) {
+        check("0.7.0/icons-no-look", "recognised without the look's name", is(s["ui"]["icon_theme"], std::string("Papirus-Readable")));
+    });
+    run(cases, "0.7.0.yaml", "icons-by-hand", [](const YAML::Node &s, const QStringList &) {
+        check("0.7.0/icons-by-hand", "a theme chosen by hand stays", is(s["ui"]["icon_theme"], std::string("Breeze")));
+    });
+    run(cases, "0.7.0.yaml", "icons-light-look", [](const YAML::Node &s, const QStringList &) {
+        check("0.7.0/icons-light-look", "a light look keeps its icons", is(s["ui"]["icon_theme"], std::string("Papirus")));
+    });
+    run(cases, "0.7.0.yaml", "icons-broken", [](const YAML::Node &s, const QStringList &) {
+        check("0.7.0/icons-broken", "left as it is", s["ui"]["icon_theme"].IsSequence());
+    });
     run(cases, "current-and-newer.yaml", "newer", [](const YAML::Node &s, const QStringList &report) {
         check("current-and-newer/newer", "left as it is", is(s["settings_version"], 99) && is(s["behaviour"]["copy_on_select"], true)
                                             && is(s["behaviour"]["something_new"], 1));

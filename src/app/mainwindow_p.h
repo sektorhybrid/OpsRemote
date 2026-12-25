@@ -103,6 +103,7 @@
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QPainter>
+#include <QPainterPath>
 #include <QProcess>
 #include <QScrollBar>
 #include <QFont>
@@ -134,6 +135,7 @@
 #include <QWidget>
 
 #include <algorithm>
+#include <utility>
 #include <cmath>
 #include <functional>
 #include <optional>

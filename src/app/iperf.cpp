@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Thanos Athanasopoulos
 
 #include "iperf.h"
+#include "tcpconnected.h"
 #include "workerthreads.h"
 #include "listenaddress.h"
 
@@ -152,7 +153,7 @@ void IperfTest::begin()
         m_cookie.append(characters[QRandomGenerator::global()->bounded(32)]);
     m_cookie.append('\0');
     m_control = new QTcpSocket(this);
-    connect(m_control, &QTcpSocket::connected, this, [this] {
+    onTcpConnected(m_control, this, [this] {
         emit line(QStringLiteral("Connected to %1 port %2.").arg(m_settings.host).arg(m_settings.port));
         m_control->write(m_cookie);
     });
@@ -276,7 +277,7 @@ void IperfTest::openStreams()
     for (int i = 0; i < m_settings.streams; ++i) {
         auto *socket = new QTcpSocket(this);
         socket->setProperty("bytes", qint64(0));
-        connect(socket, &QTcpSocket::connected, this, [this, socket] { socket->write(m_cookie); });
+        onTcpConnected(socket, this, [this, socket] { socket->write(m_cookie); });
         m_streams.append(socket);
         socket->connectToHost(m_settings.host, m_settings.port);
     }

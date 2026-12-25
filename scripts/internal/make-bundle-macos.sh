@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 Thanos Athanasopoulos
 # Makes the macOS bundle from a Mac build: OUT/OpsRemote.app (the program
-# with its own Qt, FreeRDP, LibVNCServer and Homebrew libraries, signed),
+# with its own Qt, FreeRDP, LibVNCServer and other libraries, signed),
 # OUT/data and OUT/licenses. make-package.sh puts it into the combined
 # package (make-bundle-macos-remote.sh fetches it); a folder like OUT runs
 # on its own too: settings/ is made beside the .app at the first start,
@@ -13,6 +13,8 @@ set -euo pipefail
 PROJECT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
 # shellcheck source=lib/errors.sh
 source "${PROJECT_DIR}/scripts/internal/lib/errors.sh"
+# shellcheck source=lib/macos-target.sh
+source "${PROJECT_DIR}/scripts/internal/lib/macos-target.sh"
 # shellcheck source=lib/version.sh
 source "${PROJECT_DIR}/scripts/internal/lib/version.sh"
 BUILD_DIR="${1:-${PROJECT_DIR}/build/mac}"
@@ -54,7 +56,7 @@ main() {
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleShortVersionString</key><string>${version%%-*}</string>
     <key>CFBundleVersion</key><string>${version%%-*}</string>
-    <key>LSMinimumSystemVersion</key><string>12.0</string>
+    <key>LSMinimumSystemVersion</key><string>${MACOSX_DEPLOYMENT_TARGET}</string>
     <key>NSHighResolutionCapable</key><true/>
     <key>NSPrincipalClass</key><string>NSApplication</string>
 </dict>
@@ -91,6 +93,16 @@ EOF
         echo "Libraries above still load from outside the bundle." >&2
         return 1
     fi
+    # Every file runs on the oldest macOS the app promises.
+    local file needs wrong=0
+    while IFS= read -r -d '' file; do
+        needs="$(otool -l "${file}" | awk '$1 == "minos" { print $2; exit } $1 == "version" && old { print $2; exit } /LC_VERSION_MIN_MACOSX/ { old = 1 }')"
+        if [[ "${needs}" != "${MACOSX_DEPLOYMENT_TARGET}" ]]; then
+            echo "${file#"${app}/"} is built for macOS ${needs:-unknown}, not ${MACOSX_DEPLOYMENT_TARGET}" >&2
+            wrong=1
+        fi
+    done < <(find "${app}" -type f \( -name '*.dylib' -o -path '*/MacOS/*' \) -print0)
+    ((wrong == 0)) || return 1
     "${PROJECT_DIR}/scripts/internal/collect-licenses.sh" "${OUT}" macos "${QT_PREFIX}" "${DEPS_PREFIX}"
     echo "==> ${OUT} ($(du -sh "${OUT}" | cut -f1))"
 }

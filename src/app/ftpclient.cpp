@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Thanos Athanasopoulos
 
 #include "ftpclient.h"
+#include "tcpconnected.h"
 #include "workerthreads.h"
 #include "appdirs.h"
 
@@ -306,7 +307,7 @@ public:
                 return tlsFailure(error);
         } else {
             m_socket->connectToHost(m_settings.host, m_settings.port);
-            if (!m_socket->waitForConnected(timeout)) {
+            if (!waitForTcpConnected(m_socket.get(), timeout)) {
                 *error = QStringLiteral("Could not connect to %1:%2: %3")
                              .arg(m_settings.host).arg(m_settings.port).arg(m_socket->errorString());
                 close();
@@ -514,7 +515,7 @@ public:
                 m_data->connectToHost(m_settings.host, port);
             else
                 m_data->connectToHost(m_socket->peerAddress(), port);
-            if (!m_data->waitForConnected(timeout)) {
+            if (!waitForTcpConnected(m_data.get(), timeout)) {
                 *error = QStringLiteral("Could not open the data connection (port %1): %2")
                              .arg(port).arg(m_data->errorString());
                 m_data.reset();

@@ -306,7 +306,7 @@ void TerminalPage::setBehaviour(const TerminalBehaviour &behaviour)
 }
 
 // Preferences → Workspace → Mouse and clipboard, with the session's own
-// links and multi-line confirmation.
+// links, multi-line confirmation and line-by-line pasting.
 void TerminalPage::applyMouseClipboard()
 {
     const auto &mouse = Clipboard::preferences();
@@ -314,6 +314,8 @@ void TerminalPage::applyMouseClipboard()
                                              ? mouse.confirmMultilinePaste
                                              : m_appearance.confirmMultilinePaste == 1);
     m_terminal->setEditMultilinePaste(mouse.editMultilinePaste);
+    m_terminal->setPasteLineByLine(m_appearance.pasteLineByLine < 0 ? mouse.pasteLineByLine
+                                                                    : m_appearance.pasteLineByLine == 1);
     m_terminal->setTrimPastedTrailingNewlines(mouse.trimPastedNewlines);
     m_terminal->setWordCharacters(Clipboard::wordCharacters());
     const bool enabled = m_appearance.linksEnabled < 0 ? mouse.links != QStringLiteral("off")
@@ -1097,6 +1099,11 @@ void TerminalPage::handleStreamDisconnected(const QString &reason, bool error)
     });
     if (!attempt.isEmpty())
         showLocalText(QStringLiteral("Reconnecting in %1 s (%2)…\n").arg(policy.delay).arg(attempt));
+}
+
+bool TerminalPage::hasEnded() const
+{
+    return m_endedBar && m_endedBar->isOffered();
 }
 
 // After a session ended: Enter or the bar's Reconnect button.

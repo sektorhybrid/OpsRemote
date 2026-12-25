@@ -5,6 +5,7 @@
 #include "filedialogs.h"
 #include "appdirs.h"
 #include "localsessions.h"
+#include "yamlfile.h"
 
 #include <QCheckBox>
 #include <QComboBox>
@@ -69,7 +70,7 @@ QList<KubeCredential> loadKubeCredentials()
 {
     QList<KubeCredential> credentials;
     try {
-        const auto node = YAML::LoadFile(indexPath().toStdString());
+        const auto node = loadYamlFile(indexPath());
         if (node.IsSequence()) {
             for (const auto &item : node) {
                 KubeCredential credential;
@@ -99,7 +100,8 @@ void saveKubeCredentials(const QList<KubeCredential> &credentials)
     }
     YAML::Emitter emitter;
     emitter << node;
-    savePrivateFile(indexPath(), QByteArray(emitter.c_str()) + '\n');
+    if (mayReplaceYaml(indexPath()))
+        savePrivateFile(indexPath(), QByteArray(emitter.c_str()) + '\n');
 }
 
 QStringList kubeCredentialNames()

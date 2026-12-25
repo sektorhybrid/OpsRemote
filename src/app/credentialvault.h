@@ -66,6 +66,9 @@ public:
     // PTVAULT1 file) is re-keyed with it at the next unlock.
     void setWantedStrength(VaultStrength strength) { m_wantedStrength = strength; }
     VaultStrength strength() const { return m_strength; }
+    // Why the last unlock could not re-key the vault, which stays as it was
+    // and opens as before; empty when it could, or there was nothing to do.
+    QString upgradeProblem() const { return m_upgradeProblem; }
 
 private:
     bool deriveKey(const QString &masterPassword, VaultStrength strength, QString *error);
@@ -79,6 +82,7 @@ private:
     bool m_unlocked = false;
     VaultStrength m_strength = VaultStrength::Strong; // of m_key
     VaultStrength m_wantedStrength = VaultStrength::Strong;
+    QString m_upgradeProblem;
     std::function<PasswordStore(const QString &key)> m_storeRule;
     bool m_initializationError = false;
 };

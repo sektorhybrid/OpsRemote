@@ -25,9 +25,9 @@ Download the package from the [releases](https://github.com/sektorhybrid/OpsRemo
 |---|---|---|
 | **Linux** | `OpsRemote` | 64-bit, glibc 2.34 or newer (RHEL/Alma/Rocky 9, Ubuntu 22.04+, Debian 12+, current Fedora and Arch), an X11 or Wayland desktop |
 | **Windows** | `OpsRemote.exe` | 64-bit Windows 10 (1809) or 11 |
-| **macOS (Intel)** | `OpsRemote.app` | macOS 12 or newer on a Mac with an Intel processor. Apple silicon (M1 and later) is not supported yet: it may run through Rosetta 2, untested. |
+| **macOS (Intel)** | `OpsRemote.app` | macOS 12 or newer on a Mac with an Intel processor. Tested on macOS 15 (Sequoia); macOS 12, 13 and 14 are expected to work but are untested. Apple silicon (M1 and later) is not supported yet: it may run through Rosetta 2, untested. |
 
-**First start on macOS:** OpsRemote is not signed by an Apple developer account, so macOS says it cannot check it. Control-click `OpsRemote.app`, choose **Open**, then **Open** again (macOS 14 and newer: **System Settings → Privacy & Security → Open Anyway**). Keep the folder somewhere macOS does not ask about, such as `~/Applications/OpsRemote` or a USB stick, rather than Desktop, Documents or Downloads.
+**First start on macOS (Intel):** OpsRemote is not signed by an Apple developer account, so macOS says it cannot check it. Control-click `OpsRemote.app`, choose **Open**, then **Open** again (macOS 14 and newer: **System Settings → Privacy & Security → Open Anyway**). Keep the folder somewhere macOS does not ask about, such as `~/Applications/OpsRemote` or a USB stick, rather than Desktop, Documents or Downloads.
 
 On Linux and Windows, the first start of each version unpacks the program, which takes a few seconds. Your sessions, preferences and vault stay in the package's `settings/` folder, shared by all three systems.
 
@@ -44,7 +44,7 @@ On Linux and Windows, the first start of each version unpacks the program, which
 - **Local and containers:** local shells, WSL, Docker and Kubernetes shells as saved sessions, here or on an SSH server.
 - **Tools:** run a command or a saved script on many hosts, multi-exec and broadcast, recordings, SSH key and Kubernetes credential managers, local TFTP and HTTP servers. The network tools cover ping, traceroute, port scan, iperf3 bandwidth, downloads and HTTP requests.
 - **Secure passwords:** an encrypted, portable vault (Argon2id + XChaCha20-Poly1305) or the system credential store.
-- **Looks:** ready-made themes (light, dark, macOS-like WhiteSur and Mojave, Nord, Dracula and more), 89 terminal colour schemes and 15 icon themes. You can save looks of your own.
+- **Looks:** ready-made themes (light, dark, macOS-like WhiteSur and Mojave, Nord, Dracula and more), 89 terminal colour schemes and 24 icon themes. You can save looks of your own.
 - **Portable:** Linux, Windows and macOS (Intel) in one folder, sharing the same `settings/`.
 
 The full list, with what differs per system, is in **[docs/features.md](docs/features.md)**.
@@ -63,10 +63,11 @@ Details are in [docs/features.md](docs/features.md#security).
 
 ## Quality and testing
 
-Every release is tested before it is published, on all three systems it ships for.
+Testing is part of how OpsRemote is made, not a last step. Every version goes through the same in-depth procedure, on all three systems it ships for, and **a failed check stops the release** until its cause is found and fixed. The aim is a version you can rely on for daily work, without surprises.
 
 - **Real servers, not mocks.** Automated tests connect to real SSH, SFTP, FTP/FTPS, RDP, VNC, Telnet and Rlogin servers and check what a user would: file transfers with checksums, clipboard and keyboard handling, reconnecting after a network drop, and how each connection is protected.
-- **Linux, Windows and macOS.** Each release build is checked on all three systems before it is released, with the same scenarios run on each.
+- **Linux, Windows and macOS (Intel).** Each release build is checked on all three systems before it is released, with the same scenarios run on each.
+- **Tests that grow with every fix.** When a fault is found, we look for its cause and, wherever it can be checked automatically, add a test so that it does not come back.
 - **Memory and undefined-behaviour checks.** The test suite also runs on a build instrumented with AddressSanitizer and UndefinedBehaviorSanitizer, so memory errors are caught where they happen.
 - **Security reviews every release.** OpsRemote's own code is reviewed for security before each release, and every bundled library is checked against published vulnerabilities, with updates verified against their authors' signing keys before they are used.
 - **Your settings keep working.** Every change to a saved setting comes with tested upgrade steps, and saved sessions, passwords and preferences carry over from earlier versions.

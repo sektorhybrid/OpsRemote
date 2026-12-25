@@ -3,6 +3,7 @@
 
 #include "looks.h"
 #include "appdirs.h"
+#include "yamlfile.h"
 
 #include <QDir>
 #include <QFileInfo>
@@ -57,8 +58,8 @@ QList<Look> builtInLooks()
 {
     QList<Look> looks{
         // Follows the operating system's light or dark setting.
-        builtIn("opsremote", "OpsRemote", "auto", "opsremote", "Papirus", "Atom One Light",
-                "Atom One Dark"),
+        builtIn("opsremote", "OpsRemote", "auto", "opsremote", "Papirus-Readable",
+                "Atom One Light", "Atom One Dark"),
         builtIn("opsremote-light", "OpsRemote Light Blue", "light", "opsremote", "Papirus",
                 "Atom One Light", ""),
         builtIn("opsremote-light-orange", "OpsRemote Light Orange", "light", "opsremote",
@@ -99,7 +100,7 @@ QList<Look> builtInLooks()
                 "Papirus-Dark", "Atom One Dark", ""),
     };
 #ifdef Q_OS_WIN
-    looks.append(builtIn("windows11", "Windows 11", "auto", "windows11", "Fluent", "Atom One Light",
+    looks.append(builtIn("windows11", "Windows 11", "auto", "windows11", "Fluent-Readable", "Atom One Light",
                          "Atom One Dark"));
 #endif
     for (auto &look : looks) {
@@ -185,7 +186,7 @@ QList<Look> loadUserLooks()
 {
     QList<Look> looks;
     try {
-        for (const auto &node : YAML::LoadFile(looksFilePath().toStdString())["looks"]) {
+        for (const auto &node : loadYamlFile(looksFilePath())["looks"]) {
             const Look look = lookFromNode(node);
             if (!look.id.startsWith(QStringLiteral("user:")) || look.name.isEmpty())
                 continue;
@@ -206,7 +207,8 @@ void saveUserLooks(const QList<Look> &looks)
         list.push_back(lookToNode(look));
     YAML::Node document;
     document["looks"] = list;
-    writeYaml(looksFilePath(), document);
+    if (mayReplaceYaml(looksFilePath()))
+        writeYaml(looksFilePath(), document);
 }
 
 bool exportLook(const Look &look, const QString &path)
@@ -219,7 +221,7 @@ bool exportLook(const Look &look, const QString &path)
 std::optional<Look> importLook(const QString &path, QString *error)
 {
     try {
-        const auto node = YAML::LoadFile(path.toStdString())["opsremote_look"];
+        const auto node = loadYamlFile(path)["opsremote_look"];
         if (!node || !node.IsMap()) {
             if (error)
                 *error = QStringLiteral("This file holds no OpsRemote look.");

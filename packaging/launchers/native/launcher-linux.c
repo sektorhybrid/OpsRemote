@@ -31,6 +31,7 @@
 #include <sys/stat.h>
 #include <sys/statvfs.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 #define PLATFORM "linux-x86_64"
@@ -40,7 +41,8 @@
 static char here[PATH_MAX];
 
 // Every message says this: what is wrong never touches the user's data.
-#define SAFE "Your sessions and settings are unaffected by this."
+#define SAFE "Your settings, sessions and saved passwords are not affected: they are kept in the " \
+             "\"settings\" folder, which is not changed."
 
 // The package itself lacks what the program is unpacked from: only getting
 // it again helps (the runtime copy is rebuilt by the launcher on its own).
@@ -48,7 +50,7 @@ static char here[PATH_MAX];
     "Some of OpsRemote's own files are missing or damaged: %s.\n\n"                           \
     "OpsRemote unpacks its program from these files whenever it needs to, so without them it " \
     "cannot. This happens when a download was cut short or only part of the archive was "      \
-    "extracted.\n\n" SAFE " They are in the \"settings\" folder, which is not touched.\n\n"    \
+    "extracted.\n\n" SAFE "\n\n"    \
     "To fix it, download OpsRemote again and extract the whole archive in the same place, so " \
     "that it replaces the files of this OpsRemote folder. The download contains no settings, " \
     "so yours stay as they are."
@@ -77,7 +79,7 @@ static void show_dialog(const char *text, int error)
     if (isatty(STDERR_FILENO) || !has_display())
         return;
     const char *dialogs[][7] = {
-        {"zenity", error ? "--error" : "--warning", "--title=OpsRemote", "--no-wrap", "--text", text, NULL},
+        {"zenity", error ? "--error" : "--warning", "--title=OpsRemote", "--width=560", "--text", text, NULL},
         {"kdialog", "--title", "OpsRemote", error ? "--error" : "--sorry", text, NULL, NULL},
         {"xmessage", "-center", text, NULL, NULL, NULL, NULL},
     };
@@ -100,6 +102,50 @@ static void show_dialog(const char *text, int error)
     }
 }
 
+static char version_id[128]; // this package's program id, for the log
+
+// settings/logs/launcher.log: every problem the launcher shows, with the
+// time and the version, so a later report need not rely on memory. Best
+// effort: a folder that cannot be written to only loses the log line.
+static void log_path(char *out, size_t size)
+{
+    snprintf(out, size, "%s/settings/logs/launcher.log", here);
+}
+static void launcher_log(const char *text)
+{
+    char folder[PATH_MAX + 32];
+    snprintf(folder, sizeof folder, "%s/settings", here);
+    mkdir(folder, 0700);
+    snprintf(folder, sizeof folder, "%s/settings/logs", here);
+    mkdir(folder, 0700);
+    char file[PATH_MAX + 32];
+    log_path(file, sizeof file);
+    FILE *log = fopen(file, "a");
+    if (!log)
+        return;
+    char stamp[32] = "";
+    const time_t now = time(NULL);
+    struct tm local;
+    if (localtime_r(&now, &local))
+        strftime(stamp, sizeof stamp, "%Y-%m-%d %H:%M:%S", &local);
+    fprintf(log, "%s linux %s: ", stamp, version_id[0] ? version_id : "?");
+    for (const char *c = text; *c; ++c) // one line per entry
+        fputc(*c == '\n' ? ' ' : *c, log);
+    fputc('\n', log);
+    fclose(log);
+}
+
+// Appends where the details are written, if they could be.
+static void with_log_path(char *text, size_t size)
+{
+    char file[PATH_MAX + 32];
+    log_path(file, sizeof file);
+    if (access(file, W_OK) != 0)
+        return;
+    const size_t used = strlen(text);
+    snprintf(text + used, size - used, "\n\nDetails are written to:\n%s", file);
+}
+
 // Explains the problem (stderr and, without a terminal, a dialog) and ends.
 static void fail(const char *format, ...)
 {
@@ -108,10 +154,60 @@ static void fail(const char *format, ...)
     va_start(arguments, format);
     vsnprintf(message, sizeof message, format, arguments);
     va_end(arguments);
+    launcher_log(message);
     fprintf(stderr, "OpsRemote: %s\n", message);
-    char text[2300];
+    char text[2600 + PATH_MAX];
     snprintf(text, sizeof text, "OpsRemote cannot start.\n\n%s", message);
+    with_log_path(text, sizeof text);
     show_dialog(text, 1);
+    exit(1);
+}
+
+// Preparing the program files did not finish (unpacking, the final rename,
+// or files gone right after). Logs it and asks, Try Again or Close (in a
+// terminal it explains and ends); returns only to try again.
+static void ask_try_again(const char *what)
+{
+    launcher_log(what);
+    char text[2600 + PATH_MAX];
+    snprintf(text, sizeof text,
+             "OpsRemote could not finish preparing its program files for this version.\n\n"
+             "This can happen on the first start after an update, for example while an antivirus "
+             "program is still checking the new files. Trying again usually works.\n\n" SAFE);
+    with_log_path(text, sizeof text);
+    fprintf(stderr, "OpsRemote: %s\n", text);
+    if (!isatty(STDERR_FILENO) && has_display()) {
+        const char *dialogs[][10] = {
+            {"zenity", "--question", "--title=OpsRemote", "--width=560", "--ok-label=Try Again",
+             "--cancel-label=Close", "--text", text, NULL, NULL},
+            {"kdialog", "--title", "OpsRemote", "--yes-label", "Try Again", "--no-label", "Close",
+             "--warningyesno", text, NULL},
+            {"xmessage", "-center", "-buttons", "Try Again:0,Close:1", text, NULL, NULL, NULL, NULL, NULL},
+        };
+        for (size_t i = 0; i < sizeof dialogs / sizeof dialogs[0]; ++i) {
+            const pid_t child = fork();
+            if (child < 0)
+                break;
+            if (child == 0) {
+                const int null = open("/dev/null", O_WRONLY);
+                if (null >= 0) {
+                    dup2(null, STDOUT_FILENO);
+                    dup2(null, STDERR_FILENO);
+                }
+                execvp(dialogs[i][0], (char *const *)dialogs[i]);
+                _exit(127);
+            }
+            int status = 0;
+            if (waitpid(child, &status, 0) > 0 && WIFEXITED(status) && WEXITSTATUS(status) != 127) {
+                if (WEXITSTATUS(status) == 0) {
+                    launcher_log("trying again (user's choice)");
+                    return;
+                }
+                break;
+            }
+        }
+    }
+    launcher_log("closed");
     exit(1);
 }
 
@@ -439,11 +535,12 @@ static int run_and_watch(char *script, char **arguments)
         snprintf(reason, sizeof reason, "OpsRemote ended with an error (exit code %d).",
                  WEXITSTATUS(status));
     }
+    launcher_log(reason);
     fprintf(stderr, "OpsRemote: %s\n", reason);
     char text[TAIL_SIZE + 512];
     snprintf(text, sizeof text,
-             "%s\n\nYour settings are kept. If it happens again, run OpsRemote from a terminal, "
-             "or set OPSREMOTE_LOG=<file>, and report what it shows.%s%s",
+             "%s\n\nYour settings are kept. If it happens again, start OpsRemote from a terminal with "
+             "OPSREMOTE_LOG=1 and report what settings/logs/opsremote.log shows.%s%s",
              reason, kept ? "\n\nIts last messages:\n" : "", tail);
     show_dialog(text, 1);
     return WIFSIGNALED(status) ? 128 + WTERMSIG(status) : WEXITSTATUS(status);
@@ -487,6 +584,7 @@ int main(int argc, char **argv)
         read_line(id_file, id, sizeof id);
         if (!is_safe_id(id))
             fail(PACKAGE_DAMAGED, "compressed/" PLATFORM ".id");
+        snprintf(version_id, sizeof version_id, "%s", id);
 
         char name[96];
         join(runtime_root, sizeof runtime_root, here, "runtime");
@@ -505,6 +603,11 @@ int main(int argc, char **argv)
             if (rename(runtime, broken) == 0)
                 remove_tree(broken);
         }
+        // Preparing again after "Try Again"; a second failure to unpack
+        // means the archive itself is damaged.
+        int attempts = 0;
+    prepare:
+        ++attempts;
         if (!is_executable(script)) {
             if (mkdir(runtime_root, 0755) != 0 && errno != EEXIST)
                 fail(NOT_WRITABLE, here);
@@ -535,16 +638,35 @@ int main(int argc, char **argv)
                     fail("OpsRemote could not unpack its program files (about 100 MB) into the "
                          "\"runtime\" folder next to it: the disk is nearly full.\n\n" SAFE
                          "\n\nFree some space on this drive and start OpsRemote again.");
-                fail(PACKAGE_DAMAGED, "compressed/" PLATFORM ".tar.zst cannot be unpacked (or "
-                     "the system has no tar)");
+                if (attempts > 1)
+                    fail(PACKAGE_DAMAGED, "compressed/" PLATFORM ".tar.zst cannot be unpacked (or "
+                         "the system has no tar)");
+                ask_try_again("unpacking compressed/" PLATFORM ".tar.zst failed");
+                goto prepare;
             }
             write_marker(partial);
             // Another start may have finished first; either copy is complete.
-            if (rename(partial, runtime) != 0)
+            // Tried for 10 s, as on Windows (a scanner may hold the files).
+            int moved = 0, error = 0;
+            for (int wait = 0; wait < 20 && !moved; ++wait) {
+                moved = rename(partial, runtime) == 0;
+                const int reason = errno; // before the next check changes it
+                if (moved || is_executable(script))
+                    break;
+                error = reason;
+                usleep(500 * 1000);
+            }
+            if (!moved)
                 remove_tree(partial);
-            if (!is_executable(script))
-                fail("OpsRemote's program files were unpacked again, but its start script is "
-                     "still missing (%s). Something may be removing the files.\n\n" SAFE, script);
+            if (!is_executable(script)) {
+                char what[PATH_MAX + 120];
+                snprintf(what, sizeof what, "start script %s missing after preparing (rename: %s)", script,
+                         error ? strerror(error) : "done");
+                ask_try_again(what);
+                goto prepare;
+            }
+            if (attempts > 1 || error)
+                launcher_log("prepared after waiting or trying again");
         }
         remove_other_versions(runtime_root, name);
         // Earlier packages unpacked into a hidden .runtime folder.

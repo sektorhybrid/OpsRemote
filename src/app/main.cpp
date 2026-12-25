@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 Thanos Athanasopoulos
 
+#include "appdirs.h"
+#include "commandline.h"
 #include "desktopentry.h"
 #include "stallwatch.h"
 #include "windowfit.h"
@@ -11,6 +13,7 @@
 #include "settingsmigrations.h"
 
 #include "testhooks.h"
+#include "yamlfile.h"
 #ifdef Q_OS_WIN
 #include "conpty.h" // runElevatedConsoleHelper
 #endif
@@ -49,7 +52,7 @@
 #endif
 
 namespace {
-// OPSREMOTE_LOG=<file> appends Qt's messages to that file, which helps
+// OPSREMOTE_LOG=<file> (or =1: settings/logs/opsremote.log) appends Qt's messages to that file, which helps
 // diagnose problems where no console is attached (the Windows GUI program).
 // Deliberately never deleted: Qt may log until the very end of the process,
 // after static objects are destroyed; the system closes the file.
@@ -203,7 +206,11 @@ int main(int argc, char *argv[])
     QString path = qEnvironmentVariable("OPSREMOTE_LOG");
     if (path.isEmpty())
         path = qEnvironmentVariable("PORTABLE_TERMINAL_LOG");
-    if (!path.isEmpty()) {
+    // OPSREMOTE_LOG=1: settings/logs/opsremote.log, beside the other logs;
+    // that folder is known once the application object exists, so Qt's
+    // messages from starting it go only to a file named in full.
+    const bool besideOtherLogs = path == QStringLiteral("1");
+    if (!path.isEmpty() && !besideOtherLogs) {
         logFile = new QFile(path);
         if (logFile->open(QIODevice::Append | QIODevice::Text))
             qInstallMessageHandler(writeLog);
@@ -219,7 +226,15 @@ int main(int argc, char *argv[])
     if (!qEnvironmentVariableIsSet("QT_WAYLAND_DISABLED_INTERFACES") && !waylandActivationBeforeStart())
         qputenv("QT_WAYLAND_DISABLED_INTERFACES", "xdg_activation_v1");
 #endif
+    prepareCommandLine(argc, argv);
     QApplication application(argc, argv);
+    // What Qt left: without its own options (-style, -platform).
+    const QStringList commandLine = commandLineArguments(argc, argv);
+    if (besideOtherLogs && makePrivateFolder(portableFilePath(QStringLiteral("settings/logs")))) {
+        logFile = new QFile(portableFilePath(QStringLiteral("settings/logs/opsremote.log")));
+        if (logFile->open(QIODevice::Append | QIODevice::Text))
+            qInstallMessageHandler(writeLog);
+    }
     // Each diagnostic can be left out (=0), to tell whether one of them
     // changes what it is looking for.
 #ifdef Q_OS_WIN
@@ -281,7 +296,7 @@ int main(int argc, char *argv[])
         if (running.waitForConnected(500)) {
             // "activate", then this start's command line, one argument per line.
             QByteArray message("activate\n");
-            for (const auto &argument : application.arguments().mid(1))
+            for (const auto &argument : commandLine)
                 message += argument.toUtf8().replace('\n', ' ') + '\n';
             running.write(message);
             running.waitForBytesWritten(500);
@@ -304,6 +319,9 @@ int main(int argc, char *argv[])
     // a migration must therefore never move).
     const QStringList migrated = migrateSettings();
     forgetCachedSettings(); // read before (startup keys): take the migrated file
+    // Damaged settings: a copy is kept now and the user told, not first at the
+    // save when the window closes.
+    mayReplaceYaml(portableFilePath(QStringLiteral("settings/settings.yaml")));
     for (const auto &line : migrated)
         qInfo("Settings migration: %s", qUtf8Printable(line));
     // The launcher removes the unpacked copy after this program ends, even
@@ -318,8 +336,8 @@ int main(int argc, char *argv[])
     {
         MainWindow window;
         window.show();
-        if (const auto arguments = application.arguments().mid(1); !arguments.isEmpty())
-            QTimer::singleShot(0, &window, [&window, arguments] { window.handleCommandLine(arguments); });
+        if (!commandLine.isEmpty())
+            QTimer::singleShot(0, &window, [&window, commandLine] { window.handleCommandLine(commandLine); });
         QObject::connect(&instanceServer, &QLocalServer::newConnection, &window, [&] {
             while (auto *connection = instanceServer.nextPendingConnection()) {
                 // The other start's arguments arrive after "activate"; it
@@ -356,6 +374,11 @@ int main(int argc, char *argv[])
             std::this_thread::sleep_for(std::chrono::seconds(8));
             endProcess(result);
         }).detach();
+    }
+    // Tests: printed only when taking the windows down did not crash.
+    if (qEnvironmentVariableIsSet("OPSREMOTE_TEST_CLOSE_MS")) {
+        std::printf("test: windows closed cleanly\n");
+        std::fflush(stdout);
     }
 
     // Finish SSH and FTP connections so servers see a clean logout, and end

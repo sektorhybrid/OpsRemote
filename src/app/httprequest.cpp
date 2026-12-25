@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Thanos Athanasopoulos
 
 #include "httprequest.h"
+#include "tcpconnected.h"
 
 #include <QHostInfo>
 #include <QSslCipher>
@@ -217,7 +218,7 @@ void HttpRequester::connectTo(const QHostAddress &address)
     QElapsedTimer step;
     step.start();
     const int generation = m_generation;
-    connect(m_socket, &QSslSocket::connected, this, [this, step]() mutable {
+    onTcpConnected(m_socket, this, [this, step]() mutable {
         m_response.connectMs = step.elapsed();
         step.restart();
         if (!m_response.tls)

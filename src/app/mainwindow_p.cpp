@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Thanos Athanasopoulos
 
 #include "mainwindow_p.h"
+#include "yamlfile.h"
 
 namespace mainwindow_p {
 
@@ -52,7 +53,7 @@ QIcon badgedFolderIcon(const QIcon &folder, bool star)
             pixmap.fill(Qt::transparent);
             QPainter painter(&pixmap);
             painter.setRenderHint(QPainter::Antialiasing);
-            folder.paint(&painter, QRect(0, 0, size, size));
+            painter.drawPixmap(0, 0, centredPixmap(folder, QSize(size, size), ratio));
             const qreal badge = size * 0.72;
             const QRectF area(size - badge, size - badge, badge, badge);
             const QPointF c = area.center();
@@ -247,6 +248,8 @@ YAML::Node sessionToYaml(const SessionDefinition &session)
             terminal["links_enabled"] = session.terminal.linksEnabled == 1;
         if (session.terminal.confirmMultilinePaste >= 0)
             terminal["confirm_multiline_paste"] = session.terminal.confirmMultilinePaste == 1;
+        if (session.terminal.pasteLineByLine >= 0)
+            terminal["paste_line_by_line"] = session.terminal.pasteLineByLine == 1;
         if (session.terminal.uploadDroppedFiles >= 0)
             terminal["upload_dropped_files"] = session.terminal.uploadDroppedFiles == 1;
         node["terminal"] = terminal;
@@ -316,6 +319,8 @@ TerminalAppearance terminalAppearanceFromYaml(const YAML::Node &node)
         appearance.linksEnabled = node["links_enabled"].as<bool>() ? 1 : 0;
     if (node["confirm_multiline_paste"])
         appearance.confirmMultilinePaste = node["confirm_multiline_paste"].as<bool>() ? 1 : 0;
+    if (node["paste_line_by_line"])
+        appearance.pasteLineByLine = node["paste_line_by_line"].as<bool>() ? 1 : 0;
     if (node["upload_dropped_files"])
         appearance.uploadDroppedFiles = node["upload_dropped_files"].as<bool>() ? 1 : 0;
     return appearance;
@@ -499,7 +504,7 @@ QStringList loadRecentSessions()
 {
     QStringList ids;
     try {
-        const auto list = YAML::LoadFile(stateFilePath(QStringLiteral("recent-sessions.yaml")).toStdString())["recent"];
+        const auto list = loadYamlFile(stateFilePath(QStringLiteral("recent-sessions.yaml")))["recent"];
         for (const auto &entry : list)
             ids.append(QString::fromStdString(entry.as<std::string>("")));
     } catch (const YAML::Exception &) {
@@ -517,6 +522,8 @@ void saveRecentSessions(const QStringList &ids)
         root["recent"].push_back(id.toStdString());
     YAML::Emitter out;
     out << root;
+    if (!mayReplaceYaml(stateFilePath(QStringLiteral("recent-sessions.yaml"))))
+        return;
     QSaveFile file(stateFilePath(QStringLiteral("recent-sessions.yaml")));
     if (QDir().mkpath(stateDirectory()) && file.open(QIODevice::WriteOnly)) {
         file.write(out.c_str());

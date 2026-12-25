@@ -12,7 +12,6 @@
 #include <optional>
 
 class QFrame;
-class QPushButton;
 class QVBoxLayout;
 
 // Messages for the whole application (not about one tab): kept until
@@ -259,7 +258,7 @@ private:
     bool m_prompt = false;
     bool m_promptClosable = false;
     int m_promptMore = 0;
-    QList<QPushButton *> m_buttons;
+    QList<QAbstractButton *> m_buttons;
     StatusIndicator *m_messages = nullptr;
     bool m_countShown = true;
     bool m_movable = false;

@@ -32,6 +32,8 @@ public:
     TunnelCard(const QString &icon, const QString &title, bool optional, QWidget *parent);
     QVBoxLayout *body() const { return m_body; }
     void setStatus(Level level, const QString &text);
+    // Adds fields that must be shown whole: the card may grow for them.
+    void addFields(QWidget *fields);
 
 protected:
     void changeEvent(QEvent *event) override;

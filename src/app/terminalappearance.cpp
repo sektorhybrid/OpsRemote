@@ -18,6 +18,8 @@
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFontComboBox>
+#include <QTimer>
+#include <QEvent>
 #include <QFontInfo>
 #include <QFormLayout>
 #include <QHBoxLayout>
@@ -31,8 +33,17 @@
 #include <qtermwidget.h>
 
 namespace {
-// QTermWidget's own defaults, used when no font is configured.
+// QTermWidget's own defaults, used when no font is configured. The hint
+// chooses the replacement for a font this system does not have (settings/ is
+// shared between systems): on macOS "TypeWriter" gives American Typewriter,
+// which is not fixed-width, and there is no "Monospace" font.
+#ifdef Q_OS_MACOS
+constexpr char BuiltInFontFamily[] = "Menlo";
+constexpr QFont::StyleHint TerminalFontHint = QFont::Monospace;
+#else
 constexpr char BuiltInFontFamily[] = "Monospace";
+constexpr QFont::StyleHint TerminalFontHint = QFont::TypeWriter;
+#endif
 constexpr int BuiltInFontSize = 10;
 constexpr int MinimumFontSize = 6;
 constexpr int MaximumFontSize = 72;
@@ -87,6 +98,8 @@ TerminalAppearance TerminalAppearance::overriddenBy(const TerminalAppearance &ov
         result.linksEnabled = override.linksEnabled;
     if (override.confirmMultilinePaste >= 0)
         result.confirmMultilinePaste = override.confirmMultilinePaste;
+    if (override.pasteLineByLine >= 0)
+        result.pasteLineByLine = override.pasteLineByLine;
     if (override.uploadDroppedFiles >= 0)
         result.uploadDroppedFiles = override.uploadDroppedFiles;
     return result;
@@ -97,7 +110,7 @@ QFont TerminalAppearance::font() const
     QFont result = QApplication::font();
     result.setFamily(fontFamily.isEmpty() ? QString::fromLatin1(BuiltInFontFamily) : fontFamily);
     result.setPointSize(fontSize > 0 ? fontSize : BuiltInFontSize);
-    result.setStyleHint(QFont::TypeWriter);
+    result.setStyleHint(TerminalFontHint);
     return result;
 }
 
@@ -315,6 +328,9 @@ TerminalAppearanceEditor::TerminalAppearanceEditor(const TerminalAppearance &val
     for (auto *child : m_preview->findChildren<QWidget *>())
         child->setFocusPolicy(Qt::NoFocus);
     m_preview->startTerminalTeletype();
+    // Written again at every size: lines written while the window was still
+    // being laid out (two lines high on macOS) are scrolled away for good.
+    m_preview->installEventFilter(this);
     form->addRow(QStringLiteral("Preview:"), m_preview);
     if (overrideMode) {
         // On or off for this session; the inherited choice first, then only
@@ -335,6 +351,12 @@ TerminalAppearanceEditor::TerminalAppearanceEditor(const TerminalAppearance &val
         m_confirmCombo->setToolTip(QStringLiteral("Ask before pasting several lines into this session, "
                                                   "e.g. always on for production servers."));
         copyPaste->addRow(QStringLiteral("Confirm multi-line paste:"), m_confirmCombo);
+        m_lineByLineCombo = onOff(mouse.pasteLineByLine, value.pasteLineByLine);
+        m_lineByLineCombo->setToolTip(QStringLiteral(
+            "On: each pasted line runs as it arrives, as if typed. Avoids the garbled last line of long "
+            "pastes on servers such as RHEL 9 and 10. Off: the paste goes as one block and waits for "
+            "Enter, where the shell supports it."));
+        copyPaste->addRow(QStringLiteral("Send line by line:"), m_lineByLineCombo);
         m_dropCombo = onOff(loadTerminalBehaviour().uploadDroppedFiles, value.uploadDroppedFiles);
         m_dropCombo->setToolTip(QStringLiteral("On: files dropped on the terminal are uploaded into the "
                                                "folder of the program in it (asking first). Off: their "
@@ -353,7 +375,7 @@ TerminalAppearanceEditor::TerminalAppearanceEditor(const TerminalAppearance &val
             changed();
     };
     connect(m_schemeCombo, &QComboBox::currentIndexChanged, this, refresh);
-    for (auto *box : {m_linksCombo, m_confirmCombo, m_dropCombo})
+    for (auto *box : {m_linksCombo, m_confirmCombo, m_lineByLineCombo, m_dropCombo})
         if (box)
             connect(box, &QComboBox::currentIndexChanged, this, refresh);
     connect(m_fontCombo, &QFontComboBox::currentFontChanged, this, refresh);
@@ -378,6 +400,8 @@ TerminalAppearance TerminalAppearanceEditor::value() const
         result.linksEnabled = m_linksCombo->currentData().toInt();
     if (m_confirmCombo)
         result.confirmMultilinePaste = m_confirmCombo->currentData().toInt();
+    if (m_lineByLineCombo)
+        result.pasteLineByLine = m_lineByLineCombo->currentData().toInt();
     if (m_dropCombo)
         result.uploadDroppedFiles = m_dropCombo->currentData().toInt();
     if (!m_overrideFont || m_overrideFont->isChecked()) {
@@ -395,9 +419,22 @@ TerminalAppearance TerminalAppearanceEditor::value() const
     return result;
 }
 
+bool TerminalAppearanceEditor::eventFilter(QObject *object, QEvent *event)
+{
+    // After the terminal has taken its new size.
+    if (object == m_preview && event->type() == QEvent::Resize)
+        QTimer::singleShot(0, m_preview, [this] { writePreview(); });
+    return QWidget::eventFilter(object, event);
+}
+
+void TerminalAppearanceEditor::writePreview()
+{
+    m_preview->receiveData(PreviewText, static_cast<int>(sizeof PreviewText - 1));
+}
+
 void TerminalAppearanceEditor::updatePreview()
 {
     const auto shown = m_overrideMode ? m_defaults.overriddenBy(value()) : value();
     applyTerminalAppearance(m_preview, shown);
-    m_preview->receiveData(PreviewText, static_cast<int>(sizeof PreviewText - 1));
+    writePreview();
 }

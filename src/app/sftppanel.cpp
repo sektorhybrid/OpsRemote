@@ -295,6 +295,7 @@ SftpPanel::SftpPanel(QWidget *parent)
                                  QStringLiteral("Sync Folders… (like rsync: copy only what changed)"));
     connect(m_syncButton, &QToolButton::clicked, this, &SftpPanel::openSync);
     m_pathEdit = new QLineEdit(this);
+    m_pathEdit->setObjectName(QStringLiteral("filesPath")); // for tests
     m_pathEdit->setPlaceholderText(QStringLiteral("Remote path"));
     navigation->addWidget(m_pathEdit, 1);
     layout->addLayout(navigation);

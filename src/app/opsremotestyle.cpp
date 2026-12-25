@@ -72,6 +72,17 @@ void OpsRemoteStyle::unpolish(QWidget *widget)
     QProxyStyle::unpolish(widget);
 }
 
+QSize OpsRemoteStyle::sizeFromContents(ContentsType type, const QStyleOption *option,
+                                       const QSize &contents, const QWidget *widget) const
+{
+    QSize size = QProxyStyle::sizeFromContents(type, option, contents, widget);
+    // Fusion leaves no spare pixel for a drop-down's text, and fonts whose
+    // letters are not whole pixels wide (macOS) lost the end of the last one.
+    if (type == CT_ComboBox)
+        size.rwidth() += 4;
+    return size;
+}
+
 int OpsRemoteStyle::pixelMetric(PixelMetric metric, const QStyleOption *option,
                                 const QWidget *widget) const
 {

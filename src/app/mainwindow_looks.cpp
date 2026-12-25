@@ -3,6 +3,8 @@
 
 // MainWindow: looks and themes: interface style, colours, fonts, borders, terminal appearance, icons.
 
+#include "formstyle.h"
+#include "layoutcheck.h"
 #include "mainwindow_p.h"
 
 using namespace mainwindow_p;
@@ -65,6 +67,11 @@ private:
     QHash<QString, QColor> m_colors;
 };
 
+QColor halfway(const QColor &a, const QColor &b)
+{
+    return QColor((a.red() + b.red()) / 2, (a.green() + b.green()) / 2, (a.blue() + b.blue()) / 2);
+}
+
 } // namespace
 
 void MainWindow::applyUiStyle(const QString &styleKey)
@@ -82,7 +89,7 @@ void MainWindow::applyUiStyle(const QString &styleKey)
     if (!style)
         return;
 
-    QApplication::setStyle(style);
+    QApplication::setStyle(withCommonFormRules(withTestFormRule(style)));
     applyColorTheme(m_colorThemeKey);
 }
 
@@ -102,9 +109,7 @@ QPalette MainWindow::withFadedDisabledButtons(QPalette palette)
 {
     const QColor text = palette.color(QPalette::Active, QPalette::ButtonText);
     const QColor button = palette.color(QPalette::Active, QPalette::Button);
-    palette.setColor(QPalette::Disabled, QPalette::ButtonText,
-                     QColor((text.red() + button.red()) / 2, (text.green() + button.green()) / 2,
-                            (text.blue() + button.blue()) / 2));
+    palette.setColor(QPalette::Disabled, QPalette::ButtonText, halfway(text, button));
     return palette;
 }
 
@@ -188,7 +193,17 @@ QPalette MainWindow::paletteFor(const QString &requestedKey,
         palette.setColor(QPalette::Highlight, highlight);
         palette.setColor(QPalette::HighlightedText,
                          highlight.lightness() < 128 ? Qt::white : Qt::black);
-        palette.setColor(QPalette::PlaceholderText, text);
+        // Hints must not look like typed text.
+        palette.setColor(QPalette::PlaceholderText, halfway(text, base));
+    }
+    // Light, dark and custom set their text colour for every state at once:
+    // inactive text halfway to its background, as on inactive buttons.
+    if (themeKey == QStringLiteral("light") || themeKey == QStringLiteral("dark")
+        || themeKey == QStringLiteral("custom")) {
+        palette.setColor(QPalette::Disabled, QPalette::WindowText,
+                         halfway(palette.color(QPalette::WindowText), palette.color(QPalette::Window)));
+        palette.setColor(QPalette::Disabled, QPalette::Text,
+                         halfway(palette.color(QPalette::Text), palette.color(QPalette::Base)));
     }
     // Frame, bevel and tab-bar lines use these roles. Taken from the system
     // palette they stay light, which drew a white line in dark themes; derive
@@ -201,9 +216,7 @@ QPalette MainWindow::paletteFor(const QString &requestedKey,
         for (const auto group : {QPalette::Active, QPalette::Inactive, QPalette::Disabled}) {
             palette.setColor(group, QPalette::Light, light);
             palette.setColor(group, QPalette::Midlight,
-                             QColor((button.red() + light.red()) / 2,
-                                    (button.green() + light.green()) / 2,
-                                    (button.blue() + light.blue()) / 2));
+                             halfway(button, light));
             palette.setColor(group, QPalette::Mid, dark ? button.lighter(130) : button.darker(150));
             palette.setColor(group, QPalette::Dark, shade);
             palette.setColor(group, QPalette::Shadow, dark ? button.darker(250) : button.darker(300));

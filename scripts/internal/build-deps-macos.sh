@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 Thanos Athanasopoulos
-# Builds OpenSSL, libssh, FreeRDP and LibVNCServer for macOS into a prefix
+# Builds libjpeg-turbo, libsodium, yaml-cpp, OpenSSL, libssh, FreeRDP and
+# LibVNCServer for macOS into a prefix
 # (default ~/opsremote-deps), with the options of packaging/*/Dockerfile: no
 # ffmpeg, codecs or X11, which Homebrew's formulas pull in (and build from
 # source on Intel Macs). OpenSSL is the one pinned for Windows (3.5 LTS):
@@ -9,17 +10,27 @@
 # 2026-12-09: with Homebrew's OpenSSL 4 the RDP certificate check failed;
 # macos-port-todo.md). Qt does not use it: TLS through SecureTransport.
 # Versions, checksums and patches come from the Dockerfiles, so they stay
-# pinned in one place. Run on the Mac, from the project folder; needs
-# Homebrew's cmake, ninja, pkgconf, jpeg-turbo.
+# pinned in one place; the first three, which Linux and Windows take from
+# their distributions, are pinned here. Run on the Mac, from the project
+# folder, with build-tools-macos.sh's tools in the PATH.
 set -euo pipefail
 
 PROJECT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
 # shellcheck source=lib/errors.sh
 source "${PROJECT_DIR}/scripts/internal/lib/errors.sh"
+# shellcheck source=lib/macos-target.sh
+source "${PROJECT_DIR}/scripts/internal/lib/macos-target.sh"
 PREFIX="${1:-${HOME}/opsremote-deps}"
 DOCKERFILE="${PROJECT_DIR}/packaging/linux/Dockerfile"
 WINDOWS_DOCKERFILE="${PROJECT_DIR}/packaging/windows/Dockerfile"
-BREW="$(brew --prefix)"
+# SHA-256 as published by libsodium and libjpeg-turbo; yaml-cpp publishes none:
+# equal to the one Homebrew pins (compared 2026-12-25).
+JPEG_VERSION=3.2.2
+JPEG_SHA256=6d47c2b56790451c118a7a5d6a905c7a0f0ca51ba7adeaf5321f576d95ed385a
+SODIUM_VERSION=1.0.22
+SODIUM_SHA256=adbdd8f16149e81ac6078a03aca6fc03b592b89ef7b5ed83841c086191be3349
+YAML_VERSION=0.9.0
+YAML_SHA256=25cb043240f828a8c51beb830569634bc7ac603978e0f69d6b63558dadefd49a
 
 pin() { sed -n "s/^ARG $1=//p" "${DOCKERFILE}"; }
 windows_pin() { sed -n "s/^ARG $1=//p" "${WINDOWS_DOCKERFILE}"; }
@@ -29,7 +40,7 @@ windows_pin() { sed -n "s/^ARG $1=//p" "${WINDOWS_DOCKERFILE}"; }
 keep_licences() {
     local source="$1" name="$2"
     mkdir -p "${PREFIX}/licenses/${name}"
-    find "${source}" -maxdepth 1 -type f \( -name 'LICENSE*' -o -name 'COPYING*' -o -name 'NOTICE*' \) \
+    find "${source}" -maxdepth 1 -type f \( -name 'LICENSE*' -o -name 'COPYING*' -o -name 'NOTICE*' -o -name 'README.ijg' \) \
         -exec cp {} "${PREFIX}/licenses/${name}/" \;
 }
 
@@ -46,13 +57,12 @@ main() {
     local work freerdp_version libvnc_version openssl_version libssh_version patch stamp
     work="$(mktemp -d)"
     on_exit_remove "${work}"
-    export PKG_CONFIG_PATH="${PREFIX}/lib/pkgconfig:${BREW}/opt/jpeg-turbo/lib/pkgconfig:${PKG_CONFIG_PATH:-}"
+    export PKG_CONFIG_PATH="${PREFIX}/lib/pkgconfig"
     local common=(-G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="${PREFIX}"
-        -DCMAKE_PREFIX_PATH="${PREFIX};${BREW}/opt/jpeg-turbo" -DOPENSSL_ROOT_DIR="${PREFIX}"
+        -DCMAKE_PREFIX_PATH="${PREFIX}" -DOPENSSL_ROOT_DIR="${PREFIX}"
         -DCMAKE_INSTALL_NAME_DIR="${PREFIX}/lib"
-        # Our headers first: Homebrew links openssl@4's into /usr/local/include,
-        # which compilers search before the prefix path (2026-12-09: FreeRDP
-        # compiled against OpenSSL 4 headers would not link to 3.5).
+        # Our headers first: compilers search /usr/local/include before the
+        # prefix path (2026-12-09: a Mac with Homebrew's OpenSSL 4 there).
         -DCMAKE_C_FLAGS="-I${PREFIX}/include" -DCMAKE_CXX_FLAGS="-I${PREFIX}/include")
 
     openssl_version="$(windows_pin OPENSSL_VERSION)"
@@ -62,14 +72,50 @@ main() {
     # Built before with the same pins and patches: nothing to do (the
     # package build runs this every time).
     stamp="${PREFIX}/.built-$(cat "${DOCKERFILE}" "${WINDOWS_DOCKERFILE}" "${PROJECT_DIR}"/packaging/libvncserver/patches/*.patch \
-        "${BASH_SOURCE[0]}" | shasum -a 256 | cut -c1-16)"
+        "${PROJECT_DIR}/scripts/internal/lib/macos-target.sh" "${BASH_SOURCE[0]}" | shasum -a 256 | cut -c1-16)"
     if [[ -f "${stamp}" && -d "${PREFIX}/licenses" ]]; then
-        echo "==> OpenSSL ${openssl_version}, libssh ${libssh_version}, FreeRDP ${freerdp_version}, LibVNCServer ${libvnc_version}: already built"
+        echo "==> libjpeg-turbo ${JPEG_VERSION}, libsodium ${SODIUM_VERSION}, yaml-cpp ${YAML_VERSION}, OpenSSL ${openssl_version}, libssh ${libssh_version}, FreeRDP ${freerdp_version}, LibVNCServer ${libvnc_version}: already built"
         return 0
     fi
     # A prefix from before holds libraries built against another OpenSSL.
     rm -rf "${PREFIX}"
-    mkdir -p "${PREFIX}"
+    mkdir -p "${PREFIX}/lib/pkgconfig"
+
+    # macOS has zlib but no description of it for pkgconf.
+    cat > "${PREFIX}/lib/pkgconfig/zlib.pc" <<PC
+Name: zlib
+Description: the zlib of macOS
+Version: $(sed -n 's/^#define ZLIB_VERSION "\([0-9.]*\).*/\1/p' "$(xcrun --show-sdk-path)/usr/include/zlib.h")
+Libs: -lz
+Cflags:
+PC
+
+    echo "==> libjpeg-turbo ${JPEG_VERSION}"
+    fetch "https://github.com/libjpeg-turbo/libjpeg-turbo/releases/download/${JPEG_VERSION}/libjpeg-turbo-${JPEG_VERSION}.tar.gz" \
+        "${JPEG_SHA256}" "${work}/jpeg"
+    # Its fast code for Intel processors (SIMD) needs the assembler nasm,
+    # which these Macs do not have.
+    cmake -S "${work}/jpeg" -B "${work}/jpeg/build" "${common[@]}" -DCMAKE_INSTALL_LIBDIR=lib \
+        -DENABLE_STATIC=OFF -DWITH_TURBOJPEG=OFF -DWITH_SIMD=OFF
+    cmake --build "${work}/jpeg/build"
+    cmake --install "${work}/jpeg/build"
+    keep_licences "${work}/jpeg" jpeg-turbo
+
+    echo "==> libsodium ${SODIUM_VERSION}"
+    fetch "https://download.libsodium.org/libsodium/releases/libsodium-${SODIUM_VERSION}.tar.gz" \
+        "${SODIUM_SHA256}" "${work}/sodium"
+    (cd "${work}/sodium" && ./configure --prefix="${PREFIX}" --disable-static > /dev/null \
+        && make -j"$(sysctl -n hw.ncpu)" > /dev/null && make install > /dev/null)
+    keep_licences "${work}/sodium" libsodium
+
+    echo "==> yaml-cpp ${YAML_VERSION}"
+    fetch "https://github.com/jbeder/yaml-cpp/archive/refs/tags/yaml-cpp-${YAML_VERSION}.tar.gz" \
+        "${YAML_SHA256}" "${work}/yaml"
+    cmake -S "${work}/yaml" -B "${work}/yaml/build" "${common[@]}" -DYAML_BUILD_SHARED_LIBS=ON \
+        -DYAML_CPP_BUILD_TESTS=OFF -DYAML_CPP_BUILD_TOOLS=OFF
+    cmake --build "${work}/yaml/build"
+    cmake --install "${work}/yaml/build"
+    keep_licences "${work}/yaml" yaml-cpp
 
     echo "==> OpenSSL ${openssl_version}"
     fetch "https://github.com/openssl/openssl/releases/download/openssl-${openssl_version}/openssl-${openssl_version}.tar.gz" \
@@ -82,7 +128,7 @@ main() {
     echo "==> libssh ${libssh_version}"
     fetch "https://www.libssh.org/files/${libssh_version%.*}/libssh-${libssh_version}.tar.xz" \
         "$(pin LIBSSH_SHA256)" "${work}/libssh"
-    # As Homebrew's libssh was: GSSAPI through the system's Kerberos, no FIDO2.
+    # GSSAPI through the system's Kerberos, no FIDO2.
     cmake -S "${work}/libssh" -B "${work}/libssh/build" "${common[@]}" \
         -DWITH_GSSAPI=ON -DWITH_FIDO2=OFF -DWITH_EXAMPLES=OFF -DUNIT_TESTING=OFF \
         -DCLIENT_TESTING=OFF -DWITH_SERVER=ON

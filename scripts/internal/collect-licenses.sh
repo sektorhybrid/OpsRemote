@@ -9,9 +9,9 @@
 #   - libraries built from source in the image: /opt/licenses/<name>/;
 #   - the bundled QTermWidget.
 # The icon themes and colour schemes carry their own licence files in data/.
-# Runs inside the Docker build images; for macOS on the Mac, where libraries
-# come from Homebrew (each formula's licence files) and from the prefixes
-# that build-qt-macos.sh and build-deps-macos.sh filled (<prefix>/licenses/).
+# Runs inside the Docker build images; for macOS on the Mac, where every
+# library comes from the prefixes that build-qt-macos.sh and
+# build-deps-macos.sh filled (<prefix>/licenses/).
 #
 #   collect-licenses.sh <bundle folder> <linux|windows> [sysroot]
 #   collect-licenses.sh <bundle folder> macos <prefix>...
@@ -169,48 +169,18 @@ source_of() {
     return 0
 }
 
-# The Homebrew formula a bundled library came from: its licence files, and
-# its version and source for HOMEBREW-PACKAGES.txt.
-copy_formula() {
-    local name="$1" library formula folder file
-    for library in "$(brew --prefix)"/opt/*/lib/"${name}"; do
-        [[ -e "${library}" ]] || continue
-        folder="${library%/lib/*}"
-        formula="${folder##*/}"
-        [[ -d "${OUT}/${formula}" ]] && return 0
-        mkdir -p "${OUT}/${formula}"
-        for file in "${folder}"/*; do
-            case "$(basename "${file}" | tr '[:upper:]' '[:lower:]')" in
-                *licen[cs]e* | copying* | notice* | copyright*) cp "${file}" "${OUT}/${formula}/" ;;
-            esac
-        done
-        brew info --json=v2 "${formula}" | python3 -c 'import json, sys
-f = json.load(sys.stdin)["formulae"][0]
-installed = f["installed"][0]["version"]
-# The formula names only its current version'"'"'s archive.
-source = f["urls"]["stable"]["url"] if installed.split("_")[0] == f["versions"]["stable"] else "%s (version %s)" % (f["homepage"], installed.split("_")[0])
-print("%s %s  (licence: %s; source: %s)" % (f["full_name"], installed, f["license"], source))' \
-            >> "${OUT}/.homebrew"
-        return 0
-    done
-}
-
 if [[ "${PLATFORM}" == macos ]]; then
-    # Only libraries not built here: one with the same name in a built prefix
-    # (OpenSSL, libssh, FreeRDP… in ~/opsremote-deps) has its licence there,
-    # and a Homebrew keg with that file name would be credited wrongly
-    # (2026-12-09: libcrypto.3.dylib matched a stale openssl@3.2 keg).
-    built_here() {
-        local folder
-        for folder in "${@:2}"; do
-            [[ -e "${folder}/lib/$1" ]] && return 0
-        done
-        return 1
-    }
+    # Every library in the app comes from one of these prefixes, where its
+    # licence is, or is OpsRemote's own QTermWidget; anything else would ship
+    # without its licence text.
     while IFS= read -r -d '' file; do
-        built_here "$(basename "${file}")" "${@:3}" || copy_formula "$(basename "${file}")"
+        name="$(basename "${file}")"
+        [[ "${name}" == libqtermwidget6.* ]] && continue
+        if [[ -z "$(find "${@:3}" -name "${name}" -print -quit)" ]]; then
+            echo "${name} is in the app but was not built by us: where does it come from?" >&2
+            exit 1
+        fi
     done < <(find "${BUNDLE}" -name '*.dylib' -print0)
-    # Built from source (Qt, FreeRDP, libvncserver).
     for folder in "${@:3}"; do
         if [[ ! -d "${folder}/licenses" ]]; then
             echo "No licence texts in ${folder}/licenses: rerun the build script that filled ${folder}." >&2
@@ -218,14 +188,6 @@ if [[ "${PLATFORM}" == macos ]]; then
         fi
         cp -R "${folder}/licenses/." "${OUT}/"
     done
-    if [[ -f "${OUT}/.homebrew" ]]; then
-        {
-            echo "Libraries in this package taken from Homebrew, with their sources:"
-            echo
-            sort -u "${OUT}/.homebrew"
-        } > "${OUT}/HOMEBREW-PACKAGES.txt"
-        rm -f "${OUT}/.homebrew"
-    fi
 else
     while IFS= read -r -d '' file; do
         relative="${file#"${BUNDLE}/"}"

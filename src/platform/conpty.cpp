@@ -103,6 +103,13 @@ bool startInConsole(PseudoConsole console, const QString &commandLine, const QSt
         return false;
     STARTUPINFOEXW startup{};
     startup.StartupInfo.cb = sizeof startup;
+    // No outputs of its own: otherwise Windows hands on OpsRemote's, when they
+    // are redirected (OpsRemote.exe > file), and the shell writes there
+    // instead of into the pseudo console.
+    startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+    startup.StartupInfo.hStdInput = nullptr;
+    startup.StartupInfo.hStdOutput = nullptr;
+    startup.StartupInfo.hStdError = nullptr;
     startup.lpAttributeList = attributes;
     std::wstring command = commandLine.toStdWString();
     const std::wstring directory = QDir::toNativeSeparators(folder).toStdWString();

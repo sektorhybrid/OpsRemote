@@ -6,6 +6,7 @@
 // mainwindow_p.h.
 
 #include "mainwindow_p.h"
+#include "yamlfile.h"
 
 using namespace mainwindow_p;
 
@@ -26,19 +27,33 @@ struct SessionListLook
     std::function<std::optional<QPair<int, int>>(const QModelIndex &index)> summaryOf;
     // The column showing folder summaries; 0 means after the name.
     std::function<int()> summaryColumn;
-    // Pixels between a folder's (or Pinned's, Recent's) arrow and its icon.
+    // The most a folder's summary can show, for its reserved width.
+    std::function<QPair<int, int>(const QModelIndex &index)> summaryRoom;
+    // Pixels between the arrow (a session's dot is in its place) and the icon.
     std::function<int()> folderGap;
+    // Pixels per level: the width of the arrow's place, left of the cell.
+    std::function<int()> indentation;
 
-    // Where the row's icon starts, from the left of its cell.
-    int shiftOf(const QModelIndex &index) const
+    // The arrow's place, which a session's dot takes: always this wide, so
+    // the arrow keeps its size whatever the indentation.
+    static constexpr int ArrowPlace = 12;
+    // Its left edge, for a cell that starts at cellLeft: it ends at the cell,
+    // or starts with the level when the indentation is narrower than it.
+    static int arrowLeft(int cellLeft, int indentation)
     {
-        if (folderGap && dotOf && dotOf(index) == Dot::None)
-            return folderGap();
-        return DotSpace;
+        return cellLeft - qMin(indentation, ArrowPlace);
+    }
+
+    // Where every row's icon starts, from the left of its cell: the same for
+    // folders and sessions, so the rows of one level line up.
+    int shift() const { return folderGap() + qMax(0, ArrowPlace - indentation()); }
+
+    QPointF dotCenter(const QRect &cell) const
+    {
+        return QPointF(arrowLeft(cell.left(), indentation()) + ArrowPlace / 2.0, QRectF(cell).center().y());
     }
 
     static constexpr int DotSize = 5;
-    static constexpr int DotSpace = DotSize + 7;
 
     static QColor upColor() { return QColor(0x7c, 0xc5, 0x8a); }
     static QColor downColor() { return QColor(0xe0, 0x8a, 0x8a); }
@@ -63,7 +78,7 @@ struct SessionListLook
     }
 
     // "3 ● 1 ○" with the status dots; its width with draw = false.
-    static int drawSummary(QPainter *painter, const QFontMetrics &metrics, int x, int centerY,
+    static int drawSummary(QPainter *painter, const QFontMetrics &metrics, int x, qreal centerY,
                            QPair<int, int> counts, const QColor &text, bool draw = true)
     {
         if (counts.first + counts.second == 0)
@@ -71,7 +86,7 @@ struct SessionListLook
         const auto part = [&](const QString &piece) {
             if (draw) {
                 painter->setPen(text);
-                painter->drawText(QPoint(x, centerY + (metrics.ascent() - metrics.descent()) / 2), piece);
+                painter->drawText(QPoint(x, qRound(centerY - metrics.height() / 2.0) + metrics.ascent()), piece);
             }
             x += metrics.horizontalAdvance(piece);
         };
@@ -115,12 +130,10 @@ public:
         style->drawControl(QStyle::CE_ItemViewItem, &background, painter, widget);
 
         if (look.dotOf)
-            SessionListLook::drawDot(painter,
-                                     QPointF(option.rect.left() + SessionListLook::DotSize / 2.0 + 2,
-                                             option.rect.center().y() + 0.5),
-                                     look.dotOf(index), look.blinkOn && look.blinkOn());
+            SessionListLook::drawDot(painter, look.dotCenter(option.rect), look.dotOf(index),
+                                     look.blinkOn && look.blinkOn());
         QStyleOptionViewItem content = option;
-        content.rect.adjust(look.shiftOf(index), 0, 0, 0);
+        content.rect.adjust(look.shift(), 0, 0, 0);
         QStyledItemDelegate::paint(painter, content, index);
 
         if (look.summaryOf && look.summaryColumn && look.summaryColumn() == 0) {
@@ -130,7 +143,7 @@ public:
                 const QRect textRect = style->subElementRect(QStyle::SE_ItemViewItemText, &text, widget);
                 const int x = textRect.left() + text.fontMetrics.horizontalAdvance(text.text) + 8;
                 if (x < option.rect.right())
-                    SessionListLook::drawSummary(painter, text.fontMetrics, x, textRect.center().y(),
+                    SessionListLook::drawSummary(painter, text.fontMetrics, x, QRectF(textRect).center().y(),
                                                  *counts, summaryColor(option));
             }
         }
@@ -139,20 +152,41 @@ public:
     QSize sizeHint(const QStyleOptionViewItem &option, const QModelIndex &index) const override
     {
         QSize size = QStyledItemDelegate::sizeHint(option, index);
-        size.rwidth() += look.shiftOf(index);
-        if (look.summaryOf && look.summaryColumn && look.summaryColumn() == 0) {
-            if (const auto counts = look.summaryOf(index))
+        size.rwidth() += look.shift();
+        // Styles differ in the space they leave around an icon: at least 2 px.
+        size.setHeight(qMax(size.height(), option.decorationSize.height() + 4));
+        // Room for the summary whether it shows now or not, so the panel
+        // does not change its width with every check, or with checks off.
+        if (look.summaryRoom && look.summaryColumn && look.summaryColumn() == 0) {
+            if (const auto room = look.summaryRoom(index); room.first > 0)
                 size.rwidth() += 8 + SessionListLook::drawSummary(nullptr, option.fontMetrics, 0, 0,
-                                                                  *counts, QColor(), false);
+                                                                  room, QColor(), false);
         }
         return size;
     }
+
+    void initStyleOption(QStyleOptionViewItem *option, const QModelIndex &index) const override
+    {
+        QStyledItemDelegate::initStyleOption(option, index);
+        // Pinned's and Recent's icons are made from a centred one (their badge
+        // would count as part of the drawing).
+        if (option->icon.isNull() || index.data(ItemKindRole).toString() == QStringLiteral("quick"))
+            return;
+        const qreal ratio = option->widget ? option->widget->devicePixelRatioF() : 1.0;
+        const auto key = QStringLiteral("%1/%2/%3").arg(option->icon.cacheKey())
+                             .arg(option->decorationSize.height()).arg(ratio);
+        auto &icon = m_centred[key];
+        if (icon.isNull())
+            icon = QIcon(centredPixmap(option->icon, option->decorationSize, ratio));
+        option->icon = icon;
+    }
+    mutable QHash<QString, QIcon> m_centred;
 
     void updateEditorGeometry(QWidget *editor, const QStyleOptionViewItem &option,
                               const QModelIndex &index) const override
     {
         QStyleOptionViewItem shifted = option;
-        shifted.rect.adjust(look.shiftOf(index), 0, 0, 0);
+        shifted.rect.adjust(look.shift(), 0, 0, 0);
         QStyledItemDelegate::updateEditorGeometry(editor, shifted, index);
     }
 
@@ -196,8 +230,11 @@ public:
         if (const auto counts = look.summaryOf(index.siblingAtColumn(0))) {
             QStyleOptionViewItem text = option;
             initStyleOption(&text, index);
-            SessionListLook::drawSummary(painter, option.fontMetrics, option.rect.left() + 4,
-                                         option.rect.center().y(), *counts,
+            // Where the column's own text starts.
+            const QStyle *style = option.widget ? option.widget->style() : QApplication::style();
+            const int margin = style->pixelMetric(QStyle::PM_FocusFrameHMargin, &text, option.widget) + 1;
+            SessionListLook::drawSummary(painter, option.fontMetrics, option.rect.left() + margin,
+                                         QRectF(option.rect).center().y(), *counts,
                                          option.palette.color(option.state & QStyle::State_Selected
                                                                   ? QPalette::HighlightedText
                                                                   : QPalette::PlaceholderText));
@@ -207,10 +244,10 @@ public:
     QSize sizeHint(const QStyleOptionViewItem &option, const QModelIndex &index) const override
     {
         QSize size = QStyledItemDelegate::sizeHint(option, index);
-        if (look.summaryOf && look.summaryColumn && look.summaryColumn() == index.column()) {
-            if (const auto counts = look.summaryOf(index.siblingAtColumn(0)))
+        if (look.summaryRoom && look.summaryColumn && look.summaryColumn() == index.column()) {
+            if (const auto room = look.summaryRoom(index.siblingAtColumn(0)); room.first > 0)
                 size.setWidth(qMax(size.width(), 12 + SessionListLook::drawSummary(
-                                                          nullptr, option.fontMetrics, 0, 0, *counts,
+                                                          nullptr, option.fontMetrics, 0, 0, room,
                                                           QColor(), false)));
         }
         return size;
@@ -237,75 +274,160 @@ public:
 
     std::function<bool(const QTreeWidgetItem *item, const QTreeWidgetItem *newParent)> canMove;
     std::function<void(QTreeWidgetItem *item)> itemMoved;
+    SessionListLook look; // where the arrow and the dot go
 
 protected:
-    // On a selected folder some styles (Kvantum's light ones) draw the
-    // open/close arrow in about the colour of the selection, where it cannot
-    // be seen. The style's drawing is checked pixel by pixel (themes paint
-    // from their own images, so their palette does not tell): only when
-    // nothing in the arrow's cell stands out is the arrow drawn again, in
-    // whichever of the palette's text colours stands out from what is there.
-    void drawBranches(QPainter *painter, const QRect &rect, const QModelIndex &index) const override
+    // The style draws a folder's open/close arrow (and in some themes lines
+    // between the rows) as large as the indentation, so the arrow shrank with
+    // that setting. Here both always get the arrow's place of each level. On a
+    // selected folder some styles (Kvantum's light ones) draw the arrow in
+    // about the colour of the selection: then it is drawn in whichever of the
+    // palette's text colours stands out, in the same shape and size.
+    // Drawn after the row: with a narrow indentation the arrow's place reaches
+    // into the row, whose highlight would cover it.
+    void drawBranches(QPainter *, const QRect &, const QModelIndex &) const override {}
+    void drawRow(QPainter *painter, const QStyleOptionViewItem &option, const QModelIndex &index) const override
     {
-        const auto *item = itemFromIndex(index);
-        if (!item || item->childCount() == 0 || !selectionModel()->isSelected(index) || rect.isEmpty()) {
-            QTreeWidget::drawBranches(painter, rect, index);
-            return;
-        }
-        const qreal ratio = painter->device() ? painter->device()->devicePixelRatioF() : 1.0;
-        QImage drawn((rect.size() * ratio), QImage::Format_ARGB32_Premultiplied);
-        drawn.setDevicePixelRatio(ratio);
-        drawn.fill(palette().color(QPalette::Base));
-        {
-            QPainter offscreen(&drawn);
-            offscreen.translate(-rect.topLeft());
-            QTreeWidget::drawBranches(&offscreen, rect, index);
-        }
-        painter->drawImage(rect.topLeft(), drawn);
+        QTreeWidget::drawRow(painter, option, index);
+        if (const QRect cell = visualRect(index.siblingAtColumn(0)); cell.isValid())
+            drawTreeColumn(painter, QRect(QPoint(0, cell.top()), QPoint(cell.left() - 1, cell.bottom())),
+                           index.siblingAtColumn(0));
+    }
 
-        const auto brightness = [](QRgb pixel) {
-            return (0.299 * qRed(pixel) + 0.587 * qGreen(pixel) + 0.114 * qBlue(pixel)) / 255.0;
+    void drawTreeColumn(QPainter *painter, const QRect &rect, const QModelIndex &index) const
+    {
+        const auto moreBelow = [this](const QModelIndex &row) {
+            for (int next = row.row() + 1; next < model()->rowCount(row.parent()); ++next)
+                if (!isRowHidden(next, row.parent()))
+                    return true;
+            return false;
         };
-        // The arrow's cell: the last indentation-wide part of the branches.
-        const int width = indentation();
-        const QRect cell(int((rect.width() - width) * ratio), 0, int(width * ratio), drawn.height());
-        const QRect inside = cell.intersected(drawn.rect());
-        if (inside.width() < 3 || inside.height() < 3)
-            return;
-        const double background = brightness(drawn.pixel(inside.left() + 1, inside.center().y()));
-        double strongest = 0;
-        for (int y = inside.top(); y <= inside.bottom(); ++y)
-            for (int x = inside.left(); x <= inside.right(); ++x)
-                strongest = std::max(strongest, std::abs(brightness(drawn.pixel(x, y)) - background));
-        if (strongest > 0.3)
-            return; // the style's arrow shows
-        const QColor light = palette().color(QPalette::HighlightedText);
-        const QColor dark = palette().color(QPalette::Text);
-        const auto lightness = [](const QColor &color) {
-            return 0.299 * color.redF() + 0.587 * color.greenF() + 0.114 * color.blueF();
-        };
-        const QColor arrowColor = std::abs(lightness(light) - background) >= std::abs(lightness(dark) - background)
-                                      ? light : dark;
-        const QRectF arrowCell(rect.right() - width + 1, rect.top(), width, rect.height());
-        const double half = std::min<double>(width, arrowCell.height()) / 4.0;
-        const QPointF center = arrowCell.center();
-        QPolygonF arrow;
-        if (item->isExpanded())
-            arrow << center + QPointF(-half, -half / 2) << center + QPointF(half, -half / 2)
-                  << center + QPointF(0, half / 2 + 1);
-        else if (layoutDirection() == Qt::RightToLeft)
-            arrow << center + QPointF(half / 2, -half) << center + QPointF(half / 2, half)
-                  << center + QPointF(-half / 2 - 1, 0);
-        else
-            arrow << center + QPointF(-half / 2, -half) << center + QPointF(-half / 2, half)
-                  << center + QPointF(half / 2 + 1, 0);
         painter->save();
-        painter->setRenderHint(QPainter::Antialiasing);
-        painter->setPen(Qt::NoPen);
-        painter->setBrush(arrowColor);
-        painter->drawPolygon(arrow);
+        // The lines leave a gap around a session's dot.
+        if (look.dotOf(index) != SessionListLook::Dot::None) {
+            QPainterPath around;
+            around.addRect(rect.adjusted(0, 0, SessionListLook::ArrowPlace, 0));
+            const QPointF center = look.dotCenter(visualRect(index));
+            QPainterPath dot;
+            dot.addEllipse(center, SessionListLook::DotSize, SessionListLook::DotSize);
+            // And none of the short line to the icon, too short to be seen as one.
+            dot.addRect(QRectF(center.x() + 1, center.y() - 2, SessionListLook::ArrowPlace, 4));
+            dot.setFillRule(Qt::WindingFill);
+            painter->setClipPath(around.subtracted(dot), Qt::IntersectClip);
+        }
+        int cellLeft = rect.right() + 1;
+        drawArrowPlace(painter, cellLeft, rect, index, moreBelow(index));
+        for (auto level = index.parent(); level.isValid(); level = level.parent()) {
+            cellLeft -= indentation();
+            if (!moreBelow(level))
+                continue;
+            QStyleOptionViewItem option;
+            initViewItemOption(&option);
+            option.rect = QRect(SessionListLook::arrowLeft(cellLeft, indentation()), rect.top(),
+                                SessionListLook::ArrowPlace, rect.height());
+            option.state |= QStyle::State_Sibling;
+            style()->drawPrimitive(QStyle::PE_IndicatorBranch, &option, painter, this);
+        }
         painter->restore();
     }
+
+    void drawArrowPlace(QPainter *painter, int cellLeft, const QRect &rect, const QModelIndex &index,
+                        bool moreBelow) const
+    {
+        const bool selected = selectionModel()->isSelected(index);
+        QStyleOptionViewItem option;
+        initViewItemOption(&option);
+        option.rect = QRect(0, 0, SessionListLook::ArrowPlace, rect.height());
+        option.state |= QStyle::State_Item;
+        option.state.setFlag(QStyle::State_Sibling, moreBelow);
+        option.state.setFlag(QStyle::State_Children, model()->hasChildren(index));
+        option.state.setFlag(QStyle::State_Open, isExpanded(index));
+        option.state.setFlag(QStyle::State_Selected, selected);
+
+        const qreal ratio = devicePixelRatioF();
+        const auto canvas = [&](const QColor &fill) {
+            QImage image(option.rect.size() * ratio, QImage::Format_ARGB32_Premultiplied);
+            image.setDevicePixelRatio(ratio);
+            image.fill(fill);
+            return image;
+        };
+        QImage arrow = canvas(Qt::transparent);
+        {
+            QPainter offscreen(&arrow);
+            style()->drawPrimitive(QStyle::PE_IndicatorBranch, &option, &offscreen, this);
+        }
+        if (selected) {
+            // What the row looks like behind the arrow; themes paint from
+            // their own images, so their palette does not tell.
+            QImage row = canvas(palette().color(QPalette::Base));
+            {
+                QPainter offscreen(&row);
+                style()->drawPrimitive(QStyle::PE_PanelItemViewRow, &option, &offscreen, this);
+            }
+            const auto lightness = [](const QColor &color) {
+                return 0.299 * color.redF() + 0.587 * color.greenF() + 0.114 * color.blueF();
+            };
+            const double background = lightness(row.pixelColor(row.width() / 2, row.height() / 2));
+            double strongest = 0;
+            for (int y = 0; y < arrow.height(); ++y)
+                for (int x = 0; x < arrow.width(); ++x)
+                    if (const QColor ink = arrow.pixelColor(x, y); ink.alphaF() > 0.7)
+                        strongest = std::max(strongest, std::abs(lightness(ink) - background));
+            if (strongest <= 0.3) {
+                const QColor light = palette().color(QPalette::HighlightedText);
+                const QColor dark = palette().color(QPalette::Text);
+                QPainter tint(&arrow);
+                tint.setCompositionMode(QPainter::CompositionMode_SourceIn);
+                tint.fillRect(option.rect, std::abs(lightness(light) - background)
+                                                   >= std::abs(lightness(dark) - background)
+                                               ? light : dark);
+            }
+        }
+        painter->drawImage(QPoint(SessionListLook::arrowLeft(cellLeft, indentation()), rect.top()), arrow);
+    }
+
+    // A click anywhere in the arrow's place opens or closes the folder, also
+    // where it reaches into the row (with a narrow indentation).
+    void mousePressEvent(QMouseEvent *event) override
+    {
+        m_arrowPressed = event->button() == Qt::LeftButton && toggleAt(event->position().toPoint());
+        if (!m_arrowPressed)
+            QTreeWidget::mousePressEvent(event);
+    }
+
+    void mouseReleaseEvent(QMouseEvent *event) override
+    {
+        if (!std::exchange(m_arrowPressed, false))
+            QTreeWidget::mouseReleaseEvent(event);
+    }
+
+    void mouseMoveEvent(QMouseEvent *event) override
+    {
+        if (!m_arrowPressed)
+            QTreeWidget::mouseMoveEvent(event);
+    }
+
+    // The second of two quick clicks on the arrow is a click like the first.
+    void mouseDoubleClickEvent(QMouseEvent *event) override
+    {
+        m_arrowPressed = event->button() == Qt::LeftButton && toggleAt(event->position().toPoint());
+        if (!m_arrowPressed)
+            QTreeWidget::mouseDoubleClickEvent(event);
+    }
+
+    bool toggleAt(const QPoint &position)
+    {
+        const auto index = indexAt(position).siblingAtColumn(0);
+        if (!index.isValid() || !model()->hasChildren(index))
+            return false;
+        const int left = SessionListLook::arrowLeft(visualRect(index).left(), indentation());
+        if (position.x() < left || position.x() >= left + SessionListLook::ArrowPlace)
+            return false;
+        setExpanded(index, !isExpanded(index));
+        return true;
+    }
+
+    bool m_arrowPressed = false;
 
     void dragMoveEvent(QDragMoveEvent *event) override
     {
@@ -414,6 +536,7 @@ private:
 // being destroyed (a crash when closing with several tabs open, on Windows).
 MainWindow::~MainWindow()
 {
+    setYamlProblemHandler(nullptr);
     disconnect(TabPrompt::hub(), nullptr, this, nullptr);
     disconnect(TransferList::instance(), nullptr, this, nullptr);
     TransferList::ownerName = {};
@@ -437,6 +560,21 @@ MainWindow::MainWindow(QWidget *parent)
     SftpPanel::removeStaleEditFolders();
     m_systemStyleKey = QApplication::style()->objectName();
     m_systemPalette = QApplication::palette();
+#ifdef Q_OS_MACOS
+    // Qt's macOS palette has black button text for windows that are not in
+    // front, in dark mode too; Qt covers it with palettes of its own per kind
+    // of widget, which setting the program's palette replaces.
+    m_systemPalette.setColor(QPalette::Inactive, QPalette::ButtonText,
+                             m_systemPalette.color(QPalette::Active, QPalette::ButtonText));
+    // Its colour for alternate rows (also behind panels) is a mid grey in dark
+    // mode, #989898 on #171717: white text on it is hard to read.
+    const QColor base = m_systemPalette.color(QPalette::Base);
+    const QColor behind = m_systemPalette.color(QPalette::Window);
+    if (qAbs(m_systemPalette.color(QPalette::AlternateBase).lightness() - base.lightness()) > 60)
+        m_systemPalette.setColor(QPalette::AlternateBase,
+                                 QColor((base.red() + behind.red()) / 2, (base.green() + behind.green()) / 2,
+                                        (base.blue() + behind.blue()) / 2));
+#endif
     m_systemFont = QApplication::font();
     applyInterfaceFont(m_systemFont, loadInterfaceFont());
     setWindowBordersEnabled(loadWindowBorderPreference());
@@ -467,7 +605,6 @@ MainWindow::MainWindow(QWidget *parent)
     m_behaviour = loadTerminalBehaviour();
     m_startup = loadStartupPreferences();
     Clipboard::setPreferences(loadMouseClipboardPreferences());
-    Clipboard::installTextFieldBehaviour();
     m_shortcuts = loadShortcuts();
     RemoteScreenPage::setFullScreenKey(m_shortcuts.value(QStringLiteral("remote_full_screen")));
     m_security = loadSecurityPreferences();
@@ -528,8 +665,9 @@ MainWindow::MainWindow(QWidget *parent)
         auto *item = sessionTree->item(index);
         if (!item || isFolder(item) || item->data(0, ItemKindRole).toString() == QStringLiteral("quick"))
             return SessionListLook::Dot::None;
+        // Checks off: no dot, its place stays empty.
         if (!m_sessionList.checkStatus)
-            return SessionListLook::Dot::Unknown;
+            return SessionListLook::Dot::None;
         switch (m_hostStatus->status(item->data(0, SessionIdRole).toString())) {
         case HostStatusChecker::Status::Up:
             return SessionListLook::Dot::Up;
@@ -544,6 +682,20 @@ MainWindow::MainWindow(QWidget *parent)
     };
     look.blinkOn = [this] { return m_blinkOn; };
     look.folderGap = [this] { return m_sessionList.folderGap; };
+    look.indentation = [this] { return m_sessionList.indentation; };
+    look.summaryRoom = [this, sessionTree](const QModelIndex &index) -> QPair<int, int> {
+        auto *item = sessionTree->item(index);
+        if (!item || (!isFolder(item) && item->data(0, ItemKindRole).toString() != QStringLiteral("quick")))
+            return {0, 0};
+        const std::function<int(const QTreeWidgetItem *)> sessions = [&](const QTreeWidgetItem *folder) {
+            int count = 0;
+            for (int row = 0; row < folder->childCount(); ++row)
+                count += isFolder(folder->child(row)) ? sessions(folder->child(row)) : 1;
+            return count;
+        };
+        const int most = sessions(item);
+        return {most, most};
+    };
     look.summaryOf = [this, sessionTree](const QModelIndex &index) -> std::optional<QPair<int, int>> {
         auto *item = sessionTree->item(index);
         if (!m_sessionList.checkStatus || !item
@@ -553,6 +705,7 @@ MainWindow::MainWindow(QWidget *parent)
     };
     look.summaryColumn = [this] { return summaryColumn(); };
     nameDelegate->look = look;
+    sessionTree->look = look;
     sessionTree->setItemDelegate(nameDelegate);
     auto *columnDelegate = new SessionColumnDelegate(sessionTree);
     columnDelegate->look = look;
@@ -910,6 +1063,7 @@ MainWindow::MainWindow(QWidget *parent)
     });
     statusBar()->addPermanentWidget(m_multiExecIndicator);
     m_messageLog = new MessageLog(this);
+    setYamlProblemHandler([this](const QString &problem) { notify(problem, true); });
     m_messagesIndicator = new MessagesIndicator(m_messageLog, this);
     statusBar()->addPermanentWidget(m_messagesIndicator->button());
     m_transfersIndicator = new StatusIndicator(themedIcon(QStringLiteral("network-transmit-receive"), QStyle::SP_BrowserReload),
@@ -921,11 +1075,14 @@ MainWindow::MainWindow(QWidget *parent)
     connect(TransferList::instance(), &TransferList::changed, this, &MainWindow::updateTransfers);
     updateTransfers();
     m_connectionIndicator = new StatusIndicator(themedIcon(QStringLiteral("security-high"), QStyle::SP_MessageBoxInformation),
-                                                QStringLiteral("Not encrypted\nWeak encryption\nPost-quantum\nConnecting…"), this);
+                                                QStringLiteral("Not encrypted\nWeak encryption\nPost-quantum\nConnecting…\nNot connected"), this);
+    m_connectionIndicator->setObjectName(QStringLiteral("connectionIndicator"));
     statusBar()->addPermanentWidget(m_connectionIndicator);
     connect(m_connectionIndicator, &QAbstractButton::clicked, this,
             [this] { showConnectionInfo(m_sessionTabs->currentWidget()); });
     connect(m_sessionTabs, &QTabWidget::currentChanged, this, &MainWindow::updateConnectionIndicator);
+    // A tab's session ended or starts again: its prompt comes or goes.
+    connect(TabPrompt::hub(), &TabPrompt::changed, this, &MainWindow::updateConnectionIndicator);
     updateConnectionIndicator();
 
     if (firstStart) {

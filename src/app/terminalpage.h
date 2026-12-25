@@ -67,6 +67,8 @@ public:
     // running a program (mosh, containers) get theirs from MainWindow.
     const ConnectionInfo &connectionInfo() const { return m_connectionInfo; }
     void setConnectionInfo(const ConnectionInfo &info);
+    // Over, or could not connect: Reconnect is offered.
+    bool hasEnded() const;
     // Where files dropped on this terminal can go (filedrop.h); None types
     // their paths. Set by MainWindow for the kinds that support it.
     enum class FileDropKind { None, Local, Ssh, Docker, Kubernetes, Wsl };

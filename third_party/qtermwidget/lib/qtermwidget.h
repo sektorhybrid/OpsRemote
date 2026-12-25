@@ -358,6 +358,9 @@ public slots:
     // OpsRemote addition: the multi-line paste window opens with its text
     // editable.
     void setEditMultilinePaste(bool edit);
+    // OpsRemote addition: several pasted lines go as if typed instead of as
+    // one block (bracketed paste); the confirmation starts with this choice.
+    void setPasteLineByLine(bool lineByLine);
 
     // True while the program in the terminal has asked for mouse events.
     bool terminalUsesMouse() const;

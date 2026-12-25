@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 Thanos Athanasopoulos
 
+#include "layoutcheck.h"
 #include "testhooks.h"
 #include "looks.h"
+#include "mainwindow_p.h"
 #include "networktools.h"
 #include "appdirs.h"
 #include "mainwindow.h"
@@ -17,6 +19,8 @@
 #include "filespage.h"
 #include "systemcredentials.h"
 #include "terminalpage.h"
+#include <QHostAddress>
+#include <QTcpServer>
 #include <QAbstractButton>
 #include <QApplication>
 #include <csignal>
@@ -31,15 +35,24 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QElapsedTimer>
+#include <QPointer>
 #include <QFile>
+#include <QContextMenuEvent>
 #include <QKeyEvent>
+#include <QMouseEvent>
 #include <QInputDialog>
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMouseEvent>
+#include <QClipboard>
 #include <QMenu>
+#include <QMenuBar>
 #include <QPainter>
 #include <QBuffer>
+#include <QMimeData>
+#include <QPlainTextEdit>
+#include <QSignalBlocker>
+#include <QSet>
 #include <QMessageBox>
 #include <QCheckBox>
 #include <QSpinBox>
@@ -59,6 +72,8 @@
 #include <QTreeWidgetItemIterator>
 #include <openssl/provider.h>
 #include <chrono>
+#include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -215,8 +230,227 @@ int runHeadlessTest()
     return -1;
 }
 
+namespace {
+
+// The mouse as a user moves it: pressed at from, moved to to, released.
+void dragMouse(QWidget *widget, QPointF from, QPointF to)
+{
+    const auto send = [widget](QEvent::Type type, QPointF at, Qt::MouseButton button, Qt::MouseButtons held) {
+        QMouseEvent event(type, at, widget->mapToGlobal(at), button, held, Qt::NoModifier);
+        QApplication::sendEvent(widget, &event);
+    };
+    send(QEvent::MouseButtonPress, from, Qt::LeftButton, Qt::LeftButton);
+    send(QEvent::MouseMove, (from + to) / 2, Qt::NoButton, Qt::LeftButton);
+    send(QEvent::MouseMove, to, Qt::NoButton, Qt::LeftButton);
+    send(QEvent::MouseButtonRelease, to, Qt::LeftButton, Qt::NoButton);
+}
+
+// How far a drawn icon stands out from what is behind it: the contrast its
+// clearest tenth reaches (1: not at all).
+double iconContrast(const QPixmap &pixmap, const QColor &behind)
+{
+    const auto light = [](const QColor &colour) {
+        const auto part = [](double c) { return c <= 0.03928 ? c / 12.92 : std::pow((c + 0.055) / 1.055, 2.4); };
+        return 0.2126 * part(colour.redF()) + 0.7152 * part(colour.greenF()) + 0.0722 * part(colour.blueF());
+    };
+    QImage image(pixmap.size(), QImage::Format_ARGB32_Premultiplied);
+    image.fill(behind);
+    QPixmap plain = pixmap;
+    plain.setDevicePixelRatio(1);
+    QPainter(&image).drawPixmap(0, 0, plain);
+    const QImage shape = plain.toImage();
+    const double under = light(behind);
+    QList<double> found;
+    for (int y = 0; y < image.height(); ++y)
+        for (int x = 0; x < image.width(); ++x)
+            if (shape.pixelColor(x, y).alpha() > 40) {
+                const double here = light(image.pixelColor(x, y));
+                found << (qMax(here, under) + 0.05) / (qMin(here, under) + 0.05);
+            }
+    std::sort(found.begin(), found.end());
+    return found.isEmpty() ? 1 : found.at(found.size() * 9 / 10);
+}
+
+void pictureIconStates(MainWindow &window, const QString &file)
+{
+    for (auto *tabs : window.findChildren<QTabWidget *>())
+        for (int index = 0; index < tabs->count(); ++index)
+            if (tabs->tabText(index).remove(QLatin1Char('&')) == QStringLiteral("Files"))
+                tabs->setCurrentIndex(index);
+    QMenu *menu = nullptr;
+    for (auto *action : window.menuBar()->actions())
+        if (action->text().remove(QLatin1Char('&')) == QStringLiteral("Sessions"))
+            menu = action->menu();
+    if (!menu)
+        return;
+    menu->popup(window.mapToGlobal(QPoint(420, 120)));
+    QTimer::singleShot(600, &window, [&window, menu, file] {
+        int icons = 0, greyed = 0, faults = 0;
+        QAction *highlighted = nullptr;
+        const qreal ratio = window.devicePixelRatioF();
+        for (auto *action : menu->actions()) {
+            if (action->icon().isNull())
+                continue;
+            ++icons;
+            if (!highlighted && action->isEnabled())
+                highlighted = action;
+            if (iconContrast(action->icon().pixmap(QSize(16, 16), ratio), menu->palette().color(QPalette::Base)) < 2) {
+                ++faults;
+                std::printf("icon FAINT %s\n", qPrintable(action->text().remove(QLatin1Char('&'))));
+            }
+        }
+        const QColor behind = window.palette().color(QPalette::Window);
+        for (auto *button : window.findChildren<QAbstractButton *>()) {
+            if (!button->isVisible() || button->isEnabled() || button->icon().isNull())
+                continue;
+            ++greyed;
+            const auto strength = [&](QIcon::Mode mode) {
+                return iconContrast(button->icon().pixmap(button->iconSize(), ratio, mode), behind);
+            };
+            if (strength(QIcon::Disabled) >= strength(QIcon::Normal)) {
+                ++faults;
+                std::printf("icon NOT GREYED %s\n", qPrintable(button->toolTip()));
+            }
+        }
+        menu->setActiveAction(highlighted);
+        QTimer::singleShot(300, &window, [&window, menu, file, icons, greyed, faults] {
+            const QPixmap main = window.grab(QRect(0, 0, 420, 420));
+            const QPixmap open = menu->grab();
+            QImage both(main.width() + open.width(), qMax(main.height(), open.height()), QImage::Format_ARGB32);
+            both.fill(Qt::gray);
+            QPainter painter(&both);
+            for (const auto &[picture, left] : {std::pair(main, 0), std::pair(open, main.width())}) {
+                QPixmap plain = picture;
+                plain.setDevicePixelRatio(1);
+                painter.drawPixmap(left, 0, plain);
+            }
+            painter.end();
+            both.save(file);
+            menu->close();
+            std::printf("icon states: %d menu icons, %d greyed-out buttons, %d faults\n", icons, greyed, faults);
+            std::fflush(stdout);
+        });
+    });
+}
+
+// A server of the test's own that accepts connections and says nothing. Not an
+// address nobody has: without a route to it (2026-12-24) the connection fails
+// at once, and an ended session handles keys differently.
+RdpConnectionSettings silentServer(QObject *parent)
+{
+    auto *server = new QTcpServer(parent);
+    RdpConnectionSettings settings;
+    if (server->listen(QHostAddress::LocalHost)) {
+        settings.host = QStringLiteral("127.0.0.1");
+        settings.port = server->serverPort();
+    }
+    return settings;
+}
+
+// Whether a button's text is drawn in its whole height: the rows of its
+// picture that hold more than the button's own surface, against the text's.
+bool textDrawnWhole(QAbstractButton *button)
+{
+    const QImage image = button->grab().toImage().convertToFormat(QImage::Format_RGB32);
+    const int margin = qRound(6 * image.devicePixelRatio());
+    int rows = 0;
+    for (int y = 0; y < image.height(); ++y) {
+        const QColor surface = image.pixelColor(margin, y);
+        for (int x = margin; x < image.width() - margin; ++x) {
+            if (qAbs(image.pixelColor(x, y).lightness() - surface.lightness()) > 60) {
+                ++rows;
+                break;
+            }
+        }
+    }
+    const int needed = QFontMetrics(button->font()).tightBoundingRect(button->text()).height();
+    return rows >= 0.85 * needed * image.devicePixelRatio();
+}
+
+// What the select checks below saw, for one line at the end.
+QString selectionReport;
+
+// OPSREMOTE_TEST_PATH_PASTE_SELECT: a double-click on the word at the top left
+// of the first terminal, then the whole path selected by dragging over it.
+void selectWordAndPath(QWidget &window, QLineEdit *path)
+{
+    const auto clipboard = [] { return QApplication::clipboard()->text(); };
+    QWidget *display = nullptr;
+    for (auto *child : window.findChildren<QWidget *>())
+        if (!display && child->isVisible()
+            && QString::fromLatin1(child->metaObject()->className()).endsWith(QStringLiteral("TerminalDisplay")))
+            display = child;
+    if (!display) {
+        std::printf("select: no terminal\n");
+        return;
+    }
+    QApplication::clipboard()->setText(QStringLiteral("clipboard-before"));
+    const QPointF word(30, 10);
+    dragMouse(display, word, word); // the first click
+    QMouseEvent second(QEvent::MouseButtonDblClick, word, display->mapToGlobal(word), Qt::LeftButton, Qt::LeftButton,
+                       Qt::NoModifier);
+    QApplication::sendEvent(display, &second);
+    QMouseEvent up(QEvent::MouseButtonRelease, word, display->mapToGlobal(word), Qt::LeftButton, Qt::NoButton,
+                   Qt::NoModifier);
+    QApplication::sendEvent(display, &up);
+    selectionReport = QStringLiteral("terminal %1").arg(clipboard());
+    const qreal middle = path->height() / 2.0;
+    dragMouse(path, QPointF(path->width() - 2, middle), QPointF(1, middle));
+    selectionReport += QStringLiteral(", path %1 selected, clipboard %2").arg(path->selectedText(), clipboard());
+}
+
+// Selects the text of every field in the open windows by dragging over it and
+// reports the fields that changed the clipboard: only terminals may.
+void selectInEveryField()
+{
+    QApplication::clipboard()->setText(QStringLiteral("clipboard-before"));
+    int fields = 0, selected = 0, copied = 0;
+    const auto judge = [&](QWidget *field, const QString &selection) {
+        ++fields;
+        selected += selection.isEmpty() ? 0 : 1;
+        if (QApplication::clipboard()->text() == QStringLiteral("clipboard-before"))
+            return;
+        ++copied;
+        std::printf("select FIELD COPIED: %s in '%s'\n", field->metaObject()->className(),
+                    qPrintable(field->window()->windowTitle()));
+        QApplication::clipboard()->setText(QStringLiteral("clipboard-before"));
+    };
+    for (auto *widget : QApplication::allWidgets()) {
+        if (!widget->isVisible() || !widget->isEnabled())
+            continue;
+        if (auto *line = qobject_cast<QLineEdit *>(widget); line && line->echoMode() == QLineEdit::Normal) {
+            const QSignalBlocker quiet(line); // a filter keeps its list
+            const QString text = line->text();
+            if (text.isEmpty())
+                line->setText(QStringLiteral("some text"));
+            dragMouse(line, QPointF(line->width() - 2, line->height() / 2.0), QPointF(1, line->height() / 2.0));
+            judge(line, line->selectedText());
+            if (text.isEmpty())
+                line->clear();
+        } else if (auto *area = qobject_cast<QPlainTextEdit *>(widget)) {
+            const QSignalBlocker quiet(area);
+            const QString text = area->toPlainText();
+            if (text.isEmpty())
+                area->setPlainText(QStringLiteral("some text"));
+            const auto *view = area->viewport();
+            dragMouse(area->viewport(), QPointF(view->width() - 2, view->height() - 2), QPointF(1, 1));
+            judge(area, area->textCursor().selectedText());
+            if (text.isEmpty())
+                area->clear();
+        }
+    }
+    selectionReport += QStringLiteral(", %1, %2 copied").arg(fields >= 10 && fields == selected
+                                                                    ? QStringLiteral("every field selected")
+                                                                    : QStringLiteral("only %1 of %2 fields selected")
+                                                                          .arg(selected).arg(fields))
+                           .arg(copied);
+}
+
+} // namespace
+
 void installWindowTestHooks(MainWindow &window)
 {
+    startLayoutCheck(window);
     // OPSREMOTE_TEST_LOOK=id: a built-in look (e.g. nord, kvantum-whitesur-dark)
     // applied at start, for pictures (it is saved like a choice of the user's,
     // so use a scratch settings folder).
@@ -531,6 +765,14 @@ void installWindowTestHooks(MainWindow &window)
                         tabs->setCurrentIndex(index);
         });
     }
+    // OPSREMOTE_TEST_ICON_STATES=file: pictures the icons where they are hardest
+    // to see: the Files tab without a connection (greyed-out buttons) and the
+    // Sessions menu with a row highlighted, side by side. Prints each icon
+    // hardly different from the menu behind it ("icon FAINT NAME") and each
+    // greyed-out one as strong as an active one ("icon NOT GREYED NAME"), then
+    // "icon states: N menu icons, M greyed-out buttons, K faults".
+    if (const auto file = qEnvironmentVariable("OPSREMOTE_TEST_ICON_STATES"); !file.isEmpty())
+        QTimer::singleShot(2500, &window, [&window, file] { pictureIconStates(window, file); });
     if (const auto drop = qEnvironmentVariable("OPSREMOTE_TEST_DROP"); !drop.isEmpty()) {
         QTimer::singleShot(300, &window, [&window, drop] {
             window.openLocalTerminal();
@@ -901,6 +1143,37 @@ void installWindowTestHooks(MainWindow &window)
                 terminal->typeText(password + QLatin1Char('\r'));
         });
     }
+    // OPSREMOTE_TEST_PASTE=file: pastes the file's text into the first
+    // terminal after 7 s and accepts the window that asks; _LINES=1 or 0
+    // sets its "Send line by line" first, _PICTURE=png pictures it.
+    if (const auto file = qEnvironmentVariable("OPSREMOTE_TEST_PASTE"); !file.isEmpty()) {
+        QTimer::singleShot(7000, &window, [&window, file] {
+            QFile source(file);
+            const auto terminals = window.findChildren<QTermWidget *>();
+            if (terminals.isEmpty() || !source.open(QIODevice::ReadOnly))
+                return;
+            QTimer::singleShot(700, &window, [] {
+                auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+                if (!dialog)
+                    return;
+                for (auto *box : dialog->findChildren<QCheckBox *>()) {
+                    if (box->text() != QStringLiteral("Send line by line"))
+                        continue;
+                    std::printf("paste window: line by line offered: %d on: %d\n", int(box->isVisible()),
+                                int(box->isChecked()));
+                    if (qEnvironmentVariableIsSet("OPSREMOTE_TEST_PASTE_LINES"))
+                        box->setChecked(qEnvironmentVariableIntValue("OPSREMOTE_TEST_PASTE_LINES") == 1);
+                }
+                std::fflush(stdout);
+                QTimer::singleShot(300, dialog, [dialog] {
+                    if (const auto picture = qEnvironmentVariable("OPSREMOTE_TEST_PASTE_PICTURE"); !picture.isEmpty())
+                        dialog->grab().save(picture);
+                    dialog->accept();
+                });
+            });
+            terminals.first()->pasteText(QString::fromUtf8(source.readAll()));
+        });
+    }
     // OPSREMOTE_TEST_LOGIN_FILE=file: answers a remote desktop's questions
     // for a test: its certificate with Connect Once (nothing saved), its
     // log-on with the password read from file (never printed or logged).
@@ -919,6 +1192,16 @@ void installWindowTestHooks(MainWindow &window)
                         modal = widget;
             }
             if (!modal)
+                return;
+            // As a person would: only once it has been on screen a moment, so
+            // the layout check (every 50 ms) always sees it first.
+            static QPointer<QWidget> waiting;
+            static QElapsedTimer shown;
+            if (waiting != modal) {
+                waiting = modal;
+                shown.start();
+            }
+            if (shown.elapsed() < 300)
                 return;
             // A certificate question, known by its buttons: macOS shows message
             // boxes without a title (watch pictures, 2026-12-09).
@@ -1503,6 +1786,42 @@ void installWindowTestHooks(MainWindow &window)
                 });
                 if (page == QStringLiteral("main")) {
                     window.grab().save(file);
+                    // Button text in a window that is not in front, for the
+                    // interactive runner (black on dark on macOS before 0.7.1).
+                    const auto palette = QApplication::palette();
+                    const int contrast = qAbs(palette.color(QPalette::Inactive, QPalette::ButtonText).lightness()
+                                              - palette.color(QPalette::Inactive, QPalette::Button).lightness());
+                    std::printf("inactive button text %s\n", contrast >= 80 ? "readable" : "unreadable");
+                    // Each row of the session list, for checks of the picture:
+                    // level, kind, and its first cell in window pixels.
+                    if (auto *tree = window.findChild<QTreeWidget *>(QStringLiteral("sessionTree"))) {
+                        // The list fills the side panel: its width says the panel's.
+                        std::printf("panel width %d\n", tree->width());
+                        for (QTreeWidgetItemIterator it(tree); *it; ++it) {
+                            int level = 0;
+                            for (auto *parent = (*it)->parent(); parent; parent = parent->parent())
+                                ++level;
+                            const QRect cell = tree->visualItemRect(*it);
+                            const QPoint corner = tree->viewport()->mapTo(&window, QPoint(tree->visualRect(tree->indexFromItem(*it)).left(), cell.top()));
+                            // A closed folder's rows have no place.
+                            if (!cell.isValid())
+                                continue;
+                            // ... and whether its host answers (the dot).
+                            const char *dot = "-";
+                            if (auto *status = window.findChild<HostStatusChecker *>()) {
+                                switch (status->status((*it)->data(0, mainwindow_p::SessionIdRole).toString())) {
+                                case HostStatusChecker::Status::Up: dot = "up"; break;
+                                case HostStatusChecker::Status::Down: dot = "down"; break;
+                                case HostStatusChecker::Status::Checking: dot = "checking"; break;
+                                case HostStatusChecker::Status::Unknown: break;
+                                }
+                            }
+                            std::printf("row %d %s %d %d %d %s %s\n", level,
+                                        (*it)->childCount() > 0 || (*it)->text(0) == QStringLiteral("Local") ? "folder" : "session", corner.x(), corner.y(),
+                                        cell.height(), dot, qPrintable((*it)->text(0)));
+                        }
+                    }
+                    std::fflush(stdout);
                     return;
                 }
                 // "tunnels" pictures the SSH Tunnels window.
@@ -1571,42 +1890,84 @@ void installWindowTestHooks(MainWindow &window)
             });
         });
     }
-    // OPSREMOTE_TEST_FULL_SCREEN_KEYS=1: a remote desktop tab (to an address
+    // OPSREMOTE_TEST_FULL_SCREEN_KEYS=1: a remote desktop tab (to a server
     // that never answers) gets Ctrl+Alt+Return, Ctrl+Alt+keypad Enter and
     // Ctrl+Alt+F, each pressed twice; prints whether it was full screen
     // after each (the key is set in Keyboard shortcuts).
-    if (qEnvironmentVariableIntValue("OPSREMOTE_TEST_FULL_SCREEN_KEYS") > 0) {
-        QTimer::singleShot(300, &window, [&window] {
-            RdpConnectionSettings settings;
-            settings.host = QStringLiteral("192.0.2.1");
-            auto *page = new RdpPage(settings);
-            window.openTestTab(page, QStringLiteral("RDP test"));
-            const QList<QPair<const char *, QKeyCombination>> keys{
-                {"Ctrl+Alt+Return", Qt::ControlModifier | Qt::AltModifier | Qt::Key_Return},
-                {"Ctrl+Alt+keypad Enter", Qt::ControlModifier | Qt::AltModifier | Qt::KeypadModifier | Qt::Key_Enter},
-                {"Ctrl+Alt+F", Qt::ControlModifier | Qt::AltModifier | Qt::Key_F}};
-            for (const auto &[name, key] : keys)
-                for (int time = 0; time < 2; ++time) {
-                    // Where a real key press goes: the page, in its window.
-                    page->window()->activateWindow();
-                    page->setFocus();
-                    QCoreApplication::processEvents();
-                    QKeyEvent press(QEvent::KeyPress, key.key(), key.keyboardModifiers());
-                    QCoreApplication::sendEvent(page, &press);
-                    std::fprintf(stderr, "full screen key %s: %s\n", name,
-                                 page->isFullScreenDesktop() ? "full screen" : "in its tab");
+    // =ended, =ended-vnc: the same after the connection was refused (a closed
+    // port), in an RDP or a VNC tab; prints whether the ended bar was up.
+    if (const auto when = qEnvironmentVariable("OPSREMOTE_TEST_FULL_SCREEN_KEYS"); !when.isEmpty()) {
+        QTimer::singleShot(300, &window, [&window, ended = when.startsWith(QStringLiteral("ended")),
+                                          vnc = when.endsWith(QStringLiteral("vnc"))] {
+            auto settings = silentServer(&window);
+            if (ended)
+                settings.port = 9;
+            RemoteScreenPage *page = nullptr;
+            if (vnc) {
+                VncPageSettings vncSettings;
+                vncSettings.connection.host = settings.host;
+                vncSettings.connection.port = settings.port;
+                page = new VncPage(vncSettings);
+            } else {
+                page = new RdpPage(settings);
+            }
+            window.openTestTab(page, vnc ? QStringLiteral("VNC test") : QStringLiteral("RDP test"));
+            // Windows takes about 2 s to refuse a connection.
+            QTimer::singleShot(ended ? 4000 : 0, page, [page, ended] {
+                if (ended) {
+                    const auto *bar = page->findChild<SessionEndedPanel *>();
+                    std::fprintf(stderr, "session ended bar: %s\n", bar && bar->isOffered() ? "shown" : "missing");
                 }
+                const QList<QPair<const char *, QKeyCombination>> keys{
+                    {"Ctrl+Alt+Return", Qt::ControlModifier | Qt::AltModifier | Qt::Key_Return},
+                    {"Ctrl+Alt+keypad Enter", Qt::ControlModifier | Qt::AltModifier | Qt::KeypadModifier | Qt::Key_Enter},
+                    {"Ctrl+Alt+F", Qt::ControlModifier | Qt::AltModifier | Qt::Key_F}};
+                for (const auto &[name, key] : keys)
+                    for (int time = 0; time < 2; ++time) {
+                        // Where a real key press goes: the page, in its window.
+                        page->window()->activateWindow();
+                        page->setFocus();
+                        QCoreApplication::processEvents();
+                        QKeyEvent press(QEvent::KeyPress, key.key(), key.keyboardModifiers());
+                        QCoreApplication::sendEvent(page, &press);
+                        std::fprintf(stderr, "full screen key %s: %s\n", name,
+                                     page->isFullScreenDesktop() ? "full screen" : "in its tab");
+                    }
+            });
         });
     }
-    // OPSREMOTE_TEST_RDP_PASTE=1: a remote desktop tab (to an address that
+    // OPSREMOTE_TEST_ENDED_TAB=picture: once the current tab's session is over
+    // or could not connect (OPSREMOTE_TEST_OPEN), prints the status bar's text
+    // and whether the strip's buttons show their whole text; pictures and closes the window.
+    if (const auto picture = qEnvironmentVariable("OPSREMOTE_TEST_ENDED_TAB"); !picture.isEmpty()) {
+        auto *poll = new QTimer(&window);
+        poll->setInterval(300);
+        QObject::connect(poll, &QTimer::timeout, &window, [&window, poll, picture] {
+            if (!window.sessionEnded(nullptr))
+                return;
+            poll->stop();
+            QTimer::singleShot(500, &window, [&window, picture] {
+                const auto *status = window.findChild<StatusIndicator *>(QStringLiteral("connectionIndicator"));
+                std::printf("ended tab: status %s\n", status ? qPrintable(status->stateText()) : "missing");
+                for (auto *strip : window.findChildren<TabMessageStrip *>())
+                    for (auto *button : strip->findChildren<QAbstractButton *>())
+                        if (button->isVisible() && !button->text().isEmpty())
+                            std::printf("ended tab: button %s %s\n", qPrintable(button->text()),
+                                        textDrawnWhole(button) ? "whole" : "CUT");
+                std::fflush(stdout);
+                window.grab().save(picture);
+                window.close(); // as closed by hand, with the ended tab open
+            });
+        });
+        poll->start();
+    }
+    // OPSREMOTE_TEST_RDP_PASTE=1: a remote desktop tab (to a server that
     // never answers) gets the clipboard events of a paste there: one paste
     // is cancelled here, another stopped by a clipboard of the server's own;
     // prints each transfer's state.
     if (qEnvironmentVariableIntValue("OPSREMOTE_TEST_RDP_PASTE") > 0) {
         QTimer::singleShot(300, &window, [&window] {
-            RdpConnectionSettings settings;
-            settings.host = QStringLiteral("192.0.2.1");
-            auto *page = new RdpPage(settings);
+            auto *page = new RdpPage(silentServer(&window));
             window.openTestTab(page, QStringLiteral("RDP test"));
             auto *session = page->findChild<RdpSession *>();
             auto *list = TransferList::instance();
@@ -1632,6 +1993,18 @@ void installWindowTestHooks(MainWindow &window)
                     QTimer::singleShot(at, page, [report, at] { report(qPrintable(QStringLiteral("at %1 s").arg(at / 1000))); });
                 QTimer::singleShot(33000, page, [report] { report("32 s without requests"); });
             }
+        });
+    }
+    // OPSREMOTE_TEST_SAVE_SESSIONS=1: prints and closes the message shown at
+    // start, if any, then saves the session list as it is.
+    if (qEnvironmentVariableIsSet("OPSREMOTE_TEST_SAVE_SESSIONS")) {
+        QTimer::singleShot(1500, &window, [&window] {
+            if (auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget())) {
+                std::printf("message: %s\n", qPrintable(box->text().simplified()));
+                std::fflush(stdout);
+                box->accept();
+            }
+            QTimer::singleShot(200, &window, [&window] { window.saveSessionsForTest(); });
         });
     }
     // OPSREMOTE_TEST_EDIT_SESSIONS=name;name…: each saved session in turn is
@@ -1719,16 +2092,34 @@ void installWindowTestHooks(MainWindow &window)
     // that tool window opens beside the main window and, after
     // OPSREMOTE_TEST_TOOL_MS (12 s), is pictured over it, as on a desktop.
     // OPSREMOTE_TEST_IPERF=host: Network Tools runs a bandwidth test
-    // against host (iperf3 -s there) first.
+    // against host (iperf3 -s there) first; OPSREMOTE_TEST_SCAN=host,ports
+    // (e.g. 127.0.0.1,9,22): a port scan. When pictured, prints the texts that
+    // say what answers ("tool says: …").
     if (const auto tool = qEnvironmentVariable("OPSREMOTE_TEST_TOOL"); !tool.isEmpty()) {
         const auto picture = qEnvironmentVariable("OPSREMOTE_TEST_TOOL_PICTURE");
         QTimer::singleShot(1500, &window, [&window, tool] {
-            if (tool == QStringLiteral("tunnels"))
+            if (tool == QStringLiteral("tunnels")) {
                 window.showTunnels();
-            else
+                // The first tunnel's checks, as with its button.
+                for (auto *widget : QApplication::allWidgets())
+                    if (widget->objectName() == QStringLiteral("tunnelChecks"))
+                        qobject_cast<QPushButton *>(widget)->click();
+            } else {
                 window.showNetworkTools();
+            }
             const auto iperf = qEnvironmentVariable("OPSREMOTE_TEST_IPERF");
             auto *tools = window.findChild<NetworkToolsWindow *>();
+            const auto scan = qEnvironmentVariable("OPSREMOTE_TEST_SCAN");
+            if (!scan.isEmpty() && tools) {
+                auto *start = tools->findChild<QPushButton *>(QStringLiteral("scanStart"));
+                if (auto *tabs = tools->findChild<QTabWidget *>())
+                    for (int i = 0; i < tabs->count(); ++i)
+                        if (tabs->widget(i)->isAncestorOf(start))
+                            tabs->setCurrentIndex(i);
+                tools->findChild<QLineEdit *>(QStringLiteral("scanHost"))->setText(scan.section(QLatin1Char(','), 0, 0));
+                tools->findChild<QLineEdit *>(QStringLiteral("scanPorts"))->setText(scan.section(QLatin1Char(','), 1));
+                start->click();
+            }
             if (iperf.isEmpty() || !tools)
                 return;
             if (auto *tabs = tools->findChild<QTabWidget *>())
@@ -1752,6 +2143,9 @@ void installWindowTestHooks(MainWindow &window)
                     top = widget;
             if (!top || picture.isEmpty())
                 return;
+            for (auto *label : top->findChildren<QLabel *>())
+                if (label->isVisible() && (label->text().contains(QStringLiteral("answer")) || label->text().contains(QStringLiteral("scanned"))))
+                    std::printf("tool says: %s\n", qPrintable(label->text().simplified()));
             const QPixmap back = window.grab();
             const QPixmap front = top->grab();
             const QPoint offset(back.width() / 5, back.height() / 7);
@@ -1785,7 +2179,7 @@ void installWindowTestHooks(MainWindow &window)
         QDir().mkpath(folder);
         auto *watch = new QTimer(&window);
         watch->setInterval((seconds > 0 ? seconds : 3) * 1000);
-        QObject::connect(watch, &QTimer::timeout, &window, [folder, round = 0]() mutable {
+        QObject::connect(watch, &QTimer::timeout, &window, [&window, folder, round = 0]() mutable {
             ++round;
             int index = 0;
             for (auto *widget : QApplication::topLevelWidgets()) {
@@ -1799,9 +2193,148 @@ void installWindowTestHooks(MainWindow &window)
                     std::printf("watch %d:   text: %s\n", round, qPrintable(box->text()));
                 widget->grab().save(QDir(folder).filePath(QStringLiteral("watch-%1-%2.png").arg(round).arg(index)));
             }
+            // A terminal: its last two lines with text, so a test can see
+            // that what the shell writes arrives in the tab.
+            for (auto *page : window.findChildren<TerminalPage *>()) {
+                auto *terminal = page->findChild<QTermWidget *>();
+                if (!terminal || !page->isVisible())
+                    continue;
+                QBuffer buffer;
+                buffer.open(QIODevice::WriteOnly);
+                terminal->saveHistory(&buffer);
+                QStringList lines;
+                for (const auto &line : QString::fromUtf8(buffer.data()).split(QLatin1Char('\n')))
+                    if (const auto text = line.trimmed(); !text.isEmpty())
+                        lines << text;
+                std::printf("terminal %d: %s\n", round,
+                            lines.isEmpty() ? "EMPTY"
+                                            : qPrintable(lines.mid(qMax(0, int(lines.size()) - 2)).join(QStringLiteral(" | "))));
+            }
+            // A remote desktop: is anything of it drawn on its page, or only
+            // one colour? (Its picture alone was once overlooked.)
+            for (auto *widget : QApplication::allWidgets()) {
+                auto *page = qobject_cast<RemoteScreenPage *>(widget);
+                if (!page || !page->isVisible())
+                    continue;
+                const QImage shown = page->grab().toImage().convertToFormat(QImage::Format_ARGB32);
+                QSet<QRgb> colours;
+                for (int y = 0; y < shown.height() && colours.size() < 2; y += 3)
+                    for (int x = 0; x < shown.width() && colours.size() < 2; x += 3)
+                        colours.insert(shown.pixel(x, y));
+                // Qt copies an RGB32 image's fourth byte as it is: not 255, the
+                // desktop is see-through where windows have transparency.
+                const QImage frame = page->screenshot();
+                bool opaque = true;
+                for (int y = 0; frame.format() == QImage::Format_RGB32 && opaque && y < frame.height(); y += 7) {
+                    const auto *line = reinterpret_cast<const QRgb *>(frame.constScanLine(y));
+                    for (int x = 0; opaque && x < frame.width(); x += 7)
+                        opaque = qAlpha(line[x]) == 255;
+                }
+                std::printf("remote desktop %d: %s\n", round,
+                            !page->isConnected() ? "not connected" : !opaque ? "SEE-THROUGH"
+                            : colours.size() > 1 ? "drawn" : "BLANK");
+            }
             std::fflush(stdout);
         });
         watch->start();
+    }
+    // OPSREMOTE_TEST_PATH_PASTE=ms: after ms, the Files pane's path box gets
+    // the focus and a Ctrl+V, as a user would paste; its text is printed at
+    // once, after 1 s and after 3 s ("path box …: <text>").
+    if (const int at = qEnvironmentVariableIntValue("OPSREMOTE_TEST_PATH_PASTE"); at > 0) {
+        QTimer::singleShot(at, &window, [&window] {
+            QLineEdit *path = nullptr;
+            for (auto *edit : window.findChildren<QLineEdit *>(QStringLiteral("filesPath")))
+                if (edit->isVisible())
+                    path = edit;
+            if (!path) {
+                std::printf("path box: not visible\n");
+                std::fflush(stdout);
+                return;
+            }
+            // OPSREMOTE_TEST_PATH_PASTE_SELECT=1: first a word is selected in
+            // the terminal and then the old path in the box, both with the
+            // mouse; 4 s later the text of every field of the main window,
+            // Preferences and the SSH session window is selected too. The
+            // clipboard as it was before comes back at the end.
+            if (qEnvironmentVariableIsSet("OPSREMOTE_TEST_PATH_PASTE_SELECT")) {
+                auto *kept = new QMimeData;
+                if (const auto *now = QApplication::clipboard()->mimeData())
+                    for (const auto &format : now->formats())
+                        kept->setData(format, now->data(format));
+                selectWordAndPath(window, path);
+                QTimer::singleShot(4000, &window, [&window, path, kept] {
+                    selectionReport += QStringLiteral(", pasted %1").arg(path->text());
+                    window.showPreferences(QStringLiteral("mouse"));
+                    QTimer::singleShot(700, &window, [&window] {
+                        // Its window is modal: this timer runs inside it.
+                        QTimer::singleShot(1000, &window, [] {
+                            selectInEveryField();
+                            if (auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget()))
+                                dialog->reject();
+                        });
+                        QMetaObject::invokeMethod(&window, "createSessionOver", Q_ARG(QWidget *, &window),
+                                                  Q_ARG(QString, QStringLiteral("SSH")));
+                    });
+                    QTimer::singleShot(3500, &window, [kept] {
+                        QApplication::clipboard()->setMimeData(kept);
+                        std::printf("select check: %s\n", qPrintable(selectionReport));
+                        std::fflush(stdout);
+                    });
+                });
+            }
+            std::printf("path box before: %s (clipboard: %s)\n", qPrintable(path->text()),
+                        qPrintable(QApplication::clipboard()->text()));
+            // OPSREMOTE_TEST_PATH_PASTE_HOW=menu: a right-click on the box and
+            // Paste in the menu that opens (as the user does); otherwise Ctrl+V
+            // through the application's key handling (shortcuts included).
+            if (qEnvironmentVariable("OPSREMOTE_TEST_PATH_PASTE_HOW") == QStringLiteral("menu")) {
+                QTimer::singleShot(600, path, [path] {
+                    auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+                    if (!menu) {
+                        std::printf("path box: no menu opened\n");
+                        std::fflush(stdout);
+                        return;
+                    }
+                    QStringList names;
+                    QAction *paste = nullptr;
+                    for (auto *action : menu->actions()) {
+                        names.append(action->text() + (action->isEnabled() ? QString() : QStringLiteral(" (off)")));
+                        if (action->text().remove(QLatin1Char('&')).startsWith(QStringLiteral("Paste")))
+                            paste = action;
+                    }
+                    std::printf("path box menu: %s\n", qPrintable(names.join(QStringLiteral(" | "))));
+                    if (paste)
+                        paste->trigger();
+                    menu->close();
+                    std::printf("path box after paste: %s\n", qPrintable(path->text()));
+                    std::fflush(stdout);
+                });
+                const QPoint inside(path->width() / 2, path->height() / 2);
+                QMouseEvent press(QEvent::MouseButtonPress, inside, path->mapToGlobal(inside), Qt::RightButton,
+                                  Qt::RightButton, Qt::NoModifier);
+                QApplication::sendEvent(path, &press);
+                QMouseEvent release(QEvent::MouseButtonRelease, inside, path->mapToGlobal(inside), Qt::RightButton,
+                                    Qt::NoButton, Qt::NoModifier);
+                QApplication::sendEvent(path, &release);
+                QContextMenuEvent context(QContextMenuEvent::Mouse, inside, path->mapToGlobal(inside));
+                QApplication::sendEvent(path, &context);
+            } else {
+                path->setFocus();
+                QKeyEvent press(QEvent::KeyPress, Qt::Key_V, Qt::ControlModifier);
+                QKeyEvent release(QEvent::KeyRelease, Qt::Key_V, Qt::ControlModifier);
+                QWidget *target = QApplication::focusWidget() ? QApplication::focusWidget() : path;
+                QApplication::sendEvent(target, &press);
+                QApplication::sendEvent(target, &release);
+                std::printf("path box after paste: %s\n", qPrintable(path->text()));
+                std::fflush(stdout);
+            }
+            for (int later : {1000, 3000})
+                QTimer::singleShot(later, path, [path, later] {
+                    std::printf("path box after %d ms: %s (focus %d)\n", later, qPrintable(path->text()), path->hasFocus());
+                    std::fflush(stdout);
+                });
+        });
     }
     // OPSREMOTE_TEST_MENU_PICTURE=file: after OPSREMOTE_TEST_MENU_MS (8 s),
     // the first terminal's right-click menu opens with "Connection Info…"

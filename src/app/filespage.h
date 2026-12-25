@@ -34,6 +34,8 @@ public:
     void setConnectionInfoItem(bool on) { m_connectionInfoItem = on; }
     // How the connection is protected; empty until connected.
     const ConnectionInfo &connectionInfo() const { return m_connectionInfo; }
+    // Over, or could not connect: Reconnect is offered.
+    bool hasEnded() const { return m_reconnectOffered; }
 
     QString host() const { return m_ftp ? m_ftpSettings.host : m_sshSettings.host; }
     SftpPanel *panel() const { return m_panel; }

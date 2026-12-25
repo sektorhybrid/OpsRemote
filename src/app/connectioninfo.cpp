@@ -86,3 +86,19 @@ ConnectionInfo unencryptedConnectionInfo(const QString &protocol)
                                                                   "readable")}};
     return info;
 }
+
+ConnectionLabel connectionLabel(const ConnectionInfo &info, bool ended)
+{
+    if (ended)
+        return {QStringLiteral("Not connected"), QStringLiteral("security-medium")};
+    using Security = ConnectionInfo::Security;
+    switch (info.security) {
+    case Security::PostQuantum: return {QStringLiteral("Post-quantum"), QStringLiteral("security-high")};
+    case Security::Encrypted: return {QStringLiteral("Encrypted"), QStringLiteral("security-medium")};
+    case Security::Unencrypted: return {QStringLiteral("Not encrypted"), QStringLiteral("security-low")};
+    case Security::Weak: return {QStringLiteral("Weak encryption"), QStringLiteral("security-low")};
+    case Security::Local: return {QStringLiteral("Local"), QStringLiteral("computer")};
+    case Security::Unknown: break;
+    }
+    return {QStringLiteral("Connecting…"), QStringLiteral("security-medium")};
+}

@@ -4,6 +4,7 @@
 #include "httprequestpage.h"
 #include "filedialogs.h"
 #include "networktools.h"
+#include "tcpconnected.h"
 #include "transfers.h"
 #include "ftpclient.h"
 #include "ftpoptions.h"
@@ -184,10 +185,12 @@ NetworkToolsWindow::NetworkToolsWindow(QWidget *parent) : QWidget(parent, Qt::Wi
     auto *scanLayout = new QVBoxLayout(scanPage);
     auto *scanForm = new QFormLayout;
     m_scanHost = new QLineEdit(scanPage);
+    m_scanHost->setObjectName(QStringLiteral("scanHost"));
     m_scanHost->setPlaceholderText(QStringLiteral("host name or IP address"));
     m_scanPorts = new QLineEdit(QStringLiteral("21,22,23,25,53,80,110,135,139,143,443,445,993,995,"
                                                "1433,3306,3389,5432,5900-5902,5985,6379,8080,8443"),
                                 scanPage);
+    m_scanPorts->setObjectName(QStringLiteral("scanPorts"));
     m_scanTimeout = new QSpinBox(scanPage);
     m_scanTimeout->setRange(100, 30000);
     m_scanTimeout->setSingleStep(100);
@@ -199,6 +202,7 @@ NetworkToolsWindow::NetworkToolsWindow(QWidget *parent) : QWidget(parent, Qt::Wi
     scanLayout->addLayout(scanForm);
     auto *scanRow = new QHBoxLayout;
     m_scanStart = new QPushButton(QStringLiteral("Scan"), scanPage);
+    m_scanStart->setObjectName(QStringLiteral("scanStart"));
     m_scanProgress = new QProgressBar(scanPage);
     m_scanProgress->setTextVisible(false);
     m_scanProgress->setMaximumHeight(10);
@@ -861,7 +865,7 @@ void NetworkToolsWindow::scanNext()
     auto *timer = new QTimer(socket);
     timer->setSingleShot(true);
     connect(timer, &QTimer::timeout, this, [this, socket] { finishPort(socket, false); });
-    connect(socket, &QTcpSocket::connected, this, [this, socket] { finishPort(socket, true); });
+    onTcpConnected(socket, this, [this, socket] { finishPort(socket, true); });
     connect(socket, &QTcpSocket::errorOccurred, this, [this, socket] { finishPort(socket, false); });
     timer->start(m_scanTimeout->value());
     socket->connectToHost(m_scanAddress, port);

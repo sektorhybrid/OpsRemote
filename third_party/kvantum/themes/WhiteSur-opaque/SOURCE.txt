@@ -1,2 +1,3 @@
 From WhiteSur-kde (https://github.com/vinceliuice/WhiteSur-kde), commit cf4df59 (2026-08-07),
-Kvantum/WhiteSur-opaque/WhiteSur-opaque.*, unmodified. GPL-3.0 (LICENSE); authors: AUTHORS.
+Kvantum/WhiteSur-opaque/WhiteSur-opaque.*. Modified for OpsRemote by Thanos Athanasopoulos, 2026:
+text.normal.inactive.color #33333374 -> #333333bf (text of a window that is not in front, too pale before). GPL-3.0 (LICENSE); authors: AUTHORS.

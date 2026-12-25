@@ -438,6 +438,9 @@ public:
     // OpsRemote addition: the multi-line paste window opens with its text
     // editable (it can always be turned on there).
     void setEditMultilinePaste(bool edit) { _editMultilinePaste = edit; }
+    // OpsRemote addition: several pasted lines go as if typed, not as one
+    // block (bracketed paste); the confirmation offers it for each paste.
+    void setPasteLineByLine(bool lineByLine) { _pasteLineByLine = lineByLine; }
     void setTrimPastedTrailingNewlines(bool trimPastedTrailingNewlines);
 
     /** Show destination URL tooltips when hovering link hotspots. */
@@ -741,7 +744,7 @@ private:
 
     // shows the multiline prompt
     // OpsRemote addition: the text may be edited in the window; returns it.
-    bool multilineConfirmation(QString& text);
+    bool multilineConfirmation(QString& text, bool &lineByLine);
 
     void calcGeometry();
     void propagateSize();
@@ -896,6 +899,7 @@ private:
     MotionAfterPasting mMotionAfterPasting;
     bool _confirmMultilinePaste;
     bool _editMultilinePaste = false; // OpsRemote addition
+    bool _pasteLineByLine = false; // OpsRemote addition
     bool _trimPastedTrailingNewlines;
     bool _linkTooltipsEnabled;
     QTimer* _linkTooltipTimer;

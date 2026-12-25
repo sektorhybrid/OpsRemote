@@ -452,12 +452,15 @@ TriggerTable::TriggerTable(const QList<OutputTrigger> &value, QWidget *parent) :
 {
     auto *layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
-    m_table = makeTable({QStringLiteral("On"), QStringLiteral("When the output contains"),
+    m_table = makeTable({QStringLiteral("On"), QStringLiteral("Output contains"),
                          QStringLiteral("Then"), QStringLiteral("Text"), QStringLiteral("Once")},
                         this);
     m_table->setToolTip(QStringLiteral("Plain text matches in any case; write /…/ for a regular "
                                        "expression. \"Type the text\" sends the text and Enter; "
                                        "{user} and {host} are filled in."));
+    // The two tick boxes take only the room they need; the texts get the rest.
+    m_table->horizontalHeader()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
+    m_table->horizontalHeader()->setSectionResizeMode(4, QHeaderView::ResizeToContents);
     m_table->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);
     m_table->horizontalHeader()->setSectionResizeMode(3, QHeaderView::Stretch);
     for (const auto &trigger : value)

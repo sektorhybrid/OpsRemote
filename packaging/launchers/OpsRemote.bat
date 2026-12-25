@@ -58,7 +58,11 @@ set "PARTIAL=%RUNTIME%.partial%RANDOM%"
 if exist "%PARTIAL%" rmdir /s /q "%PARTIAL%"
 mkdir "%PARTIAL%" 2>nul || goto :read_only
 echo OpsRemote: preparing this version (first start only)...
-"%HERE%tools\zstd-%PLATFORM%.exe" -dcq "%ARCHIVE%" | "%SystemRoot%\System32\tar.exe" -xf - -C "%PARTIAL%"
+rem In the folder, with relative names: zstd and tar do not find a path with
+rem letters outside the system's code page (Greek ones on an English Windows).
+pushd "%PARTIAL%"
+"..\..\tools\zstd-%PLATFORM%.exe" -dcq "..\..\compressed\%PLATFORM%.tar.zst" | "%SystemRoot%\System32\tar.exe" -xf -
+popd
 if not exist "%PARTIAL%\OpsRemote.exe" (
     rmdir /s /q "%PARTIAL%" 2>nul
     call :fail "Could not unpack compressed\%PLATFORM%.tar.zst. Is the disk full?"

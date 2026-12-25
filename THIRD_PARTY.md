@@ -15,8 +15,8 @@ These are kept in `third_party/` and built into OpsRemote or shipped with it.
 | [lxqt-build-tools](https://github.com/lxqt/lxqt-build-tools) | commit `4d1ab7d` | BSD-3-Clause | LXQt team ([AUTHORS](third_party/lxqt-build-tools/AUTHORS)) | Used only to build QTermWidget; not shipped. Unmodified. |
 | [iTerm2-Color-Schemes](https://github.com/mbadolato/iTerm2-Color-Schemes) | commit `27cbbb5` | MIT | Mark Badolato and contributors | 75 schemes in Konsole format, unmodified ([LICENSE](third_party/iterm2-color-schemes/LICENSE)). |
 | [Kvantum](https://github.com/tsujan/Kvantum) style engine and 13 of its themes | 1.1.8 | GPL-3.0-or-later | Pedram Pourang (Tsu Jan) and contributors | **Modified** for OpsRemote by Thanos Athanasopoulos (2026): compiled in instead of loaded as a plugin, builds without X11 and KDE Frameworks, reads its folders from OpsRemote. See [OPSREMOTE-CHANGES.md](third_party/kvantum/OPSREMOTE-CHANGES.md) and the full diff in [OPSREMOTE-CHANGES.patch](third_party/kvantum/OPSREMOTE-CHANGES.patch). |
-| [WhiteSur](https://github.com/vinceliuice/WhiteSur-kde) Kvantum themes (WhiteSur-opaque, WhiteSur-opaqueDark) | commit `cf4df59` (2026-08-07) | GPL-3.0 | Vince Liu (vinceliuice) ([AUTHORS](third_party/kvantum/themes/WhiteSur-opaque/AUTHORS)) | In `third_party/kvantum/themes/`: the opaque variants, unmodified, as OpsRemote draws no translucency; and their orange variants (`WhiteSur-opaqueOrange`, `WhiteSur-opaqueDarkOrange`), **modified** by Thanos Athanasopoulos (2026) with `scripts/internal/make-kvantum-orange.py` (blue accents made orange). |
-| Icon themes: Breeze, Papirus, Papirus Dark, Adwaita, Yaru, Tela, Fluent, Colloid, Qogir, WhiteSur, elementary, Papirus Orange, WhiteSur Dark, WhiteSur Orange, WhiteSur Dark Orange | see [the list](third_party/icon-themes/README.md) | LGPL-3.0-or-later, GPL-3.0, CC-BY-SA (per theme) | Each theme's authors (files in each theme folder) | Subsets of unmodified icons, except Papirus Orange: a copy of the Papirus subset recoloured to a pale orange by `scripts/internal/update-icon-themes.py` (modified by Thanos Athanasopoulos, 2026; same licence as Papirus), and WhiteSur Dark: the WhiteSur subset with its action icons recoloured as WhiteSur's own installer does for its dark variant (`#363636` to `#dedede`; same licence as WhiteSur), and WhiteSur Orange and WhiteSur Dark Orange: those two recoloured like Papirus Orange. Each folder keeps its upstream licence and author files; `index.theme` is generated for the subset. |
+| [WhiteSur](https://github.com/vinceliuice/WhiteSur-kde) Kvantum themes (WhiteSur-opaque, WhiteSur-opaqueDark) | commit `cf4df59` (2026-08-07) | GPL-3.0 | Vince Liu (vinceliuice) ([AUTHORS](third_party/kvantum/themes/WhiteSur-opaque/AUTHORS)) | In `third_party/kvantum/themes/`: the opaque variants, as OpsRemote draws no translucency; `WhiteSur-opaqueDark` unmodified, `WhiteSur-opaque` **modified** by Thanos Athanasopoulos (2026): the text of a window that is not in front at 75 % instead of 45 % (`text.normal.inactive.color`); and their orange variants (`WhiteSur-opaqueOrange`, `WhiteSur-opaqueDarkOrange`), **modified** by Thanos Athanasopoulos (2026) with `scripts/internal/make-kvantum-orange.py` (blue accents made orange). |
+| Icon themes: Breeze, Papirus, Papirus Dark, Adwaita, Yaru, Tela, Fluent, Colloid, Qogir, WhiteSur, elementary, Papirus Orange, WhiteSur Dark, WhiteSur Orange, WhiteSur Dark Orange, and Readable versions of nine of them | see [the list](third_party/icon-themes/README.md) | LGPL-3.0-or-later, GPL-3.0, CC-BY-SA (per theme) | Each theme's authors (files in each theme folder) | Subsets of unmodified icons, except Papirus Orange: a copy of the Papirus subset recoloured to a pale orange by `scripts/internal/update-icon-themes.py` (modified by Thanos Athanasopoulos, 2026; same licence as Papirus), and WhiteSur Dark: the WhiteSur subset with its action icons recoloured as WhiteSur's own installer does for its dark variant (`#363636` to `#dedede`; same licence as WhiteSur), and WhiteSur Orange and WhiteSur Dark Orange: those two recoloured like Papirus Orange, and the Readable versions (folders ending in `-Readable`): copies whose dark one-colour icons are a middle grey, a few of them with a pale filling or a paler front, made by the same script (modified by Thanos Athanasopoulos, 2026; same licence as their originals). Each folder keeps its upstream licence and author files; `index.theme` is generated for the subset. |
 
 The OpsRemote application icon (`packaging/icons/opsremote.svg` and the files
 made from it) is original artwork by Thanos Athanasopoulos, under the same
@@ -28,8 +28,8 @@ The packages also include these libraries, dynamically linked and unmodified,
 except Qt Core on Windows (below).
 They are built from the pinned sources in `packaging/*/Dockerfile`, or taken
 from the AlmaLinux 9 (Linux) and Fedora MinGW (Windows) packages; for macOS (Intel),
-Qt is built from Qt's own archives and libssh, OpenSSL, libsodium, yaml-cpp
-and libjpeg-turbo come from Homebrew. Every package carries the full licence
+everything is built from the projects' own archives (`scripts/internal/build-qt-macos.sh`,
+`build-deps-macos.sh`). Every package carries the full licence
 texts in `licenses/<platform>/`.
 
 | Component | Licence | Use |
@@ -41,7 +41,7 @@ texts in `licenses/<platform>/`.
 | [libfido2](https://developers.yubico.com/libfido2/) (1.17.0 on Windows) | BSD-2-Clause | FIDO2 security keys for SSH |
 | [libcbor](https://github.com/PJK/libcbor) (0.14.1 on Windows) | MIT | Used by libfido2 |
 | [MIT Kerberos](https://web.mit.edu/kerberos/) (Linux) | MIT-style (see `licenses/`) | Kerberos (GSSAPI) logons for SSH |
-| [OpenSSL](https://www.openssl.org) (3.5.9 on Windows, built from the release; Linux: AlmaLinux's 3; macOS: Homebrew's 4) | Apache-2.0 | TLS and cryptography |
+| [OpenSSL](https://www.openssl.org) (3.5.9 on Windows and macOS, built from the release; Linux: AlmaLinux's 3) | Apache-2.0 | TLS and cryptography |
 | [libsodium](https://libsodium.org) | ISC | Credential vault encryption |
 | [yaml-cpp](https://github.com/jbeder/yaml-cpp) | MIT | Settings files |
 | [zstd](https://facebook.github.io/zstd/) 1.5.7 | BSD-3-Clause | Unpacking the program at startup |
@@ -71,8 +71,9 @@ texts in `licenses/<platform>/`.
   `scripts/internal/build-qt-macos.sh`), plus the patches in
   `packaging/qt-linux/patches`, replaced by `packaging/qt-macos/patches` where
   Qt 6.8 needs a backport, built by that script.
-- **Libraries from Homebrew (macOS):** `licenses/macos-<arch>/HOMEBREW-PACKAGES.txt`
-  names each one's version and source archive.
+- **Other libraries on macOS** (OpenSSL, libssh, libsodium, yaml-cpp, libjpeg-turbo):
+  `scripts/internal/build-deps-macos.sh` lists the archives, versions and
+  checksums, partly from the Dockerfiles, and builds them unmodified.
 - **Libraries from distribution packages** (Qt, OpenSSL and the rest): each
   package lists them with their exact source packages in
   `licenses/<platform>/DISTRIBUTION-PACKAGES.txt`. Their sources are published

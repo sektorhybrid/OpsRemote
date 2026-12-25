@@ -370,6 +370,11 @@ const QImage &VncPage::frame() const
 
 void VncPage::keyPressEvent(QKeyEvent *event)
 {
+    // Before the ended session's keys, as in RdpPage.
+    if (handleFullScreenKey(event)) {
+        releaseAllKeys();
+        return;
+    }
     if (!m_connected && m_endedPanel->isOffered()) {
         if (event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter) {
             m_reconnector.worked();
@@ -378,10 +383,6 @@ void VncPage::keyPressEvent(QKeyEvent *event)
             requestClose();
         }
         event->accept();
-        return;
-    }
-    if (handleFullScreenKey(event)) {
-        releaseAllKeys();
         return;
     }
     event->accept();

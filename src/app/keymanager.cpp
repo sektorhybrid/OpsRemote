@@ -245,6 +245,8 @@ KeyManagerDialog::KeyManagerDialog(SessionChoices sessions, SessionResolver reso
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close, this);
     layout->addWidget(buttons);
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
+    // macOS spaces fields wider: the size above cut the help text there.
+    resize(size().expandedTo(sizeHint()));
 
     connect(m_list, &QTreeWidget::currentItemChanged, this, &KeyManagerDialog::showSelected);
     connect(m_server, &QComboBox::currentIndexChanged, this, &KeyManagerDialog::showSelected);

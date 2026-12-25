@@ -576,6 +576,10 @@ void RdpPage::sendKeyEvent(QKeyEvent *event, bool down)
 
 void RdpPage::keyPressEvent(QKeyEvent *event)
 {
+    // The full-screen key (Ctrl+Alt+Enter, as in mstsc) enters and leaves it,
+    // also after the session ended: asked first, or its Enter would reconnect.
+    if (handleFullScreenKey(event))
+        return;
     // After the session ended: Enter reconnects, Esc closes the tab.
     if (!m_connected && m_endedPanel->isOffered()) {
         if (event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter)
@@ -585,9 +589,6 @@ void RdpPage::keyPressEvent(QKeyEvent *event)
         event->accept();
         return;
     }
-    // The full-screen key (Ctrl+Alt+Enter, as in mstsc) enters and leaves it.
-    if (handleFullScreenKey(event))
-        return;
     sendKeyEvent(event, true);
     event->accept();
 }

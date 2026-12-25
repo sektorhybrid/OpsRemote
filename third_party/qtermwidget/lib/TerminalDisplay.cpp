@@ -3189,8 +3189,10 @@ void TerminalDisplay::pasteText(QString text, bool appendReturn)
         text.replace(regexp, QString());
     }
 
+    // OpsRemote addition: see setPasteLineByLine().
+    bool lineByLine = _pasteLineByLine;
     if (_confirmMultilinePaste && text.contains(QLatin1Char('\r'))) {
-        if (!multilineConfirmation(text)) {
+        if (!multilineConfirmation(text, lineByLine)) {
             return;
         }
         // OpsRemote addition: the text may have been edited.
@@ -3202,7 +3204,8 @@ void TerminalDisplay::pasteText(QString text, bool appendReturn)
             return;
     }
 
-    bracketText(text);
+    if (!lineByLine || !text.contains(QLatin1Char('\r')))
+        bracketText(text);
 
     // appendReturn is intentionally handled _after_ enclosing texts with brackets as
     // that feature is used to allow execution of commands immediately after paste.
@@ -3246,7 +3249,7 @@ void TerminalDisplay::bracketText(QString& text) const
     }
 }
 
-bool TerminalDisplay::multilineConfirmation(QString& text)
+bool TerminalDisplay::multilineConfirmation(QString& text, bool &lineByLine)
 {
     // OpsRemote addition: a resizable window that shows the whole text, in
     // place of a fixed-size message box with collapsed details, where it can
@@ -3274,6 +3277,29 @@ bool TerminalDisplay::multilineConfirmation(QString& text)
     auto *editable = new QCheckBox(tr("Edit the text"), &confirmation);
     editable->setToolTip(tr("Change the text before it is pasted"));
     row->addWidget(editable);
+    // OpsRemote addition: only where it changes something, that is, when the
+    // program takes pastes as one block.
+    auto *lines = new QCheckBox(tr("Send line by line"), &confirmation);
+    lines->setToolTip(tr("Each line runs as it arrives, as if typed, instead of all after Enter. "
+                         "Avoids the garbled last line some shells show after a long paste.\n"
+                         "A command that asks something takes the next lines as its answer."));
+    lines->setChecked(lineByLine);
+    lines->setVisible(bracketedPasteMode() && !_disabledBracketedPasteMode);
+    row->addWidget(lines);
+    auto *tabs = new QLabel(tr("The text contains tabs: a shell drops them when it is sent line by line."),
+                            &confirmation);
+    // Its place stays kept, so the window does not jump.
+    auto keep = tabs->sizePolicy();
+    keep.setRetainSizeWhenHidden(!lines->isHidden());
+    tabs->setSizePolicy(keep);
+    const auto warn = [view, lines, tabs] {
+        tabs->setVisible(!lines->isHidden() && lines->isChecked()
+                         && view->toPlainText().contains(QLatin1Char('\t')));
+    };
+    connect(lines, &QCheckBox::toggled, &confirmation, warn);
+    connect(view, &QPlainTextEdit::textChanged, &confirmation, warn);
+    layout->addWidget(tabs);
+    warn();
     row->addStretch();
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Yes | QDialogButtonBox::No, &confirmation);
     row->addWidget(buttons);
@@ -3295,8 +3321,10 @@ bool TerminalDisplay::multilineConfirmation(QString& text)
     confirmation.resize(lastSize);
     const bool accepted = confirmation.exec() == QDialog::Accepted;
     lastSize = confirmation.size();
-    if (accepted)
+    if (accepted) {
+        lineByLine = lines->isChecked();
         text = view->toPlainText().replace(QLatin1Char('\n'), QLatin1Char('\r'));
+    }
     return accepted;
 }
 
@@ -3741,22 +3769,9 @@ void TerminalDisplay::dropEvent(QDropEvent* event)
   }
   else
   {
-    dropText = event->mimeData()->text();
-
-    dropText.replace(QLatin1String("\r\n"), QLatin1String("\n"));
-    dropText.replace(QLatin1Char('\n'), QLatin1Char('\r'));
-    if (_trimPastedTrailingNewlines)
-    {
-      static const QRegularExpression regexp{u"\\r+$"_s};
-      dropText.replace(regexp, QString());
-    }
-    if (_confirmMultilinePaste && dropText.contains(QLatin1Char('\r')))
-    {
-      if (!multilineConfirmation(dropText))
-      {
-        return;
-      }
-    }
+    // OpsRemote addition: dropped text goes the way pasted text does.
+    pasteText(event->mimeData()->text(), false);
+    return;
   }
 
   emit sendStringToEmu(dropText.toLocal8Bit().constData());

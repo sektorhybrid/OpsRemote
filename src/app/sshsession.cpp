@@ -2,6 +2,8 @@
 // SPDX-FileCopyrightText: 2026 Thanos Athanasopoulos
 
 #include "sshsession.h"
+#include "tcpconnected.h"
+#include "tcpsocket.h"
 #include "workerthreads.h"
 #include "sshfiles.h"
 
@@ -48,8 +50,6 @@
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #else
-#include <arpa/inet.h>
-#include <netdb.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
 #include <sys/time.h>
@@ -514,35 +514,6 @@ private:
     bool m_pumpScheduled = false;
 };
 
-// A connected socket to 127.0.0.1:port, or SSH_INVALID_SOCKET.
-static socket_t connectToLocalPort(quint16 port)
-{
-    socket_t socket = ::socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-    if (socket == SSH_INVALID_SOCKET)
-        return SSH_INVALID_SOCKET;
-    sockaddr_in address {};
-    address.sin_family = AF_INET;
-    address.sin_port = htons(port);
-    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    if (::connect(socket, reinterpret_cast<const sockaddr *>(&address), sizeof address) == 0)
-        return socket;
-#ifdef _WIN32
-    closesocket(socket);
-#else
-    ::close(socket);
-#endif
-    return SSH_INVALID_SOCKET;
-}
-
-static void closeSocket(socket_t socket)
-{
-#ifdef _WIN32
-    closesocket(socket);
-#else
-    ::close(socket);
-#endif
-}
-
 static void setSocketTimeout(socket_t socket, int seconds)
 {
 #ifdef _WIN32
@@ -582,34 +553,15 @@ static bool receiveExactly(socket_t socket, char *buffer, int size)
 static socket_t connectThroughProxy(const ProxySettings &proxy, const QString &host, quint16 port,
                                     int timeoutSeconds, QString *error)
 {
-    addrinfo hints {};
-    hints.ai_family = AF_UNSPEC;
-    hints.ai_socktype = SOCK_STREAM;
-    addrinfo *addresses = nullptr;
-    const auto proxyHost = proxy.host.toUtf8();
-    const auto proxyPort = QByteArray::number(proxy.port);
-    if (getaddrinfo(proxyHost.constData(), proxyPort.constData(), &hints, &addresses) != 0) {
-        *error = QStringLiteral("Could not find the proxy %1.").arg(proxy.host);
+    const TcpSocket::Handle connection = TcpSocket::connectTo(proxy.host, proxy.port, timeoutSeconds * 1000, error);
+    if (connection == TcpSocket::Invalid) {
+        *error = QStringLiteral("Could not connect to the proxy %1:%2: %3").arg(proxy.host).arg(proxy.port).arg(*error);
         return SSH_INVALID_SOCKET;
     }
-    socket_t socket = SSH_INVALID_SOCKET;
-    for (auto *address = addresses; address && socket == SSH_INVALID_SOCKET; address = address->ai_next) {
-        socket = ::socket(address->ai_family, address->ai_socktype, address->ai_protocol);
-        if (socket == SSH_INVALID_SOCKET)
-            continue;
-        setSocketTimeout(socket, timeoutSeconds);
-        if (::connect(socket, address->ai_addr, int(address->ai_addrlen)) != 0) {
-            closeSocket(socket);
-            socket = SSH_INVALID_SOCKET;
-        }
-    }
-    freeaddrinfo(addresses);
-    if (socket == SSH_INVALID_SOCKET) {
-        *error = QStringLiteral("Could not connect to the proxy %1:%2.").arg(proxy.host).arg(proxy.port);
-        return SSH_INVALID_SOCKET;
-    }
+    const socket_t socket = socket_t(connection);
+    setSocketTimeout(socket, timeoutSeconds);
     const auto fail = [&](const QString &reason) {
-        closeSocket(socket);
+        TcpSocket::close(connection);
         *error = reason;
         return SSH_INVALID_SOCKET;
     };
@@ -758,30 +710,38 @@ void SshWorker::start(const SshConnectionSettings &settings)
                         "ssh-ed25519,ecdsa-sha2-nistp521,ecdsa-sha2-nistp384,ecdsa-sha2-nistp256,"
                         "rsa-sha2-512,rsa-sha2-256");
     }
-    if (m_settings.viaLocalPort == 0 && m_settings.proxy.isSet()) {
+    // Connected here, not by libssh (tcpsocket.h), which then takes over the
+    // socket and closes it with the session.
+    const auto connecting = QStringLiteral("Connecting to %1:%2…").arg(m_settings.host).arg(port);
+    QString error;
+    socket_t socket = SSH_INVALID_SOCKET;
+    if (m_settings.viaLocalPort > 0) {
+        socket = socket_t(TcpSocket::connectTo(QStringLiteral("127.0.0.1"), m_settings.viaLocalPort,
+                                               int(timeout) * 1000, &error));
+        error = QStringLiteral("Could not reach %1 through the jump host: %2").arg(m_settings.host, error);
+    } else if (m_settings.proxy.isSet()) {
         emit statusMessage(QStringLiteral("Connecting through the proxy %1:%2…")
                                .arg(m_settings.proxy.host).arg(m_settings.proxy.port));
-        QString error;
-        socket_t socket = connectThroughProxy(m_settings.proxy, m_settings.host, m_settings.port,
-                                              int(timeout), &error);
+        socket = connectThroughProxy(m_settings.proxy, m_settings.host, m_settings.port, int(timeout), &error);
         m_settings.proxy.password.fill(QChar(0));
-        if (socket == SSH_INVALID_SOCKET || ssh_options_set(m_session, SSH_OPTIONS_FD, &socket) < 0) {
-            finish(error.isEmpty() ? QStringLiteral("Could not use the proxy.") : error, true);
-            return;
-        }
-    } else if (m_settings.viaLocalPort > 0) {
-        // libssh takes over the socket and closes it with the session.
-        socket_t socket = connectToLocalPort(m_settings.viaLocalPort);
-        if (socket == SSH_INVALID_SOCKET
-            || ssh_options_set(m_session, SSH_OPTIONS_FD, &socket) < 0) {
-            finish(QStringLiteral("Could not reach %1 through the jump host.")
-                       .arg(m_settings.host),
-                   true);
-            return;
-        }
+    } else {
+        emit statusMessage(connecting);
+        socket = socket_t(TcpSocket::connectTo(m_settings.host, m_settings.port, int(timeout) * 1000, &error));
+        error = QStringLiteral("Could not connect to %1:%2: %3").arg(m_settings.host).arg(port).arg(error);
     }
-
-    emit statusMessage(QStringLiteral("Connecting to %1:%2…").arg(m_settings.host).arg(port));
+    if (socket == SSH_INVALID_SOCKET) {
+        finish(error, true);
+        return;
+    }
+    // Not blocking, as the sockets libssh opens itself.
+    if (!TcpSocket::setBlocking(TcpSocket::Handle(socket), false)
+        || ssh_options_set(m_session, SSH_OPTIONS_FD, &socket) < 0) {
+        TcpSocket::close(TcpSocket::Handle(socket));
+        finish(QStringLiteral("Could not hand over the connection to %1:%2.").arg(m_settings.host).arg(port), true);
+        return;
+    }
+    if (m_settings.viaLocalPort > 0 || m_settings.proxy.isSet())
+        emit statusMessage(connecting);
     if (ssh_connect(m_session) != SSH_OK) {
         finish(QStringLiteral("Could not connect to %1:%2: %3")
                    .arg(m_settings.host).arg(port).arg(lastError()),
@@ -1627,7 +1587,7 @@ void SshWorker::startX11Forwards()
                                    ? QStringLiteral("127.0.0.1")
                                    : host,
                                quint16(6000 + number));
-            if (tcp->waitForConnected(2000))
+            if (waitForTcpConnected(tcp, 2000))
                 socket = tcp;
             else
                 delete tcp;
@@ -2019,7 +1979,7 @@ void SshWorker::acceptRemoteForwards()
         }
         m_forwards.append({socket, channel, index, -1, {}});
         connect(socket, &QTcpSocket::readyRead, this, [this, socket] { forwardFromSocket(socket); });
-        connect(socket, &QTcpSocket::connected, this, &SshWorker::pumpForwards);
+        onTcpConnected(socket, this, [this] { pumpForwards(); });
         connect(socket, &QTcpSocket::disconnected, this, [this, socket] { endForward(socket); });
         connect(socket, &QTcpSocket::errorOccurred, this, [this, socket, index, rule](QAbstractSocket::SocketError error) {
             // The far end closing after its answer is the normal end.
@@ -2110,7 +2070,7 @@ void SshWorker::continueReverseSocks()
         const QByteArray success = request.success;
         const QByteArray failure = request.failure;
         const QString target = QStringLiteral("%1:%2").arg(request.host).arg(request.port);
-        connect(socket, &QTcpSocket::connected, this, [this, socket, channel, success] {
+        onTcpConnected(socket, this, [this, socket, channel, success] {
             ssh_channel_write(channel, success.constData(), uint32_t(success.size()));
             if (auto *entry = forwardFor(socket)) {
                 const QByteArray rest = std::exchange(entry->pending, QByteArray());
@@ -2397,7 +2357,10 @@ void SshWorker::readAvailable()
 
     QByteArray output;
     char buffer[16384];
-    for (const int stream : {0, 1}) {
+    // stdout last: every read also takes in packets from the socket, so
+    // output arriving during a later stderr read stayed in libssh's buffer
+    // with no notification left (a prompt that showed only after Enter).
+    for (const int stream : {1, 0}) {
         for (;;) {
             const int count = ssh_channel_read_nonblocking(m_channel, buffer, sizeof buffer,
                                                            stream);

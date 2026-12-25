@@ -3,6 +3,7 @@
 
 #include "quickconnect.h"
 #include "appdirs.h"
+#include "yamlfile.h"
 
 #include <QDir>
 #include <QFileInfo>
@@ -157,7 +158,7 @@ QStringList history()
 {
     QStringList targets;
     try {
-        const auto list = YAML::LoadFile(historyFilePath().toStdString())["history"];
+        const auto list = loadYamlFile(historyFilePath())["history"];
         for (const auto &entry : list) {
             const auto target = QString::fromStdString(entry.as<std::string>(""));
             if (!target.isEmpty() && !targets.contains(target))
@@ -177,6 +178,8 @@ void remember(const QString &target)
     YAML::Node root;
     for (const auto &entry : targets.mid(0, MaximumHistory))
         root["history"].push_back(entry.toStdString());
+    if (!mayReplaceYaml(historyFilePath()))
+        return;
     QSaveFile file(historyFilePath());
     if (!QDir().mkpath(QFileInfo(file.fileName()).absolutePath()) || !file.open(QIODevice::WriteOnly))
         return;

@@ -481,8 +481,15 @@ diff -ru --unidirectional-new-file -x .git -x OPSREMOTE-CHANGES.md -x OPSREMOTE-
    if ( ! text.isEmpty() )
    {
      text.replace(QLatin1String("\r\n"), QLatin1String("\n"));
-@@ -3177,6 +3193,13 @@
-         if (!multilineConfirmation(text)) {
+@@ -3173,13 +3189,23 @@
+         text.replace(regexp, QString());
+     }
+ 
++    // OpsRemote addition: see setPasteLineByLine().
++    bool lineByLine = _pasteLineByLine;
+     if (_confirmMultilinePaste && text.contains(QLatin1Char('\r'))) {
+-        if (!multilineConfirmation(text)) {
++        if (!multilineConfirmation(text, lineByLine)) {
              return;
          }
 +        // OpsRemote addition: the text may have been edited.
@@ -494,13 +501,18 @@ diff -ru --unidirectional-new-file -x .git -x OPSREMOTE-CHANGES.md -x OPSREMOTE-
 +            return;
      }
  
-     bracketText(text);
-@@ -3223,27 +3246,58 @@
+-    bracketText(text);
++    if (!lineByLine || !text.contains(QLatin1Char('\r')))
++        bracketText(text);
+ 
+     // appendReturn is intentionally handled _after_ enclosing texts with brackets as
+     // that feature is used to allow execution of commands immediately after paste.
+@@ -3223,27 +3249,83 @@
      }
  }
  
 -bool TerminalDisplay::multilineConfirmation(const QString& text)
-+bool TerminalDisplay::multilineConfirmation(QString& text)
++bool TerminalDisplay::multilineConfirmation(QString& text, bool &lineByLine)
  {
 -    QMessageBox confirmation(this);
 +    // OpsRemote addition: a resizable window that shows the whole text, in
@@ -526,8 +538,6 @@ diff -ru --unidirectional-new-file -x .git -x OPSREMOTE-CHANGES.md -x OPSREMOTE-
 -    confirmation.exec();
 -    if (confirmation.standardButton(confirmation.clickedButton()) != QMessageBox::Yes) {
 -        return false;
--    }
--    return true;
 +    confirmation.setSizeGripEnabled(true);
 +    auto *layout = new QVBoxLayout(&confirmation);
 +    auto *question = new QLabel(&confirmation);
@@ -546,6 +556,29 @@ diff -ru --unidirectional-new-file -x .git -x OPSREMOTE-CHANGES.md -x OPSREMOTE-
 +    auto *editable = new QCheckBox(tr("Edit the text"), &confirmation);
 +    editable->setToolTip(tr("Change the text before it is pasted"));
 +    row->addWidget(editable);
++    // OpsRemote addition: only where it changes something, that is, when the
++    // program takes pastes as one block.
++    auto *lines = new QCheckBox(tr("Send line by line"), &confirmation);
++    lines->setToolTip(tr("Each line runs as it arrives, as if typed, instead of all after Enter. "
++                         "Avoids the garbled last line some shells show after a long paste.\n"
++                         "A command that asks something takes the next lines as its answer."));
++    lines->setChecked(lineByLine);
++    lines->setVisible(bracketedPasteMode() && !_disabledBracketedPasteMode);
++    row->addWidget(lines);
++    auto *tabs = new QLabel(tr("The text contains tabs: a shell drops them when it is sent line by line."),
++                            &confirmation);
++    // Its place stays kept, so the window does not jump.
++    auto keep = tabs->sizePolicy();
++    keep.setRetainSizeWhenHidden(!lines->isHidden());
++    tabs->setSizePolicy(keep);
++    const auto warn = [view, lines, tabs] {
++        tabs->setVisible(!lines->isHidden() && lines->isChecked()
++                         && view->toPlainText().contains(QLatin1Char('\t')));
++    };
++    connect(lines, &QCheckBox::toggled, &confirmation, warn);
++    connect(view, &QPlainTextEdit::textChanged, &confirmation, warn);
++    layout->addWidget(tabs);
++    warn();
 +    row->addStretch();
 +    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Yes | QDialogButtonBox::No, &confirmation);
 +    row->addWidget(buttons);
@@ -567,13 +600,16 @@ diff -ru --unidirectional-new-file -x .git -x OPSREMOTE-CHANGES.md -x OPSREMOTE-
 +    confirmation.resize(lastSize);
 +    const bool accepted = confirmation.exec() == QDialog::Accepted;
 +    lastSize = confirmation.size();
-+    if (accepted)
++    if (accepted) {
++        lineByLine = lines->isChecked();
 +        text = view->toPlainText().replace(QLatin1Char('\n'), QLatin1Char('\r'));
+     }
+-    return true;
 +    return accepted;
  }
  
  void TerminalDisplay::setSelection(const QString& t)
-@@ -3252,6 +3306,10 @@
+@@ -3252,6 +3334,10 @@
      {
          QApplication::clipboard()->setText(t, QClipboard::Selection);
      }
@@ -584,7 +620,33 @@ diff -ru --unidirectional-new-file -x .git -x OPSREMOTE-CHANGES.md -x OPSREMOTE-
  }
  
  void TerminalDisplay::copyClipboard()
-@@ -3773,8 +3831,15 @@
+@@ -3683,22 +3769,9 @@
+   }
+   else
+   {
+-    dropText = event->mimeData()->text();
+-
+-    dropText.replace(QLatin1String("\r\n"), QLatin1String("\n"));
+-    dropText.replace(QLatin1Char('\n'), QLatin1Char('\r'));
+-    if (_trimPastedTrailingNewlines)
+-    {
+-      static const QRegularExpression regexp{u"\\r+$"_s};
+-      dropText.replace(regexp, QString());
+-    }
+-    if (_confirmMultilinePaste && dropText.contains(QLatin1Char('\r')))
+-    {
+-      if (!multilineConfirmation(dropText))
+-      {
+-        return;
+-      }
+-    }
++    // OpsRemote addition: dropped text goes the way pasted text does.
++    pasteText(event->mimeData()->text(), false);
++    return;
+   }
+ 
+   emit sendStringToEmu(dropText.toLocal8Bit().constData());
+@@ -3773,8 +3846,15 @@
  
  void TerminalDisplay::setMargin(int i)
  {
@@ -600,7 +662,7 @@ diff -ru --unidirectional-new-file -x .git -x OPSREMOTE-CHANGES.md -x OPSREMOTE-
  }
  
  AutoScrollHandler::AutoScrollHandler(QWidget* parent)
-@@ -3802,11 +3867,13 @@
+@@ -3802,11 +3882,13 @@
      Q_ASSERT( watched == parent() );
      Q_UNUSED( watched )
  
@@ -615,7 +677,7 @@ diff -ru --unidirectional-new-file -x .git -x OPSREMOTE-CHANGES.md -x OPSREMOTE-
              bool mouseInWidget = widget()->rect().contains(mouseEvent->pos());
  
              if (mouseInWidget)
-@@ -3823,7 +3890,7 @@
+@@ -3823,7 +3905,7 @@
                  break;
          }
          case QEvent::MouseButtonRelease:
@@ -642,17 +704,20 @@ diff -ru --unidirectional-new-file -x .git -x OPSREMOTE-CHANGES.md -x OPSREMOTE-
  
      /** change and wrap text corresponding to paste mode **/
      void bracketText(QString& text) const;
-@@ -431,6 +435,9 @@
+@@ -431,6 +435,12 @@
      void setMotionAfterPasting(MotionAfterPasting action);
      int motionAfterPasting();
      void setConfirmMultilinePaste(bool confirmMultilinePaste);
 +    // OpsRemote addition: the multi-line paste window opens with its text
 +    // editable (it can always be turned on there).
 +    void setEditMultilinePaste(bool edit) { _editMultilinePaste = edit; }
++    // OpsRemote addition: several pasted lines go as if typed, not as one
++    // block (bracketed paste); the confirmation offers it for each paste.
++    void setPasteLineByLine(bool lineByLine) { _pasteLineByLine = lineByLine; }
      void setTrimPastedTrailingNewlines(bool trimPastedTrailingNewlines);
  
      /** Show destination URL tooltips when hovering link hotspots. */
-@@ -595,6 +602,9 @@
+@@ -595,6 +605,9 @@
  
     // qtermwidget signals
  	void copyAvailable(bool);
@@ -662,21 +727,22 @@ diff -ru --unidirectional-new-file -x .git -x OPSREMOTE-CHANGES.md -x OPSREMOTE-
  	void termGetFocus();
  	void termLostFocus();
  
-@@ -730,7 +740,8 @@
+@@ -730,7 +743,8 @@
      void scrollImage(int lines , const QRect& region);
  
      // shows the multiline prompt
 -    bool multilineConfirmation(const QString& text);
 +    // OpsRemote addition: the text may be edited in the window; returns it.
-+    bool multilineConfirmation(QString& text);
++    bool multilineConfirmation(QString& text, bool &lineByLine);
  
      void calcGeometry();
      void propagateSize();
-@@ -884,6 +895,7 @@
+@@ -884,6 +898,8 @@
  
      MotionAfterPasting mMotionAfterPasting;
      bool _confirmMultilinePaste;
 +    bool _editMultilinePaste = false; // OpsRemote addition
++    bool _pasteLineByLine = false; // OpsRemote addition
      bool _trimPastedTrailingNewlines;
      bool _linkTooltipsEnabled;
      QTimer* _linkTooltipTimer;
@@ -736,11 +802,16 @@ diff -ru --unidirectional-new-file -x .git -x OPSREMOTE-CHANGES.md -x OPSREMOTE-
      connect(m_impl->m_session, SIGNAL(finished()), this, SLOT(sessionFinished()));
      connect(m_impl->m_session, &Session::titleChanged, this, &QTermWidget::titleChanged);
      connect(m_impl->m_session, &Session::currentDirectoryChanged, this, &QTermWidget::currentDirectoryChanged);
-@@ -604,6 +614,23 @@
+@@ -604,6 +614,28 @@
      m_impl->m_terminalDisplay->pasteSelection();
  }
  
 +// OpsRemote addition.
++void QTermWidget::setPasteLineByLine(bool lineByLine)
++{
++    m_impl->m_terminalDisplay->setPasteLineByLine(lineByLine);
++}
++
 +void QTermWidget::setEditMultilinePaste(bool edit)
 +{
 +    m_impl->m_terminalDisplay->setEditMultilinePaste(edit);
@@ -760,7 +831,7 @@ diff -ru --unidirectional-new-file -x .git -x OPSREMOTE-CHANGES.md -x OPSREMOTE-
  void QTermWidget::setZoom(int step)
  {
      QFont font = m_impl->m_terminalDisplay->getVTFont();
-@@ -764,6 +791,12 @@
+@@ -764,6 +796,12 @@
      return m_impl->m_session->getPtySlaveFd();
  }
  
@@ -773,7 +844,7 @@ diff -ru --unidirectional-new-file -x .git -x OPSREMOTE-CHANGES.md -x OPSREMOTE-
  QString QTermWidget::getPtyName() const
  {
      return m_impl->m_session->getPtyName();
-@@ -858,6 +891,22 @@
+@@ -858,6 +896,22 @@
      m_impl->m_terminalDisplay->setTrimPastedTrailingNewlines(trimPastedTrailingNewlines);
  }
  
@@ -865,7 +936,7 @@ diff -ru --unidirectional-new-file -x .git -x OPSREMOTE-CHANGES.md -x OPSREMOTE-
  public slots:
      // Copy selection to clipboard
      void copyClipboard();
-@@ -326,6 +353,15 @@
+@@ -326,6 +353,18 @@
      // Paste selection to terminal
      void pasteSelection();
  
@@ -874,6 +945,9 @@ diff -ru --unidirectional-new-file -x .git -x OPSREMOTE-CHANGES.md -x OPSREMOTE-
 +    // OpsRemote addition: the multi-line paste window opens with its text
 +    // editable.
 +    void setEditMultilinePaste(bool edit);
++    // OpsRemote addition: several pasted lines go as if typed instead of as
++    // one block (bracketed paste); the confirmation starts with this choice.
++    void setPasteLineByLine(bool lineByLine);
 +
 +    // True while the program in the terminal has asked for mouse events.
 +    bool terminalUsesMouse() const;

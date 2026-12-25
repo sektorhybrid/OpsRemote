@@ -38,13 +38,27 @@ pkg_check_modules(SODIUM REQUIRED IMPORTED_TARGET libsodium)
 pkg_check_modules(LIBSSH REQUIRED IMPORTED_TARGET libssh>=0.12)
 # gzip and deflate bodies in the HTTP Request tool.
 pkg_check_modules(ZLIB REQUIRED IMPORTED_TARGET zlib)
-# OpenSSL itself: main() turns on its default provider first (see there).
-pkg_check_modules(LIBCRYPTO REQUIRED IMPORTED_TARGET libcrypto>=3.0)
+# OpenSSL itself: main() turns on its default provider first (see there), and
+# a VNC session asks TLS for data already read (vncsession.cpp).
+pkg_check_modules(LIBCRYPTO REQUIRED IMPORTED_TARGET libcrypto>=3.0 libssl>=3.0)
 # Remote desktop (RDP) through FreeRDP 3's library and its software GDI.
 pkg_check_modules(FREERDP REQUIRED IMPORTED_TARGET freerdp3>=3.5 freerdp-client3>=3.5 winpr3>=3.5)
 # VNC through LibVNCServer's client library (UTF-8 clipboard and desktop
 # resizing need 0.9.14 or newer).
 pkg_check_modules(LIBVNCCLIENT REQUIRED IMPORTED_TARGET libvncclient>=0.9.14)
+# Some distributions build it with GnuTLS instead of OpenSSL; vncsession.cpp
+# asks that library for data already read, so it is linked then.
+include(CheckCXXSourceCompiles)
+set(CMAKE_REQUIRED_LIBRARIES PkgConfig::LIBVNCCLIENT)
+check_cxx_source_compiles("#include <rfb/rfbclient.h>
+#ifndef LIBVNCSERVER_HAVE_GNUTLS
+#error not GnuTLS
+#endif
+int main() { return 0; }" OPSREMOTE_VNC_USES_GNUTLS)
+unset(CMAKE_REQUIRED_LIBRARIES)
+if(OPSREMOTE_VNC_USES_GNUTLS)
+    pkg_check_modules(GNUTLS REQUIRED IMPORTED_TARGET gnutls)
+endif()
 
 # QTermWidget is bundled so the portable build does not rely on a distribution package.
 add_subdirectory(third_party/lxqt-build-tools EXCLUDE_FROM_ALL)
@@ -56,7 +70,7 @@ add_subdirectory(third_party/qtermwidget EXCLUDE_FROM_ALL)
 
 # Settings from earlier versions migrated (tests/settings-migration): built
 # only when asked for, not part of the package.
-#   cmake --build build/dev --target opsremote settings-migration-test credential-vault-test && ctest --test-dir build/dev
+#   cmake --build build/dev --target opsremote settings-migration-test credential-vault-test tcp-socket-test && ctest --test-dir build/dev
 enable_testing()
 add_executable(settings-migration-test EXCLUDE_FROM_ALL
     tests/settingsmigrationtest.cpp
@@ -75,7 +89,20 @@ add_executable(credential-vault-test EXCLUDE_FROM_ALL
 )
 target_include_directories(credential-vault-test PRIVATE src/app src/platform)
 target_link_libraries(credential-vault-test PRIVATE Qt6::Core yaml-cpp::yaml-cpp PkgConfig::SODIUM)
+if(APPLE)
+    target_sources(credential-vault-test PRIVATE src/platform/appdirs_macos.cpp)
+    target_link_libraries(credential-vault-test PRIVATE "-framework CoreFoundation")
+endif()
 add_test(NAME credential-vault COMMAND credential-vault-test)
+# Opening connections: refused, no answer, several addresses.
+add_executable(tcp-socket-test EXCLUDE_FROM_ALL
+    tests/tcpsockettest.cpp
+    src/platform/tcpsocket.cpp
+    $<IF:$<BOOL:${WIN32}>,src/platform/tcpsocket_windows.cpp,src/platform/tcpsocket_unix.cpp>
+)
+target_include_directories(tcp-socket-test PRIVATE src/platform)
+target_link_libraries(tcp-socket-test PRIVATE Qt6::Network $<$<BOOL:${WIN32}>:ws2_32>)
+add_test(NAME tcp-socket COMMAND tcp-socket-test)
 # Every saved setting with its default, against the committed snapshot.
 add_test(NAME settings-schema
          COMMAND "${CMAKE_COMMAND}" "-DAPP=$<TARGET_FILE:opsremote>"
@@ -161,8 +188,11 @@ qt_add_executable(opsremote
     src/app/terminalappearance.h
     src/app/icons.cpp
     src/app/icons.h
+    src/app/yamlfile.h
+    src/app/yamlfile.cpp
     src/platform/appdirs.cpp
     src/platform/appdirs.h
+    src/platform/commandline.h
     src/platform/capabilities.cpp
     src/platform/capabilities.h
     src/app/jumphost.cpp
@@ -185,6 +215,7 @@ qt_add_executable(opsremote
     src/app/tunnels.cpp
     src/app/tunnels.h
     src/app/tunneleditor.cpp
+    src/app/elidedcombobox.h
     src/app/tunneleditor.h
     src/app/splittab.cpp
     src/app/splittab.h
@@ -201,7 +232,11 @@ qt_add_executable(opsremote
     src/app/localresources.cpp
     src/app/localresources.h
     src/platform/systemcredentials.h
+    src/platform/tcpconnected.h
     src/platform/tcpkeepalive.h
+    src/platform/tcpsocket.cpp
+    src/platform/tcpsocket.h
+    src/platform/tcpsocket_p.h
     src/platform/threadtimes.h
     src/app/sftpsync.cpp
     src/app/sftpsync.h
@@ -256,6 +291,10 @@ qt_add_executable(opsremote
     src/app/rdpoptions.cpp
     src/app/rshoptions.cpp
     src/app/telnetoptions.cpp
+    src/app/formstyle.cpp
+    src/app/formstyle.h
+    src/app/layoutcheck.cpp
+    src/app/layoutcheck.h
     src/app/testhooks.cpp
     src/app/testhooks.h
     src/app/telnetoptions.h
@@ -285,6 +324,9 @@ target_link_libraries(opsremote PRIVATE
     PkgConfig::LIBVNCCLIENT
     qtermwidget6
 )
+if(OPSREMOTE_VNC_USES_GNUTLS)
+    target_link_libraries(opsremote PRIVATE PkgConfig::GNUTLS)
+endif()
 if(WIN32)
     # The executable's own icon (Explorer, shortcuts).
     target_sources(opsremote PRIVATE src/app/resources/opsremote.rc)
@@ -371,16 +413,20 @@ target_include_directories(opsremote PRIVATE src/platform src/app)
 if(WIN32)
     target_sources(opsremote PRIVATE
         src/platform/appdirs_windows.cpp
+        src/platform/commandline_windows.cpp
         src/platform/pageant_windows.cpp
         src/platform/processinfo_windows.cpp
         src/platform/systemcredentials_windows.cpp
         src/platform/tcpkeepalive_windows.cpp
+        src/platform/tcpsocket_windows.cpp
         src/platform/threadtimes_windows.cpp)
 else()
     target_sources(opsremote PRIVATE
         src/platform/appdirs_unix.cpp
+        src/platform/commandline_unix.cpp
         src/platform/pageant_none.cpp
-        src/platform/tcpkeepalive_unix.cpp)
+        src/platform/tcpkeepalive_unix.cpp
+        src/platform/tcpsocket_unix.cpp)
     if(APPLE)
         target_sources(opsremote PRIVATE
             src/platform/appdirs_macos.cpp

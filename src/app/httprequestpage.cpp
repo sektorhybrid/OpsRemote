@@ -5,6 +5,7 @@
 #include "filedialogs.h"
 #include "appdirs.h"
 #include "preferences.h"
+#include "yamlfile.h"
 
 #include <QApplication>
 #include <QCheckBox>
@@ -137,7 +138,7 @@ QList<SavedHttpRequest> loadSavedHttpRequests()
 {
     QList<SavedHttpRequest> requests;
     try {
-        const auto root = YAML::LoadFile(requestsPath().toStdString());
+        const auto root = loadYamlFile(requestsPath());
         for (const auto &node : root["requests"]) {
             SavedHttpRequest request;
             const auto text = [&node](const char *key) {
@@ -203,6 +204,8 @@ void saveSavedHttpRequests(const QList<SavedHttpRequest> &requests)
     root["requests"] = list;
     YAML::Emitter emitter;
     emitter << root;
+    if (!mayReplaceYaml(requestsPath()))
+        return;
     QSaveFile file(requestsPath());
     if (!file.open(QIODevice::WriteOnly))
         return;

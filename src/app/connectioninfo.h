@@ -32,6 +32,15 @@ struct ConnectionInfo
 };
 Q_DECLARE_METATYPE(ConnectionInfo)
 
+// The short form for the status bar and the full-screen bar: a few words and
+// a theme icon's name. ended: the session is over or could not connect.
+struct ConnectionLabel
+{
+    QString text;
+    QString icon;
+};
+ConnectionLabel connectionLabel(const ConnectionInfo &info, bool ended);
+
 // The post-quantum family of an SSH key exchange name ("ML-KEM",
 // "sntrup761"), or empty for a classic one.
 QString postQuantumFamily(const QString &keyExchange);

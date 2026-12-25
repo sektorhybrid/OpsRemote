@@ -1,0 +1,621 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Thanos Athanasopoulos
+
+#include "layoutcheck.h"
+
+#include "elidedcombobox.h"
+#include "mainwindow.h"
+#include "statusline.h"
+
+#include <QAbstractButton>
+#include <QAbstractItemView>
+#include <QAbstractScrollArea>
+#include <QAbstractSpinBox>
+#include <QApplication>
+#include <QCheckBox>
+#include <QComboBox>
+#include <QDialog>
+#include <QDir>
+#include <QEventLoop>
+#include <QFormLayout>
+#include <QHeaderView>
+#include <QToolButton>
+#include <QTreeWidget>
+#include <QPalette>
+#include <QPointer>
+#include <QMenuBar>
+#include <QMenu>
+#include <QAction>
+#include <QLabel>
+#include <QLineEdit>
+#include <QListWidget>
+#include <QPlainTextEdit>
+#include <QProxyStyle>
+#include <QRadioButton>
+#include <QRegularExpression>
+#include <QScrollBar>
+#include <QStackedWidget>
+#include <QStyleOptionComboBox>
+#include <QTabBar>
+#include <QTabWidget>
+#include <QTextEdit>
+#include <QTimer>
+
+#include <qtermwidget.h>
+
+#include <QtMath>
+
+#include <cstdio>
+#include <functional>
+#include <memory>
+
+namespace {
+
+// Smaller than this, a field cannot be used or read.
+constexpr int UsableWidth = 12;
+constexpr int UsableHeight = 8;
+
+struct Totals
+{
+    int pages = 0;
+    int notShown = 0;
+    int fields = 0;
+    int empty = 0;
+    int cut = 0;
+    int pictures = 0;
+};
+
+class MacFormRule final : public QProxyStyle
+{
+public:
+    using QProxyStyle::QProxyStyle;
+    int styleHint(StyleHint hint, const QStyleOption *option, const QWidget *widget,
+                  QStyleHintReturn *data) const override
+    {
+        if (hint == SH_FormLayoutFieldGrowthPolicy)
+            return QFormLayout::FieldsStayAtSizeHint;
+        return QProxyStyle::styleHint(hint, option, widget, data);
+    }
+};
+
+void settle(int milliseconds = 60)
+{
+    QEventLoop loop;
+    QTimer::singleShot(milliseconds, &loop, &QEventLoop::quit);
+    loop.exec();
+}
+
+void say(const QString &line)
+{
+    std::printf("%s\n", qPrintable(line));
+    std::fflush(stdout);
+}
+
+// A part of another control (a drop-down's text field, a list's scroll bar).
+bool isPart(const QWidget *widget, const QWidget *page)
+{
+    for (auto *parent = widget->parentWidget(); parent && parent != page; parent = parent->parentWidget())
+        if (qobject_cast<QComboBox *>(parent) || qobject_cast<QAbstractSpinBox *>(parent)
+            || qobject_cast<QAbstractItemView *>(parent) || qobject_cast<QTabBar *>(parent)
+            || qobject_cast<QLineEdit *>(parent) || qobject_cast<QScrollBar *>(parent)
+            || qobject_cast<QTermWidget *>(parent) || qobject_cast<QPlainTextEdit *>(parent)
+            || qobject_cast<QTextEdit *>(parent))
+            return true;
+    return false;
+}
+
+QString textOf(const QWidget *widget)
+{
+    if (auto *label = qobject_cast<const QLabel *>(widget))
+        return label->text();
+    if (auto *button = qobject_cast<const QAbstractButton *>(widget))
+        return button->text();
+    if (auto *combo = qobject_cast<const QComboBox *>(widget))
+        return combo->currentText();
+    if (auto *spin = qobject_cast<const QAbstractSpinBox *>(widget))
+        return spin->text();
+    if (auto *edit = qobject_cast<const QLineEdit *>(widget))
+        return edit->text().isEmpty() ? edit->placeholderText() : QString();
+    if (auto *header = qobject_cast<const QHeaderView *>(widget); header && header->model()) {
+        QStringList titles;
+        for (int section = 0; section < header->count(); ++section)
+            titles << header->model()->headerData(section, header->orientation()).toString();
+        return titles.join(QStringLiteral(" | "));
+    }
+    return {};
+}
+
+bool isField(const QWidget *widget)
+{
+    if (auto *label = qobject_cast<const QLabel *>(widget))
+        return !label->text().isEmpty();
+    return qobject_cast<const QAbstractButton *>(widget) || qobject_cast<const QComboBox *>(widget)
+           || qobject_cast<const QAbstractSpinBox *>(widget) || qobject_cast<const QLineEdit *>(widget)
+           || qobject_cast<const QAbstractItemView *>(widget) || qobject_cast<const QPlainTextEdit *>(widget)
+           || qobject_cast<const QTextEdit *>(widget) || qobject_cast<const QTermWidget *>(widget);
+}
+
+// How many pixels of the text do not fit (0: it fits).
+int missing(const QWidget *widget)
+{
+    if (auto *label = qobject_cast<const QLabel *>(widget)) {
+        // These shorten their text on purpose.
+        if (dynamic_cast<const StatusLine *>(widget))
+            return 0;
+        if (label->wordWrap())
+            return qMax(0, label->heightForWidth(label->width()) - label->height());
+        return qMax(0, label->sizeHint().width() - label->width());
+    }
+    if (auto *box = qobject_cast<const QCheckBox *>(widget); box || qobject_cast<const QRadioButton *>(widget)) {
+        // The room beside the box, as the style draws the text (its suggested
+        // size can be too small: macOS, 2026-12-24).
+        auto *button = qobject_cast<const QAbstractButton *>(widget);
+        if (button->text().isEmpty())
+            return 0;
+        QStyleOptionButton option;
+        option.initFrom(button);
+        option.text = button->text();
+        const int room = button->style()->subElementRect(box ? QStyle::SE_CheckBoxContents : QStyle::SE_RadioButtonContents,
+                                                         &option, button).width();
+        return qMax(0, button->fontMetrics().size(Qt::TextShowMnemonic, button->text()).width() - room);
+    }
+    if (auto *edit = qobject_cast<const QLineEdit *>(widget)) {
+        // The hint shown while it is empty.
+        if (!edit->text().isEmpty() || edit->placeholderText().isEmpty())
+            return 0;
+        const int lost = qMax(0, edit->fontMetrics().horizontalAdvance(edit->placeholderText()) + 4 - edit->width());
+        // A path found on this computer can have any length: the field ends it
+        // in "…", and hovering must show it whole.
+        if (lost > 0 && edit->toolTip().contains(edit->placeholderText())) {
+            say(QStringLiteral("layout shortened hint \"%1\": whole on hover").arg(edit->placeholderText()));
+            return 0;
+        }
+        return lost;
+    }
+    if (auto *header = qobject_cast<const QHeaderView *>(widget)) {
+        int most = 0;
+        for (int section = 0; header->orientation() == Qt::Horizontal && section < header->count(); ++section)
+            if (!header->isSectionHidden(section) && header->model())
+                most = qMax(most, header->fontMetrics().horizontalAdvance(
+                                      header->model()->headerData(section, Qt::Horizontal).toString())
+                                      - header->sectionSize(section));
+        return most;
+    }
+    if (auto *button = qobject_cast<const QAbstractButton *>(widget)) {
+        // Its text and icon, not the suggested size: styles make buttons wider
+        // than a short text needs.
+        if (button->text().isEmpty())
+            return 0;
+        const int icon = button->icon().isNull() ? 0 : button->iconSize().width() + 4;
+        const int text = button->fontMetrics().size(Qt::TextShowMnemonic, button->text()).width();
+        return qMax(0, qMin(button->sizeHint().width(), text + icon) - button->width());
+    }
+    if (auto *combo = qobject_cast<const QComboBox *>(widget)) {
+        if (combo->isEditable())
+            return 0;
+        QStyleOptionComboBox option;
+        option.initFrom(combo);
+        option.editable = false;
+        // As drawn, not the field the style reports: Windows 11 draws in less.
+        const int room = comboTextRoom(combo, option);
+        const int icon = combo->itemIcon(combo->currentIndex()).isNull() ? 0 : combo->iconSize().width() + 4;
+        const int text = qCeil(QFontMetricsF(combo->font()).horizontalAdvance(combo->currentText()));
+        const int lost = qMax(0, text + icon - room);
+        if (qEnvironmentVariableIsSet("OPSREMOTE_TEST_LAYOUT_ROOM"))
+            say(QStringLiteral("layout room \"%1\": text %2, drawn in %3, field %4, box %5, wanted %6")
+                    .arg(combo->currentText()).arg(text + icon).arg(room)
+                    .arg(combo->style()->subControlRect(QStyle::CC_ComboBox, &option, QStyle::SC_ComboBoxEditField, combo).width())
+                    .arg(combo->width()).arg(combo->sizeHint().width()));
+        // Shortened on purpose: then hovering must show the whole text.
+        if (auto *elided = dynamic_cast<const ElidedComboBox *>(combo); lost > 0 && elided) {
+            // The "…" itself must not be cut.
+            if (const int over = qCeil(QFontMetricsF(combo->font()).horizontalAdvance(elided->shownText())) + icon - room; over > 0)
+                return over;
+            QHelpEvent hover(QEvent::ToolTip, combo->rect().center(), combo->mapToGlobal(combo->rect().center()));
+            QApplication::sendEvent(const_cast<QWidget *>(widget), &hover);
+            const bool whole = QToolTip::text() == combo->currentText();
+            QToolTip::hideText();
+            say(QStringLiteral("layout shortened \"%1\": %2 on hover").arg(combo->currentText(), whole ? QStringLiteral("whole") : QStringLiteral("NOT whole")));
+            return whole ? 0 : lost;
+        }
+        return lost;
+    }
+    if (auto *spin = qobject_cast<const QAbstractSpinBox *>(widget)) {
+        auto *edit = spin->findChild<QLineEdit *>();
+        return edit ? qMax(0, spin->fontMetrics().horizontalAdvance(spin->text()) - edit->width()) : 0;
+    }
+    return 0;
+}
+
+// How many pixels of the field are cut off by a widget around it that is
+// smaller (not by a scroll area, whose content may be larger). macOS controls
+// reach a few pixels beyond their place in a layout, so a tight wrapper cuts them.
+int clipped(const QWidget *widget, const QWidget *page)
+{
+    int most = 0;
+    QRect rect = widget->rect();
+    for (auto *child = widget; child != page && child->parentWidget() && !child->isWindow(); child = child->parentWidget()) {
+        auto *parent = child->parentWidget();
+        rect.moveTopLeft(child->mapToParent(rect.topLeft()));
+        if (qobject_cast<const QAbstractScrollArea *>(parent->parentWidget()))
+            break;
+        const QRect seen = rect & parent->rect();
+        most = qMax(most, qMax(rect.width() - seen.width(), rect.height() - seen.height()));
+    }
+    return most;
+}
+
+// The label of the form row the field is in, to find it by.
+QString rowOf(const QWidget *widget, const QWidget *page)
+{
+    for (auto *child = widget; child && child != page; child = child->parentWidget())
+        if (auto *parent = child->parentWidget())
+            for (auto *form : parent->findChildren<QFormLayout *>())
+                if (auto *label = qobject_cast<QLabel *>(form->labelForField(const_cast<QWidget *>(child))))
+                    return label->text();
+    return {};
+}
+
+// Whether a terminal preview shows its text from the first line on (lines
+// written while it was still small were scrolled away: macOS, 2026-12-24).
+bool startsAtFirstLine(QTermWidget *preview)
+{
+    const int first = preview->historyLinesCount();
+    preview->setSelectionStart(first, 0);
+    preview->setSelectionEnd(first, 30);
+    const auto text = preview->selectedText();
+    preview->setSelectionStart(first, 0);
+    preview->setSelectionEnd(first, 0);
+    return text.contains(QStringLiteral("$ ls"));
+}
+
+// Reports the widget when it is a field with a fault; true for a field.
+bool inspectField(QWidget *widget, const QWidget *page, const QString &name, Totals &totals)
+{
+    if (!widget->isVisible() || !isField(widget)
+        || (isPart(widget, page) && !qobject_cast<QHeaderView *>(widget)))
+        return false;
+    ++totals.fields;
+    // A label may be as narrow as its text (":" between an address and a port).
+    auto *label = qobject_cast<const QLabel *>(widget);
+    const int narrowest = label ? qMin(UsableWidth, label->fontMetrics().horizontalAdvance(label->text())) : UsableWidth;
+    const bool empty = widget->width() < narrowest || widget->height() < UsableHeight;
+    if (auto *preview = qobject_cast<QTermWidget *>(widget); preview && !empty
+        && preview->property("opsremoteWheelField").toBool() && !startsAtFirstLine(preview)) {
+        ++totals.cut;
+        say(QStringLiteral("layout CUT %1: terminal preview without its first lines").arg(name));
+    }
+    const int outside = clipped(widget, page);
+    const int lost = empty ? 0 : qMax(missing(widget), outside);
+    // One pixel is rounding, not a letter.
+    if (!empty && lost <= 1)
+        return true;
+    ++(empty ? totals.empty : totals.cut);
+    const auto row = rowOf(widget, page);
+    say(QStringLiteral("layout %1 %2: %3 \"%4\"%5 %6x%7%8")
+            .arg(empty ? QStringLiteral("EMPTY") : QStringLiteral("CUT"), name,
+                 QString::fromLatin1(widget->metaObject()->className()), textOf(widget).simplified().left(70),
+                 row.isEmpty() ? QString() : QStringLiteral(" (row \"%1\")").arg(row))
+            .arg(widget->width()).arg(widget->height())
+            .arg(outside == lost && lost > 0 ? QStringLiteral(", %1 px cut off by the widget around it").arg(lost)
+                 : lost > 0 ? QStringLiteral(", %1 px do not fit").arg(lost) : QString()));
+    return true;
+}
+
+void inspect(QWidget *page, const QString &name, Totals &totals)
+{
+    ++totals.pages;
+    if (!page->isVisible()) {
+        ++totals.notShown;
+        say(QStringLiteral("layout NOT SHOWN %1").arg(name));
+        return;
+    }
+    int fields = 0;
+    for (auto *widget : page->findChildren<QWidget *>())
+        if (inspectField(widget, page, name, totals))
+            ++fields;
+    say(QStringLiteral("layout page %1: %2 fields").arg(name).arg(fields));
+}
+
+void picture(QWidget *window, const QString &name, Totals &totals)
+{
+    static const QRegularExpression other(QStringLiteral("[^A-Za-z0-9]+"));
+    const QDir folder(qEnvironmentVariable("OPSREMOTE_TEST_LAYOUT_CHECK"));
+    // Two tabs of one window can have the same name (HTTP Request: Headers).
+    const auto base = QString(name).replace(other, QStringLiteral("-"));
+    auto file = base + QStringLiteral(".png");
+    for (int number = 2; folder.exists(file); ++number)
+        file = QStringLiteral("%1-%2.png").arg(base).arg(number);
+    if (window->grab().save(folder.filePath(file)))
+        ++totals.pictures;
+}
+
+// The fields above and below the tabs (a session's name, host, port).
+void inspectAround(QWidget *window, QTabWidget *tabs, const QString &name, Totals &totals)
+{
+    for (auto *widget : window->findChildren<QWidget *>())
+        if (!tabs->isAncestorOf(widget) && widget != tabs)
+            inspectField(widget, window, name, totals);
+}
+
+// Every shown tab of the window's outermost tab rows.
+void inspectTabs(QWidget *window, const QString &name, Totals &totals)
+{
+    bool any = false;
+    for (auto *tabs : window->findChildren<QTabWidget *>()) {
+        if (!tabs->isVisible())
+            continue;
+        any = true;
+        for (int tab = 0; tab < tabs->count(); ++tab) {
+            if (!tabs->isTabVisible(tab))
+                continue;
+            tabs->setCurrentIndex(tab);
+            settle();
+            const auto title = name + QStringLiteral(" / ") + tabs->tabText(tab).replace(QStringLiteral("&&"), QStringLiteral("&"));
+            inspect(tabs->widget(tab), title, totals);
+            if (window != tabs->widget(tab) && tab == 0)
+                inspectAround(window, tabs, name, totals);
+            picture(window, title, totals);
+        }
+    }
+    if (!any) {
+        inspect(window, name, totals);
+        picture(window, name, totals);
+    }
+}
+
+void checkPreferences(MainWindow &window, Totals &totals)
+{
+    window.showPreferences(QStringLiteral("appearance"));
+    settle(300);
+    for (auto *preferences : QApplication::topLevelWidgets()) {
+        if (!preferences->isVisible() || preferences->windowTitle() != QStringLiteral("Preferences"))
+            continue;
+        auto *pages = preferences->findChild<QStackedWidget *>();
+        QListWidget *navigation = nullptr;
+        for (auto *list : preferences->findChildren<QListWidget *>())
+            if (pages && !pages->isAncestorOf(list) && list->count() == pages->count())
+                navigation = list;
+        if (!navigation) {
+            say(QStringLiteral("layout NOT SHOWN Preferences (no page list found)"));
+            ++totals.notShown;
+            return;
+        }
+        for (int row = 0; row < navigation->count(); ++row) {
+            navigation->setCurrentRow(row);
+            settle();
+            inspectTabs(pages->currentWidget(), QStringLiteral("Preferences / ") + navigation->item(row)->text(), totals);
+        }
+        preferences->close();
+        return;
+    }
+    say(QStringLiteral("layout NOT SHOWN Preferences"));
+    ++totals.notShown;
+}
+
+// In the open New Session window.
+void checkSessionWindow(QDialog *dialog, Totals &totals, int &types)
+{
+    for (auto *protocol : dialog->findChildren<QComboBox *>()) {
+        if (protocol->findText(QStringLiteral("XDMCP")) < 0 || protocol->findText(QStringLiteral("SSH")) < 0)
+            continue;
+        types = protocol->count();
+        for (int index = 0; index < types; ++index) {
+            protocol->setCurrentIndex(index);
+            settle(120);
+            inspectTabs(dialog, QStringLiteral("Session / ") + protocol->currentText(), totals);
+        }
+        return;
+    }
+}
+
+QString withoutMnemonic(QString text)
+{
+    text.replace(QStringLiteral("&&"), QStringLiteral("\x01"));
+    text.remove(QLatin1Char('&'));
+    return text.replace(QLatin1Char('\x01'), QLatin1Char('&'));
+}
+
+QList<QWidget *> shownWindows()
+{
+    QList<QWidget *> shown;
+    for (auto *top : QApplication::topLevelWidgets())
+        if (top->isVisible() && (top->windowType() == Qt::Window || top->windowType() == Qt::Dialog
+                                 || top->windowType() == Qt::Sheet || top->windowType() == Qt::Tool))
+            shown.append(top);
+    return shown;
+}
+
+// Runs open() and checks the window it opens, then the windows behind that
+// one's "New…" and "Add…" buttons, and closes them again.
+void checkWindow(const QString &name, const std::function<void()> &open, Totals &totals, int depth = 0)
+{
+    const auto before = shownWindows();
+    bool done = false;
+    // A modal window holds open() until it is closed: look from a timer.
+    QTimer::singleShot(400, qApp, [&] {
+        QWidget *opened = nullptr;
+        for (auto *top : shownWindows())
+            if (!before.contains(top))
+                opened = top;
+        if (!opened) {
+            say(QStringLiteral("layout NOT SHOWN %1").arg(name));
+            ++totals.notShown;
+            done = true;
+            return;
+        }
+        const QPointer<QWidget> guard(opened);
+        inspectTabs(opened, name, totals);
+        static const QRegularExpression opens(QStringLiteral("^(New|Add|Generate|Create)\\b.*…$"));
+        QList<QPointer<QAbstractButton>> buttons;
+        if (depth == 0)
+            for (auto *button : opened->findChildren<QAbstractButton *>())
+                if (button->isVisible() && button->isEnabled() && opens.match(withoutMnemonic(button->text())).hasMatch())
+                    buttons.append(button);
+        for (const auto &button : buttons)
+            if (button)
+                checkWindow(name + QStringLiteral(" / ") + withoutMnemonic(button->text()),
+                            [button] { button->click(); }, totals, depth + 1);
+        // A "+ New…" menu button that fills the window itself (tunnels): the
+        // window again after each of its entries.
+        for (const QPointer<QToolButton> button : depth == 0 ? opened->findChildren<QToolButton *>() : QList<QToolButton *>()) {
+            if (!button || !button->isVisible() || !button->menu() || !button->text().startsWith(QStringLiteral("+ New")))
+                continue;
+            for (const QPointer<QAction> action : button->menu()->actions()) {
+                if (!action || !action->isEnabled() || action->isSeparator() || !guard)
+                    continue;
+                const auto entry = withoutMnemonic(action->text());
+                action->trigger();
+                settle(150);
+                inspectTabs(guard, name + QStringLiteral(" / ") + entry, totals);
+            }
+        }
+        if (auto *dialog = qobject_cast<QDialog *>(guard.data()))
+            dialog->reject();
+        else if (guard)
+            guard->close();
+        done = true;
+    });
+    open();
+    while (!done)
+        settle(50);
+    settle();
+}
+
+// Inactive texts and the hints of empty fields must differ from normal text
+// (they did not in Light, Dark and Custom, 2026-12-24).
+void checkColours()
+{
+    const auto palette = QApplication::palette();
+    for (const auto &[role, name] : {std::pair{QPalette::Text, "field text"}, {QPalette::WindowText, "label"},
+                                     {QPalette::ButtonText, "button text"}})
+        if (palette.color(QPalette::Disabled, role) == palette.color(QPalette::Active, role))
+            say(QStringLiteral("layout COLOUR inactive %1 looks active").arg(QLatin1String(name)));
+    if (palette.color(QPalette::Active, QPalette::PlaceholderText) == palette.color(QPalette::Active, QPalette::Text))
+        say(QStringLiteral("layout COLOUR hints look like typed text"));
+    // macOS, dark: panels in mid grey under white text (2026-12-24).
+    // As seen: Windows' colour is white, 6 % opaque.
+    const auto base = palette.color(QPalette::Base), over = palette.color(QPalette::AlternateBase);
+    const auto seen = [&over](int below, int above) { return qRound(below + (above - below) * over.alphaF()); };
+    const QColor panel(seen(base.red(), over.red()), seen(base.green(), over.green()), seen(base.blue(), over.blue()));
+    if (qEnvironmentVariableIsSet("OPSREMOTE_TEST_LAYOUT_ROOM"))
+        say(QStringLiteral("layout panel: base %1, alternate %2, seen %3")
+                .arg(base.name(QColor::HexArgb), over.name(QColor::HexArgb), panel.name()));
+    if (qAbs(panel.lightness() - base.lightness()) > 60)
+        say(QStringLiteral("layout COLOUR panels and alternate rows stand out too much"));
+}
+
+// The main window with its panes, then every window the menus open ("…").
+void checkOtherWindows(MainWindow &window, Totals &totals)
+{
+    // Some menu entries need an open tab.
+    window.openLocalTerminal();
+    settle(600);
+    inspectTabs(&window, QStringLiteral("Main window"), totals);
+    if (auto *tree = window.findChild<QTreeWidget *>(); tree && tree->topLevelItemCount() > 0)
+        tree->setCurrentItem(tree->topLevelItem(0));
+    // Checked on their own, or only a file chooser.
+    static const QRegularExpression other(
+        QStringLiteral("^(New Session|Edit|Preferences|Appearance|Import|Export|Play Recording|OpenSSH Config|"
+                       "MobaXterm|mRemoteNG|Remmina)\\b"));
+    QStringList names;
+    for (auto *menu : window.menuBar()->findChildren<QMenu *>()) {
+        emit menu->aboutToShow();
+        for (const QPointer<QAction> action : menu->actions()) {
+            const auto name = action ? withoutMnemonic(action->text()) : QString();
+            if ((!name.endsWith(QStringLiteral("…")) && !name.startsWith(QStringLiteral("About")))
+                || other.match(name).hasMatch() || names.contains(name))
+                continue;
+            names.append(name);
+            if (action->isEnabled())
+                checkWindow(QStringLiteral("Window / ") + name, [action] { action->trigger(); }, totals);
+            else
+                say(QStringLiteral("layout SKIPPED %1 (not available here)").arg(name));
+        }
+    }
+}
+
+// OPSREMOTE_TEST_LAYOUT_CONNECTED=milliseconds: the windows of a connection
+// opened by OPSREMOTE_TEST_OPEN: every question it asks on the way, then the
+// main window with its panes and Connection Info after that time.
+void checkConnected(MainWindow &window, int milliseconds)
+{
+    const auto name = QStringLiteral("Connected / ")
+                      + qEnvironmentVariable("OPSREMOTE_TEST_OPEN").section(QStringLiteral("://"), 0, 0);
+    auto totals = std::make_shared<Totals>();
+    auto seen = std::make_shared<QList<QPointer<QWidget>>>();
+    // Quicker than the hook that answers the questions (300 ms).
+    auto *questions = new QTimer(&window);
+    questions->setInterval(50);
+    QObject::connect(questions, &QTimer::timeout, &window, [&window, name, totals, seen] {
+        for (auto *top : shownWindows()) {
+            if (top == &window || seen->contains(top))
+                continue;
+            seen->append(top);
+            const auto title = QStringLiteral("%1 / question %2").arg(name).arg(seen->size());
+            inspect(top, title, *totals);
+            picture(top, title, *totals);
+        }
+    });
+    questions->start();
+    QTimer::singleShot(milliseconds, &window, [&window, name, totals, seen, questions] {
+        questions->stop();
+        const bool connected = window.connectionInfoOf(nullptr).isKnown();
+        inspectTabs(&window, name, *totals);
+        if (connected)
+            checkWindow(name + QStringLiteral(" / Connection Info"), [&window] { window.showConnectionInfo(nullptr); }, *totals, 1);
+        say(QStringLiteral("layout %1: %2 pages, %3 questions, %4 fields, %5 pictures: %6 empty, %7 cut, %8 not shown")
+                .arg(connected ? QStringLiteral("connected") : QStringLiteral("NOT SHOWN connection"))
+                .arg(totals->pages).arg(seen->size()).arg(totals->fields).arg(totals->pictures)
+                .arg(totals->empty).arg(totals->cut).arg(totals->notShown));
+        QCoreApplication::exit(0);
+    });
+}
+
+} // namespace
+
+QStyle *withTestFormRule(QStyle *style)
+{
+    return qEnvironmentVariable("OPSREMOTE_TEST_FORM_RULE") == QStringLiteral("mac") ? new MacFormRule(style) : style;
+}
+
+void startLayoutCheck(MainWindow &window)
+{
+    const auto folder = qEnvironmentVariable("OPSREMOTE_TEST_LAYOUT_CHECK");
+    if (folder.isEmpty())
+        return;
+    if (const int after = qEnvironmentVariableIntValue("OPSREMOTE_TEST_LAYOUT_CONNECTED"); after > 0) {
+        QDir().mkpath(folder);
+        checkConnected(window, after);
+        return;
+    }
+    QTimer::singleShot(500, &window, [&window, folder] {
+        QDir().mkpath(folder);
+        checkColours();
+        Totals preferences;
+        checkPreferences(window, preferences);
+        Totals sessions;
+        int types = 0;
+        QTimer::singleShot(400, &window, [&sessions, &types] {
+            if (auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget())) {
+                checkSessionWindow(dialog, sessions, types);
+                dialog->reject();
+            }
+        });
+        QMetaObject::invokeMethod(&window, "createSession");
+        Totals others;
+        checkOtherWindows(window, others);
+        say(QStringLiteral("layout windows: %1 pages of the main window and the windows of the menus, %2 fields, "
+                           "%3 pictures: %4 empty, %5 cut, %6 not shown")
+                .arg(others.pages).arg(others.fields).arg(others.pictures)
+                .arg(others.empty).arg(others.cut).arg(others.notShown));
+        say(QStringLiteral("layout done: %1 of %2 Preferences pages, %3 session types with %4 tabs, %5 fields, "
+                           "%6 pictures: %7 empty, %8 cut, %9 not shown")
+                .arg(preferences.pages - preferences.notShown).arg(preferences.pages).arg(types)
+                .arg(sessions.pages).arg(preferences.fields + sessions.fields)
+                .arg(preferences.pictures + sessions.pictures).arg(preferences.empty + sessions.empty)
+                .arg(preferences.cut + sessions.cut).arg(preferences.notShown + sessions.notShown));
+        // Not window.close(): with the terminal open it asks before exiting.
+        QCoreApplication::exit(0);
+    });
+}

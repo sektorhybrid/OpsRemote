@@ -106,6 +106,8 @@ struct MouseClipboardPreferences
     bool confirmMultilinePaste = true;
     // That window (and the Commands tab's) opens with its text editable.
     bool editMultilinePaste = false;
+    // Several lines go as if typed, not as one block (bracketed paste).
+    bool pasteLineByLine = false;
     bool trimPastedNewlines = false;
     // Links in terminal output: "ctrl-click" (Ctrl+click or the right-click
     // menu opens them), "menu" (only the menu), "off" (not recognised). A
@@ -262,7 +264,10 @@ struct SessionListPreferences
     // column after the name), or "off".
     QString folderSummary = QStringLiteral("name");
     bool showSearch = true; // the search box above the list
-    bool fitPanel = true; // the side panel widens to fit the list
+    // The side panel's width: "manual" (dragged), "open" (follows the rows
+    // of open folders), or "all" (closed folders' rows too, so opening one
+    // does not change it).
+    QString panelWidth = QStringLiteral("open");
     int indentation = 12; // pixels per folder level
     int folderGap = 4; // pixels between a folder's arrow and its icon
     // Folders when OpsRemote starts: "remember" (as they were when it was

@@ -31,6 +31,7 @@
 #include "xdmcp.h"
 #include "terminalappearance.h"
 
+#include <cstdio>
 #include <QApplication>
 #include <QColorDialog>
 #include <QFileDialog>
@@ -1630,7 +1631,8 @@ void PreferencesWindow::buildStartupPage()
 }
 
 // Workspace → Mouse and clipboard: selecting, copying and pasting, the same
-// in terminals and text fields, on every system (clipboard.h).
+// in terminals, on every system (clipboard.h); other fields behave as the
+// system does.
 void PreferencesWindow::buildMouseClipboardPage()
 {
     auto *mainWindow = m_mainWindow;
@@ -1654,11 +1656,16 @@ void PreferencesWindow::buildMouseClipboardPage()
     const auto current = mainWindow->mouseClipboardPreferences();
 
     auto *copying = page->addCard(QStringLiteral("Selecting & copying"));
+    // Faded, like the explanations under every setting.
+    copying->addWideRow(secondaryLabel(QStringLiteral(
+        "These settings are for terminals. Every other field of OpsRemote (the Files path, the "
+        "session window, Preferences, search boxes) selects, copies and pastes as on any other "
+        "program of this system."), nullptr), QStringLiteral("text fields clipboard system"));
     auto *doubleClick = choiceBox({{QStringLiteral("word-characters"), QStringLiteral("Words with these characters too")},
                                    {QStringLiteral("letters"), QStringLiteral("Letters and digits only")}},
                                   current.doubleClick);
     copying->addRow(QStringLiteral("Double-click selects"),
-                    QStringLiteral("In terminals and text fields. With the characters below, paths, "
+                    QStringLiteral("In terminals. With the characters below, paths, "
                                    "web addresses and user@host are one word."),
                     doubleClick, QStringLiteral("double click word selection"));
     connectChoice(doubleClick, &MouseClipboardPreferences::doubleClick);
@@ -1676,8 +1683,8 @@ void PreferencesWindow::buildMouseClipboardPage()
     });
     auto *copyOnSelect = toggle(current.copyOnSelect);
     copying->addRow(QStringLiteral("Copy on select"),
-                    QStringLiteral("Selected text also goes to the clipboard when you finish selecting, "
-                                   "like PuTTY. Not from password fields."),
+                    QStringLiteral("Text selected in a terminal also goes to the clipboard when you "
+                                   "finish selecting, like PuTTY."),
                     copyOnSelect, QStringLiteral("clipboard selection putty"));
     connectToggle(copyOnSelect, &MouseClipboardPreferences::copyOnSelect);
 
@@ -1688,7 +1695,7 @@ void PreferencesWindow::buildMouseClipboardPage()
                             current.paste);
     pasting->addRow(QStringLiteral("Paste"),
                     QStringLiteral("What every paste gives (middle-click, right-click, Ctrl+Shift+V, the "
-                                   "menu), in terminals and text fields. The newest: your last selection "
+                                   "menu), in terminals. The newest: your last selection "
                                    "in OpsRemote or your last copy in any program, whichever came last. "
                                    "System standard: on Linux middle-click pastes the selection, the rest "
                                    "the clipboard."),
@@ -1713,7 +1720,7 @@ void PreferencesWindow::buildMouseClipboardPage()
                                   {QStringLiteral("none"), QStringLiteral("Nothing")}},
                                  current.rightClick);
     buttons->addRow(QStringLiteral("Right-click"),
-                    QStringLiteral("In terminals and text fields. Shift+right-click does the other: the "
+                    QStringLiteral("In terminals. Shift+right-click does the other: the "
                                    "menu, or with the menu set, a paste."),
                     rightClick, QStringLiteral("context menu mouse button putty mobaxterm"));
     connectChoice(rightClick, &MouseClipboardPreferences::rightClick);
@@ -1722,7 +1729,7 @@ void PreferencesWindow::buildMouseClipboardPage()
                                    {QStringLiteral("none"), QStringLiteral("Nothing")}},
                                   current.middleClick);
     buttons->addRow(QStringLiteral("Middle-click"),
-                    QStringLiteral("In terminals and text fields. Programs that use the mouse (vim, mc) "
+                    QStringLiteral("In terminals. Programs that use the mouse (vim, mc) "
                                    "still get the click unless Shift is held."),
                     middleClick, QStringLiteral("middle mouse button wheel paste"));
     connectChoice(middleClick, &MouseClipboardPreferences::middleClick);
@@ -1759,6 +1766,16 @@ void PreferencesWindow::buildMouseClipboardPage()
     // Editing happens in the asking window: only while it asks.
     editPaste->setEnabled(current.confirmMultilinePaste);
     connect(confirmPaste, &QCheckBox::toggled, editPaste, &QWidget::setEnabled);
+    auto *lineByLine = toggle(current.pasteLineByLine);
+    lines->addRow(QStringLiteral("Send line by line"),
+                  QStringLiteral("Off: a paste goes as one block and waits for Enter, where the shell "
+                                 "supports it. On: each line runs as it arrives, as if typed. That avoids "
+                                 "the garbled last line of long pastes on servers such as RHEL 9 and 10, "
+                                 "but tabs are lost, and a command that asks something takes the next "
+                                 "lines as its answer. The window that asks offers it for each paste, and "
+                                 "saved sessions can turn it on or off for themselves."),
+                  lineByLine, QStringLiteral("bracketed paste block multiline script heredoc eof squeezed"));
+    connectToggle(lineByLine, &MouseClipboardPreferences::pasteLineByLine);
     auto *trim = toggle(current.trimPastedNewlines);
     lines->addRow(QStringLiteral("Remove trailing newlines when pasting"),
                   QStringLiteral("A pasted command waits for Enter instead of running."), trim,
@@ -2554,7 +2571,8 @@ void PreferencesWindow::buildKerberosPage()
     // klist runs in the background, so a slow KDC never stalls the window.
     const auto refresh = [this, status, getTicket] {
         getTicket->setEnabled(!kinitProgram().isEmpty() && kerberosProblem().isEmpty());
-        if (!kerberosProblem().isEmpty()) {
+        // OPSREMOTE_TEST_KLIST=1: runs klist also where Kerberos is not built in.
+        if (!kerberosProblem().isEmpty() && !qEnvironmentVariableIsSet("OPSREMOTE_TEST_KLIST")) {
             status->setText(kerberosProblem());
             return;
         }
@@ -2568,14 +2586,21 @@ void PreferencesWindow::buildKerberosPage()
         status->setText(QStringLiteral("Checking…"));
         auto *process = new QProcess(this);
         process->setProcessChannelMode(QProcess::MergedChannels);
-        connect(process, &QProcess::finished, this, [process, status](int exitCode) {
+        // Tied to the label, not the window: closing OpsRemote while klist runs
+        // destroys the label first, and then the process still reports its end.
+        connect(process, &QProcess::finished, status, [process, status](int exitCode) {
             status->setText(kerberosTicketSummary(process->readAll(), exitCode));
             process->deleteLater();
         });
-        connect(process, &QProcess::errorOccurred, this, [process, status] {
+        connect(process, &QProcess::errorOccurred, status, [process, status] {
             status->setText(QStringLiteral("Could not run klist: %1").arg(process->errorString()));
             process->deleteLater();
         });
+        if (qEnvironmentVariableIsSet("OPSREMOTE_TEST_KLIST"))
+            connect(process, &QProcess::started, status, [] {
+                std::printf("test: klist started\n");
+                std::fflush(stdout);
+            });
         QTimer::singleShot(5000, process, [process] { process->kill(); });
         process->start(klist, {});
     };
@@ -3706,64 +3731,77 @@ void PreferencesWindow::buildSessionListPage()
                                      setSessionListPreferences);
     const auto current = m_mainWindow->sessionListPreferences();
 
-    auto *folders = page->addCard(QStringLiteral("Pinned & recent"));
-    auto *pinned = toggle(current.showPinned);
-    folders->addRow(QStringLiteral("Show Pinned"),
-                    QStringLiteral("Sessions pinned with right-click → Pin, at the top of the list."),
-                    pinned, QStringLiteral("favourites favorites star"));
-    bindToggle(this, pinned, update, &SessionListPreferences::showPinned);
-    auto *recent = toggle(current.showRecent);
-    folders->addRow(QStringLiteral("Show Recent"),
-                    QStringLiteral("The sessions opened last, below Pinned."), recent,
-                    QStringLiteral("history last used"));
-    bindToggle(this, recent, update, &SessionListPreferences::showRecent);
-    auto *recentCount = spinBox(1, 20, current.recentCount, QString());
-    folders->addRow(QStringLiteral("Recent sessions"), QString(), recentCount,
-                    QStringLiteral("history count"));
-    bindSpin(this, recentCount, update, &SessionListPreferences::recentCount);
-    auto *tree = page->addCard(QStringLiteral("Folders"));
-    auto *indentation = spinBox(4, 40, current.indentation, QStringLiteral(" px"));
-    tree->addRow(QStringLiteral("Indent per folder level"),
-                    QStringLiteral("How far the sessions and folders inside a folder move right."),
-                    indentation, QStringLiteral("indentation indent nesting width"));
-    bindSpin(this, indentation, update, &SessionListPreferences::indentation);
-    auto *folderGap = spinBox(0, 30, current.folderGap, QStringLiteral(" px"));
-    tree->addRow(QStringLiteral("Space after a folder's arrow"),
-                    QStringLiteral("Between a folder's open/close arrow and its icon; sessions have "
-                                   "their status dot there. Styles draw the arrow differently, so "
-                                   "set it to what looks even."),
-                    folderGap, QStringLiteral("gap spacing arrow icon align"));
-    bindSpin(this, folderGap, update, &SessionListPreferences::folderGap);
-    auto *foldersAtStart = choiceBox({{QStringLiteral("remember"), QStringLiteral("As they were when closed")},
-                                      {QStringLiteral("expanded"), QStringLiteral("All expanded")},
-                                      {QStringLiteral("collapsed"), QStringLiteral("All collapsed")}},
-                                     current.foldersAtStart);
-    tree->addRow(QStringLiteral("Folders at startup"),
-                    QStringLiteral("Which folders are open when OpsRemote starts. As they were: "
-                                   "folders it has no record of start collapsed. Pinned and Recent "
-                                   "keep their own state."),
-                    foldersAtStart, QStringLiteral("expand collapse open closed remember tree"));
-    bindChoice(this, foldersAtStart, update, &SessionListPreferences::foldersAtStart);
-
-    auto *windows = page->addCard(QStringLiteral("Session settings windows"));
-    auto *revert = toggle(current.showRevertButtons);
-    windows->addRow(QStringLiteral("Show a button to go back to the inherited value"),
-                    QStringLiteral("In a session's or folder's settings, a setting you changed gets "
-                                   "a small ↺ button that returns it to the value from the "
-                                   "Preferences or the folder. For windows opened from now on."),
-                    revert, QStringLiteral("revert reset inherited default button session"));
-    bindToggle(this, revert, update, &SessionListPreferences::showRevertButtons);
-
-    auto *search = page->addCard(QStringLiteral("Search"));
+    auto *general = page->addCard(QStringLiteral("General"));
     auto *showSearch = toggle(current.showSearch);
-    search->addRow(QStringLiteral("Show the search box"),
+    general->addRow(QStringLiteral("Show the search box"),
                    QStringLiteral("Above the list. Type parts of a name, host, user, protocol, or "
                                   "folder; every word must match. Down goes to the results, Enter "
                                   "opens the first one, Esc clears. Sessions → Search Sessions "
                                   "(Ctrl+Shift+S) jumps to it even when it is hidden."),
                    showSearch, QStringLiteral("filter find search box"));
     bindToggle(this, showSearch, update, &SessionListPreferences::showSearch);
+    auto *foldersAtStart = choiceBox({{QStringLiteral("remember"), QStringLiteral("As they were when closed")},
+                                      {QStringLiteral("expanded"), QStringLiteral("All expanded")},
+                                      {QStringLiteral("collapsed"), QStringLiteral("All collapsed")}},
+                                     current.foldersAtStart);
+    general->addRow(QStringLiteral("Folders at startup"),
+                    QStringLiteral("Which folders are open when OpsRemote starts. As they were: "
+                                   "folders it has no record of start collapsed. Pinned and Recent "
+                                   "keep their own state."),
+                    foldersAtStart, QStringLiteral("expand collapse open closed remember tree"));
+    bindChoice(this, foldersAtStart, update, &SessionListPreferences::foldersAtStart);
+    auto *pinned = toggle(current.showPinned);
+    general->addRow(QStringLiteral("Show Pinned"),
+                    QStringLiteral("Sessions pinned with right-click → Pin, at the top of the list."),
+                    pinned, QStringLiteral("favourites favorites star"));
+    bindToggle(this, pinned, update, &SessionListPreferences::showPinned);
+    auto *recent = toggle(current.showRecent);
+    general->addRow(QStringLiteral("Show Recent"),
+                    QStringLiteral("The sessions opened last, below Pinned."), recent,
+                    QStringLiteral("history last used"));
+    bindToggle(this, recent, update, &SessionListPreferences::showRecent);
+    auto *recentCount = spinBox(1, 20, current.recentCount, QString());
+    general->addRow(QStringLiteral("Recent sessions"), QString(), recentCount,
+                    QStringLiteral("history count"));
+    bindSpin(this, recentCount, update, &SessionListPreferences::recentCount);
+    auto *check = toggle(current.checkStatus);
+    general->addRow(QStringLiteral("Run background host checks"),
+                   QStringLiteral("Off pauses all optional host and serial-port availability "
+                                  "checks immediately. On: a filled dot means the host answers "
+                                  "on its port; an empty one means it does not. Only knocks on "
+                                  "the port; never logs on. Sessions not checked (through a jump host "
+                                  "or proxy) show an empty grey circle; with checks off, no dots show."),
+                   check, QStringLiteral("reachable online ping up down status"));
+    bindToggle(this, check, update, &SessionListPreferences::checkStatus);
+    auto *every = spinBox(10, 3600, current.checkSeconds, QStringLiteral(" s"));
+    general->addRow(QStringLiteral("Check every"), QString(), every, QStringLiteral("interval"));
+    bindSpin(this, every, update, &SessionListPreferences::checkSeconds);
+    every->setEnabled(check->isChecked());
+    connect(check, &QCheckBox::toggled, every, &QWidget::setEnabled);
 
+    // How the rows of the list look, folders and sessions alike.
+    auto *tree = page->addCard(QStringLiteral("Sessions and folders"));
+    auto *indentation = spinBox(4, 40, current.indentation, QStringLiteral(" px"));
+    tree->addRow(QStringLiteral("Indent per level"),
+                    QStringLiteral("How far everything inside a folder, sessions and folders, moves right."),
+                    indentation, QStringLiteral("indentation indent nesting width"));
+    bindSpin(this, indentation, update, &SessionListPreferences::indentation);
+    auto *folderGap = spinBox(0, 30, current.folderGap, QStringLiteral(" px"));
+    tree->addRow(QStringLiteral("Space before the icons"),
+                    QStringLiteral("Between a folder's arrow or a session's status dot and its icon."),
+                    folderGap, QStringLiteral("gap spacing arrow icon align"));
+    bindSpin(this, folderGap, update, &SessionListPreferences::folderGap);
+    auto *panelWidth = choiceBox({{QStringLiteral("manual"), QStringLiteral("Set by hand")},
+                                  {QStringLiteral("open"), QStringLiteral("Fit open folders")},
+                                  {QStringLiteral("all"), QStringLiteral("Fit all folders")}},
+                                 current.panelWidth);
+    tree->addRow(QStringLiteral("Panel width"),
+                    QStringLiteral("Set by hand: drag the panel's edge. Fit open folders: as wide as "
+                                   "the rows you see; it changes when you open or close a folder. Fit "
+                                   "all folders: wide enough for closed folders too; it stays the "
+                                   "same when you open or close one."),
+                    panelWidth, QStringLiteral("always fit the panel to the list width resize auto size"));
+    bindChoice(this, panelWidth, update, &SessionListPreferences::panelWidth);
     auto *columns = page->addCard(QStringLiteral("Columns"));
     auto *host = toggle(current.showHost);
     columns->addRow(QStringLiteral("Host"),
@@ -3783,29 +3821,15 @@ void PreferencesWindow::buildSessionListPage()
                                    "column it lines up with the column after the name."),
                     summary, QStringLiteral("count reachable folder"));
     bindChoice(this, summary, update, &SessionListPreferences::folderSummary);
-    auto *fit = toggle(current.fitPanel);
-    columns->addRow(QStringLiteral("Always fit the panel to the list"),
-                    QStringLiteral("The side panel grows and shrinks by itself with the names, "
-                                   "columns, and open folders, so it never needs resizing by "
-                                   "hand. Off: drag its edge."),
-                    fit, QStringLiteral("width resize auto size"));
-    bindToggle(this, fit, update, &SessionListPreferences::fitPanel);
 
-    auto *status = page->addCard(QStringLiteral("Status"));
-    auto *check = toggle(current.checkStatus);
-    status->addRow(QStringLiteral("Run background host checks"),
-                   QStringLiteral("Off pauses all optional host and serial-port availability "
-                                  "checks immediately. On: a filled dot means the host answers "
-                                  "on its port; an empty one means it does not. Only knocks on "
-                                  "the port; never logs on. Sessions not checked (through a jump host "
-                                  "or proxy, or with checks off) show an empty grey circle."),
-                   check, QStringLiteral("reachable online ping up down status"));
-    bindToggle(this, check, update, &SessionListPreferences::checkStatus);
-    auto *every = spinBox(10, 3600, current.checkSeconds, QStringLiteral(" s"));
-    status->addRow(QStringLiteral("Check every"), QString(), every, QStringLiteral("interval"));
-    bindSpin(this, every, update, &SessionListPreferences::checkSeconds);
-    every->setEnabled(check->isChecked());
-    connect(check, &QCheckBox::toggled, every, &QWidget::setEnabled);
+    auto *windows = page->addCard(QStringLiteral("Session settings windows"));
+    auto *revert = toggle(current.showRevertButtons);
+    windows->addRow(QStringLiteral("Show a button to go back to the inherited value"),
+                    QStringLiteral("In a session's or folder's settings, a setting you changed gets "
+                                   "a small ↺ button that returns it to the value from the "
+                                   "Preferences or the folder. For windows opened from now on."),
+                    revert, QStringLiteral("revert reset inherited default button session"));
+    bindToggle(this, revert, update, &SessionListPreferences::showRevertButtons);
 }
 
 void PreferencesWindow::buildPresentationPage()
@@ -3861,7 +3885,7 @@ void PreferencesWindow::buildDataPage()
     };
     addFolderRow(QStringLiteral("Settings"),
                  QStringLiteral("Sessions, preferences, the encrypted vault, and trusted host keys. "
-                                "Shared by the Linux and Windows programs."),
+                                "Shared by the Linux, Windows and macOS (Intel) programs."),
                  portableFilePath(QStringLiteral("settings")), QStringLiteral("portable usb folder"));
     addFolderRow(QStringLiteral("Backups"), QStringLiteral("Copies of the settings folder."),
                  backupsFolder(), QStringLiteral("restore"));
@@ -3980,8 +4004,8 @@ void PreferencesWindow::buildAboutPage()
     identityTexts->addWidget(new QLabel(
         QStringLiteral("Version %1").arg(QStringLiteral(OPSREMOTE_VERSION)), identity));
     identityTexts->addWidget(
-        secondaryLabel(QStringLiteral("A portable terminal and remote-access workspace for Linux "
-                                      "and Windows. © 2026 Thanos Athanasopoulos."),
+        secondaryLabel(QStringLiteral("A portable terminal and remote-access workspace for Linux, "
+                                      "Windows and macOS (Intel). © 2026 Thanos Athanasopoulos."),
                        identity));
     identityLayout->addLayout(identityTexts, 1);
     product->addWideRow(identity, QStringLiteral("opsremote version author creator copyright"));

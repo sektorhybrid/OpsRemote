@@ -7,26 +7,27 @@
 # newest line that builds with Xcode 15 / the Command Line Tools (macOS 14
 # SDK) and runs on macOS 12+; Qt 6.11 (the Windows package's) needs Xcode 16
 # and macOS 14.4. The 2026 security fixes Qt 6.8.5 lacks come from
-# packaging/qt-linux/patches (packaging/qt-macos/patches: backports of them). Homebrew's Qt
-# builds every module from source on Intel Macs, and the .app needs a Qt of
-# its own anyway. No ICU: Qt's own text code, as the bundle carries no ICU.
+# packaging/qt-linux/patches (packaging/qt-macos/patches: backports of them). The .app needs a Qt
+# of its own. No ICU: Qt's own text code, as the bundle carries no ICU.
 # Plain libraries, not frameworks: a framework is held together by symlinks,
 # which FAT32 and exFAT USB sticks cannot store and Windows does not unpack,
 # and the .app travels in the package shared with Windows and Linux.
-# Run on the Mac; needs Homebrew's cmake, ninja, pkgconf.
+# Run on the Mac, with build-tools-macos.sh's tools in the PATH.
 set -euo pipefail
 
 PROJECT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
 # shellcheck source=lib/errors.sh
 source "${PROJECT_DIR}/scripts/internal/lib/errors.sh"
+# shellcheck source=lib/macos-target.sh
+source "${PROJECT_DIR}/scripts/internal/lib/macos-target.sh"
 PREFIX="${1:-${HOME}/opsremote-qt}"
 QT_VERSION=6.8.5
 # Part of the built-module markers: a prefix built another way is rebuilt.
 # TLS through Apple's SecureTransport (decision of 2026-11-28), OpenSSL off:
-# otherwise Qt picks up Homebrew's OpenSSL for its optional plugin and names
-# its versioned folder, which a "brew upgrade" removes (2026-12-08). The new
-# kind rebuilds a Qt built the old way once.
-BUILD_KIND=dylib-securetransport
+# otherwise Qt picks up any OpenSSL it finds on the Mac for its optional
+# plugin (2026-12-08). For the oldest macOS we support: before 2026-12-25
+# only qtbase was. A new kind rebuilds a Qt built the old way once.
+BUILD_KIND="dylib-securetransport-macos${MACOSX_DEPLOYMENT_TARGET}"
 # SHA-256 of the archives, pinned when checked against Qt's md5sums.txt
 # (Qt publishes no SHA-256 for its delayed open-source LTS releases).
 MODULES=(

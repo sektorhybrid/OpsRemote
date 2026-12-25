@@ -1,4 +1,4 @@
-settings_version: 6
+settings_version: 8
 ui:
   style: system
   color_theme: system
@@ -63,6 +63,7 @@ mouse_clipboard:
   wheel_on_fields: focused
   confirm_multiline_paste: true
   edit_multiline_paste: false
+  paste_line_by_line: false
   trim_pasted_newlines: false
   links: ctrl-click
 ssh:
@@ -142,7 +143,7 @@ session_list:
   check_seconds: 60
   folder_summary: name
   show_search: true
-  fit_panel: true
+  panel_width: open
   indentation: 12
   folder_gap: 4
   folders_at_start: remember

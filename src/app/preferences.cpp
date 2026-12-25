@@ -6,6 +6,7 @@
 #include "reconnect.h"
 #include "settingsmigrations.h"
 #include "appdirs.h"
+#include "yamlfile.h"
 
 #include <QCoreApplication>
 #include <QDateTime>
@@ -59,7 +60,7 @@ const YAML::Node &cachedDocument(SettingsCache &cache)
     const qint64 size = info.exists() ? info.size() : -1;
     if (!cache.loaded || modified != cache.modified || size != cache.size) {
         try {
-            cache.document = info.exists() ? YAML::LoadFile(info.filePath().toStdString()) : YAML::Node();
+            cache.document = info.exists() ? loadYamlFile(info.filePath()) : YAML::Node();
         } catch (const YAML::Exception &) {
             cache.document = YAML::Node();
         }
@@ -111,10 +112,17 @@ void saveSection(const char *section, const YAML::Node &node)
         return;
     const SettingsFileLock lock(path); // from reading to writing
     YAML::Node settings;
-    try {
-        settings = YAML::LoadFile(path.toStdString());
-    } catch (const YAML::Exception &) {
-        // Start a fresh settings document if it does not exist or is invalid.
+    if (QFile::exists(path)) {
+        bool usable = false;
+        try {
+            settings = loadYamlFile(path);
+            usable = settings.IsMap() || settings.IsNull();
+        } catch (const YAML::Exception &) {
+        }
+        // Not usable: only this section would be left of it. A new document
+        // is started once a copy of the old one is kept.
+        if (!usable && !mayReplaceYaml(path, true))
+            return;
     }
     // A new file is in the current shape (see settingsmigrations.h); an
     // existing one gets its version only from migrateSettings().
@@ -445,7 +453,8 @@ SessionListPreferences loadSessionListPreferences()
     readChoice(node, "folder_summary", value.folderSummary,
                {QStringLiteral("name"), QStringLiteral("column"), QStringLiteral("off")});
     read(node, "show_search", value.showSearch);
-    read(node, "fit_panel", value.fitPanel);
+    readChoice(node, "panel_width", value.panelWidth,
+               {QStringLiteral("manual"), QStringLiteral("open"), QStringLiteral("all")});
     read(node, "indentation", value.indentation);
     value.indentation = qBound(4, value.indentation, 40);
     read(node, "folder_gap", value.folderGap);
@@ -468,7 +477,7 @@ void saveSessionListPreferences(const SessionListPreferences &value)
     node["check_seconds"] = value.checkSeconds;
     node["folder_summary"] = value.folderSummary.toStdString();
     node["show_search"] = value.showSearch;
-    node["fit_panel"] = value.fitPanel;
+    node["panel_width"] = value.panelWidth.toStdString();
     node["indentation"] = value.indentation;
     node["folder_gap"] = value.folderGap;
     node["folders_at_start"] = value.foldersAtStart.toStdString();
@@ -839,7 +848,7 @@ bool waylandActivationBeforeStart()
     bool value = StartupPreferences().waylandActivation;
     try {
         const auto path = QDir(portableHomeBeforeStart()).filePath(QStringLiteral("settings/settings.yaml"));
-        if (const auto node = YAML::LoadFile(path.toStdString())["startup"]; node && node.IsMap())
+        if (const auto node = loadYamlFile(path)["startup"]; node && node.IsMap())
             read(node, "wayland_activation", value);
     } catch (const YAML::Exception &) {
         // Missing or invalid settings use the default.
@@ -893,6 +902,7 @@ MouseClipboardPreferences loadMouseClipboardPreferences()
                {QStringLiteral("focused"), QStringLiteral("always"), QStringLiteral("never")});
     read(node, "confirm_multiline_paste", value.confirmMultilinePaste);
     read(node, "edit_multiline_paste", value.editMultilinePaste);
+    read(node, "paste_line_by_line", value.pasteLineByLine);
     read(node, "trim_pasted_newlines", value.trimPastedNewlines);
     readChoice(node, "links", value.links,
                {QStringLiteral("ctrl-click"), QStringLiteral("menu"), QStringLiteral("off")});
@@ -913,6 +923,7 @@ void saveMouseClipboardPreferences(const MouseClipboardPreferences &value)
     node["wheel_on_fields"] = value.wheelOnFields.toStdString();
     node["confirm_multiline_paste"] = value.confirmMultilinePaste;
     node["edit_multiline_paste"] = value.editMultilinePaste;
+    node["paste_line_by_line"] = value.pasteLineByLine;
     node["trim_pasted_newlines"] = value.trimPastedNewlines;
     node["links"] = value.links.toStdString();
     saveSection("mouse_clipboard", node);

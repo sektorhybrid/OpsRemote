@@ -30,7 +30,8 @@
 static wchar_t here[MAX_PATH]; // with a trailing backslash
 
 // Every message says this: what is wrong never touches the user's data.
-#define SAFE L"Your sessions and settings are unaffected by this."
+#define SAFE L"Your settings, sessions and saved passwords are not affected: they are kept in the " \
+             L"\"settings\" folder, which is not changed."
 
 // The package itself lacks what the program is unpacked from: only getting
 // it again helps (the runtime copy is rebuilt by the launcher on its own).
@@ -46,10 +47,65 @@ static wchar_t here[MAX_PATH]; // with a trailing backslash
     L"Some of OpsRemote's own files are missing or damaged: %ls.\n\n"                        \
     L"OpsRemote unpacks its program from these files whenever it needs to, so without them "   \
     L"it cannot. This happens when a download was cut short or only part of the archive was "  \
-    L"extracted.\n\n" SAFE L" They are in the \"settings\" folder, which is not touched.\n\n"  \
+    L"extracted.\n\n" SAFE L"\n\n"                                                       \
     L"To fix it, download OpsRemote again and extract the whole archive in the same place, "   \
     L"so that it replaces the files of this OpsRemote folder. The download contains no "       \
     L"settings, so yours stay as they are."
+
+static char version_id[128]; // this package's program id, for the log
+
+// settings\logs\launcher.log: every problem the launcher shows, with the
+// time and the version, so a later report need not rely on memory. Best
+// effort: a folder that cannot be written to only loses the log line.
+static void log_path(wchar_t *out)
+{
+    _snwprintf(out, MAX_PATH, L"%lssettings\\logs\\launcher.log", here);
+    out[MAX_PATH - 1] = L'\0';
+}
+static void launcher_log(const wchar_t *text)
+{
+    wchar_t folder[MAX_PATH];
+    _snwprintf(folder, MAX_PATH, L"%lssettings", here);
+    folder[MAX_PATH - 1] = L'\0';
+    CreateDirectoryW(folder, NULL);
+    _snwprintf(folder, MAX_PATH, L"%lssettings\\logs", here);
+    folder[MAX_PATH - 1] = L'\0';
+    CreateDirectoryW(folder, NULL);
+    wchar_t file[MAX_PATH];
+    log_path(file);
+    HANDLE handle = CreateFileW(file, FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
+                                OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (handle == INVALID_HANDLE_VALUE)
+        return;
+    SYSTEMTIME now;
+    GetLocalTime(&now);
+    wchar_t line[3000];
+    _snwprintf(line, sizeof line / sizeof *line - 1, L"%04u-%02u-%02u %02u:%02u:%02u windows %hs: %ls\r\n",
+               now.wYear, now.wMonth, now.wDay, now.wHour, now.wMinute, now.wSecond,
+               version_id[0] ? version_id : "?", text);
+    line[sizeof line / sizeof *line - 1] = L'\0';
+    for (wchar_t *c = line; *c; ++c) // one line per entry
+        if ((*c == L'\n' || *c == L'\r') && c[1] != L'\0')
+            *c = L' ';
+    char utf8[9000];
+    const int bytes = WideCharToMultiByte(CP_UTF8, 0, line, -1, utf8, sizeof utf8, NULL, NULL);
+    DWORD written = 0;
+    if (bytes > 1)
+        WriteFile(handle, utf8, (DWORD)bytes - 1, &written, NULL);
+    CloseHandle(handle);
+}
+
+// Appends where the details are written, if they could be.
+static void with_log_path(wchar_t *text, size_t size)
+{
+    wchar_t file[MAX_PATH];
+    log_path(file);
+    if (GetFileAttributesW(file) == INVALID_FILE_ATTRIBUTES)
+        return;
+    const size_t used = wcslen(text);
+    _snwprintf(text + used, size - used - 1, L"\n\nDetails are written to:\n%ls", file);
+    text[size - 1] = L'\0';
+}
 
 static void fail(const wchar_t *format, ...)
 {
@@ -59,10 +115,34 @@ static void fail(const wchar_t *format, ...)
     _vsnwprintf(message, sizeof message / sizeof *message - 1, format, arguments);
     message[sizeof message / sizeof *message - 1] = L'\0';
     va_end(arguments);
-    wchar_t text[2300];
+    launcher_log(message);
+    wchar_t text[2600];
     swprintf(text, sizeof text / sizeof *text, L"OpsRemote cannot start.\n\n%ls", message);
+    with_log_path(text, sizeof text / sizeof *text);
     MessageBoxW(NULL, text, L"OpsRemote", MB_OK | MB_ICONERROR);
     ExitProcess(1);
+}
+
+// Preparing the program files did not finish (unpacking, the final rename,
+// or files gone right after): usually a scanner still checking the new
+// files. Logs what happened and asks; TRUE to try again, else it ends.
+static BOOL ask_try_again(const wchar_t *what)
+{
+    launcher_log(what);
+    wchar_t text[2600];
+    _snwprintf(text, sizeof text / sizeof *text - 1,
+               L"OpsRemote could not finish preparing its program files for this version.\n\n"
+               L"This can happen on the first start after an update, for example while an antivirus "
+               L"program is still checking the new files. Trying again usually works.\n\n" SAFE);
+    text[sizeof text / sizeof *text - 1] = L'\0';
+    with_log_path(text, sizeof text / sizeof *text);
+    if (MessageBoxW(NULL, text, L"OpsRemote", MB_RETRYCANCEL | MB_ICONWARNING) == IDRETRY) {
+        launcher_log(L"trying again (user's choice)");
+        return TRUE;
+    }
+    launcher_log(L"closed (user's choice)");
+    ExitProcess(1);
+    return FALSE;
 }
 
 // Formats a path into a MAX_PATH buffer, or explains instead of truncating.
@@ -222,11 +302,14 @@ static BOOL disk_nearly_full(void)
            && available.QuadPart < 300ull * 1024 * 1024;
 }
 
-// zstd -dcq <archive> | tar -xf - -C <folder>, without console windows.
+// zstd -dcq <archive> | tar -xf - (in <folder>), without console windows. Both
+// read their arguments in the system's code page and do not find a folder whose
+// name has other letters (a Greek one on an English Windows): each is started
+// in its folder instead, and the archive named from there.
 
 // keep: leave files that are already there (filling in a copy that lost
 // some of its files, while others are in use).
-static BOOL unpack(const wchar_t *zstd, const wchar_t *archive, const wchar_t *folder, BOOL keep)
+static BOOL unpack(const wchar_t *zstd, const wchar_t *folder, BOOL keep)
 {
     SECURITY_ATTRIBUTES inherit;
     ZeroMemory(&inherit, sizeof inherit);
@@ -260,16 +343,15 @@ static BOOL unpack(const wchar_t *zstd, const wchar_t *archive, const wchar_t *f
     start.hStdOutput = write_end;
     start.hStdError = GetStdHandle(STD_ERROR_HANDLE);
     SetHandleInformation(read_end, HANDLE_FLAG_INHERIT, 0);
-    swprintf(command, sizeof command / sizeof *command, L"\"%ls\" -dcq \"%ls\"", zstd, archive);
-    BOOL ok = CreateProcessW(zstd, command, NULL, NULL, TRUE, flags, NULL, NULL, &start, &decompress);
+    swprintf(command, sizeof command / sizeof *command, L"\"%ls\" -dcq compressed\\" PLATFORM L".tar.zst", zstd);
+    BOOL ok = CreateProcessW(zstd, command, NULL, NULL, TRUE, flags, NULL, here, &start, &decompress);
     SetHandleInformation(read_end, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT);
     SetHandleInformation(write_end, HANDLE_FLAG_INHERIT, 0);
     if (ok) {
         start.hStdInput = read_end;
         start.hStdOutput = GetStdHandle(STD_OUTPUT_HANDLE);
-        swprintf(command, sizeof command / sizeof *command, L"\"%ls\" -x%lsf - -C \"%ls\"", tar,
-                 keep ? L"k" : L"", folder);
-        ok = CreateProcessW(tar, command, NULL, NULL, TRUE, flags, NULL, NULL, &start, &extract);
+        swprintf(command, sizeof command / sizeof *command, L"\"%ls\" -x%lsf -", tar, keep ? L"k" : L"");
+        ok = CreateProcessW(tar, command, NULL, NULL, TRUE, flags, NULL, folder, &start, &extract);
     }
     CloseHandle(read_end);
     CloseHandle(write_end);
@@ -332,6 +414,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, PWSTR arguments, int
             safe = (*c >= '0' && *c <= '9') || (*c >= 'a' && *c <= 'z') || (*c >= 'A' && *c <= 'Z');
         if (!safe)
             fail(PACKAGE_DAMAGED, L"compressed\\" PLATFORM L".id");
+        strncpy(version_id, id, sizeof version_id - 1);
         wchar_t zstd[MAX_PATH];
         path(zstd, L"tools\\zstd-" PLATFORM L".exe");
         format_path(runtime, L"%lsruntime\\" PLATFORM L"-%hs", here, id);
@@ -348,10 +431,15 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, PWSTR arguments, int
             format_path(broken, L"%ls.removing%lu", runtime, GetCurrentProcessId());
             if (MoveFileW(runtime, broken)) {
                 remove_tree(broken);
-            } else if (exists(zstd) && unpack(zstd, archive, runtime, TRUE)) {
+            } else if (exists(zstd) && unpack(zstd, runtime, TRUE)) {
                 write_marker(runtime, marker);
             }
         }
+        // Preparing again after "Try Again"; a second failure to unpack means
+        // the archive itself is damaged.
+        int attempts = 0;
+    prepare:
+        ++attempts;
         if (!exists(app)) {
             wchar_t runtime_root[MAX_PATH], tar[MAX_PATH];
             if (!exists(zstd))
@@ -375,7 +463,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, PWSTR arguments, int
             if (!CreateDirectoryW(partial, NULL))
                 fail(NOT_WRITABLE, here);
             // Silently: a window appears only if something goes wrong.
-            const BOOL unpacked = unpack(zstd, archive, partial, FALSE);
+            const BOOL unpacked = unpack(zstd, partial, FALSE);
             wchar_t check[MAX_PATH];
             format_path(check, L"%ls\\OpsRemote.exe", partial);
             if (!unpacked || !exists(check)) {
@@ -384,14 +472,38 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, PWSTR arguments, int
                     fail(L"OpsRemote could not unpack its program files (about 100 MB) into the "
                          L"\"runtime\" folder next to it: the disk is nearly full.\n\n" SAFE
                          L"\n\nFree some space on this drive and start OpsRemote again.");
-                fail(PACKAGE_DAMAGED, L"compressed\\" PLATFORM L".tar.zst cannot be unpacked");
+                if (attempts > 1)
+                    fail(PACKAGE_DAMAGED, L"compressed\\" PLATFORM L".tar.zst cannot be unpacked");
+                ask_try_again(L"unpacking compressed\\" PLATFORM L".tar.zst failed");
+                goto prepare;
             }
             wchar_t partial_marker[MAX_PATH];
             format_path(partial_marker, L"%ls\\unpacked.ok", partial);
             write_marker(partial, partial_marker);
             // Another start may have finished first; either copy is complete.
-            if (!MoveFileW(partial, runtime))
+            // A scanner checking the new files can refuse the rename for a
+            // moment (the first start after an update): tried for 10 s.
+            BOOL moved = FALSE;
+            DWORD error = 0;
+            for (int wait = 0; wait < 20 && !(moved = MoveFileW(partial, runtime)); ++wait) {
+                error = GetLastError(); // before exists(), which sets its own
+                if (exists(app))
+                    break;
+                Sleep(500);
+            }
+            if (!moved) {
                 remove_tree(partial);
+                if (!exists(app)) {
+                    wchar_t what[300];
+                    _snwprintf(what, sizeof what / sizeof *what - 1,
+                               L"renaming the unpacked folder failed for 10 s (Windows error %lu)", error);
+                    what[sizeof what / sizeof *what - 1] = L'\0';
+                    ask_try_again(what);
+                    goto prepare;
+                }
+            } else if (attempts > 1 || error != 0) {
+                launcher_log(L"prepared after waiting or trying again");
+            }
         }
         // Copies of other versions; one that is still running stays until next time.
         wchar_t pattern[MAX_PATH];
@@ -430,14 +542,22 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, PWSTR arguments, int
     format_path(qt, L"%ls\\Qt6Core.dll", folder);
     // Still incomplete after rebuilding: something removes the files as they
     // are unpacked (an antivirus), or the uncompressed package lacks them.
-    if (!exists(app) || !exists(qt))
-        fail(exists(archive)
-                 ? L"OpsRemote's program files were unpacked again, but some are still missing "
-                   L"(OpsRemote.exe or Qt6Core.dll in %ls). An antivirus program may be removing "
-                   L"them.\n\n" SAFE L"\n\nCheck your antivirus program's quarantine, allow "
-                   L"OpsRemote, and start it again."
-                 : PACKAGE_DAMAGED,
-             exists(archive) ? folder : L"the \"" PLATFORM L"\" program folder");
+    if (!exists(app) || !exists(qt)) {
+        if (!exists(archive))
+            fail(PACKAGE_DAMAGED, L"the \"" PLATFORM L"\" program folder");
+        // Gone right after preparing: a scanner took them, or is still
+        // checking. Rebuilt on "Try Again".
+        wchar_t what[MAX_PATH + 100];
+        _snwprintf(what, sizeof what / sizeof *what - 1,
+                   L"OpsRemote.exe or Qt6Core.dll missing in %ls after preparing", folder);
+        what[sizeof what / sizeof *what - 1] = L'\0';
+        ask_try_again(what);
+        wchar_t broken[MAX_PATH];
+        format_path(broken, L"%ls.removing%lu", runtime, GetCurrentProcessId());
+        if (MoveFileW(runtime, broken))
+            remove_tree(broken);
+        goto prepare;
+    }
 
     // Written by the program as it ends when it should be removed (Preferences:
     // remove the unpacked program on exit); one left by an earlier start that
@@ -507,11 +627,12 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, PWSTR arguments, int
     else
         swprintf(reason, sizeof reason / sizeof *reason,
                  L"OpsRemote ended with an error (exit code %lu).", code);
+    launcher_log(reason);
     wchar_t text[1024];
     swprintf(text, sizeof text / sizeof *text,
              L"%ls\n\nYour settings are kept. If it happens again, set the environment "
-             L"variable OPSREMOTE_LOG to a file name, start OpsRemote again, and report what "
-             L"that file shows.", reason);
+             L"variable OPSREMOTE_LOG to 1, start OpsRemote again, and report what "
+             L"settings\\logs\\opsremote.log shows.", reason);
     MessageBoxW(NULL, text, L"OpsRemote", MB_OK | MB_ICONWARNING);
     return (int)code;
 }

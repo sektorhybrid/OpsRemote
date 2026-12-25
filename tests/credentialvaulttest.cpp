@@ -16,6 +16,11 @@
 
 #include <cstdio>
 
+#ifdef Q_OS_LINUX
+#include <sys/resource.h>
+#include <unistd.h>
+#endif
+
 // Only the vault store is used here.
 namespace SystemCredentials {
 bool isAvailable(QString *) { return false; }
@@ -138,6 +143,50 @@ int main()
         check(!vault.unlock(password, &error) && error.contains(QStringLiteral("invalid")),
               "unknown strength value: invalid file");
     }
+
+#ifdef Q_OS_LINUX
+    // Re-keying that fails says why, and the vault stays as it was.
+    {
+        QTemporaryDir other;
+        const auto old = other.filePath(QStringLiteral("credentials.vault"));
+        writeVersion1(old, password.toUtf8(), "session-a: secret-a\n");
+        const auto before = readAll(old);
+        const auto opensAsBefore = [&](CredentialVault &vault) {
+            return vault.unlock(password) && vault.strength() == VaultStrength::Standard
+                   && vault.passwordForSession(QStringLiteral("session-a")) == QStringLiteral("secret-a")
+                   && readAll(old) == before;
+        };
+        CredentialVault vault(old);
+        if (geteuid() != 0) { // root may write anywhere
+            QFile::setPermissions(other.path(), QFileDevice::ReadOwner | QFileDevice::ExeOwner);
+            check(opensAsBefore(vault), "no copy possible: opens as before");
+            check(vault.upgradeProblem().contains(QStringLiteral("copy of the old vault")),
+                  "no copy possible: says why");
+            QFile::setPermissions(other.path(), QFileDevice::ReadOwner | QFileDevice::WriteOwner
+                                                    | QFileDevice::ExeOwner);
+        }
+        // Memory for Standard (64 MB) but not for Strong (256 MB).
+        long pages = 0;
+        if (std::FILE *statm = std::fopen("/proc/self/statm", "r")) {
+            if (std::fscanf(statm, "%ld", &pages) != 1)
+                pages = 0;
+            std::fclose(statm);
+        }
+        rlimit limit{};
+        getrlimit(RLIMIT_AS, &limit);
+        const rlimit unlimited = limit;
+        limit.rlim_cur = static_cast<rlim_t>(pages) * sysconf(_SC_PAGESIZE) + (160UL << 20);
+        setrlimit(RLIMIT_AS, &limit);
+        const bool opened = opensAsBefore(vault);
+        const QString problem = vault.upgradeProblem();
+        setrlimit(RLIMIT_AS, &unlimited);
+        check(opened, "too little memory: opens as before");
+        check(problem.contains(QStringLiteral("256 MB")), "too little memory: says why");
+        check(vault.unlock(password) && vault.upgradeProblem().isEmpty()
+                  && vault.strength() == VaultStrength::Strong,
+              "enough memory again: upgraded, nothing to say");
+    }
+#endif
 
     // A new vault takes the wanted strength.
     const auto fresh = directory.filePath(QStringLiteral("new.vault"));

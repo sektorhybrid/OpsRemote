@@ -6,6 +6,7 @@
 #include "preferences.h"
 #include "ftpoptions.h"
 #include "proxy.h"
+#include "tcpconnected.h"
 
 #include <QEventLoop>
 #include <QTcpSocket>
@@ -161,7 +162,7 @@ void HostStatusChecker::run(const QList<Target> &targets, const std::shared_ptr<
                 --running;
                 QTimer::singleShot(0, &loop, startNext);
             };
-            QObject::connect(socket, &QTcpSocket::connected, &loop, [finish] { finish(true); });
+            onTcpConnected(socket, &loop, [finish] { finish(true); });
             QObject::connect(socket, &QTcpSocket::errorOccurred, &loop, [finish] { finish(false); });
             QObject::connect(timeout, &QTimer::timeout, &loop, [finish] { finish(false); });
             timeout->start(TimeoutMs);

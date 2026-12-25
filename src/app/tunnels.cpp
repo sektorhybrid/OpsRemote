@@ -5,7 +5,9 @@
 #include "filedialogs.h"
 #include "appdirs.h"
 #include "jumphost.h"
+#include "tcpconnected.h"
 #include "tunneleditor.h"
+#include "yamlfile.h"
 
 #include <QApplication>
 #include <QCheckBox>
@@ -181,7 +183,7 @@ QList<SavedTunnel> loadTunnels()
 {
     QList<SavedTunnel> tunnels;
     try {
-        const auto document = YAML::LoadFile(tunnelsFilePath().toStdString());
+        const auto document = loadYamlFile(tunnelsFilePath());
         for (const auto &node : document["tunnels"]) {
             SavedTunnel tunnel;
             tunnel.id = QString::fromStdString(node["id"].as<std::string>(""));
@@ -244,6 +246,8 @@ void saveTunnels(const QList<SavedTunnel> &tunnels)
     document["tunnels"] = list;
     YAML::Emitter emitter;
     emitter << document;
+    if (!mayReplaceYaml(path))
+        return;
     QSaveFile file(path);
     if (!file.open(QIODevice::WriteOnly))
         return;
@@ -520,7 +524,7 @@ void TunnelRunner::waitForServer(int secondsLeft)
         else
             QTimer::singleShot(2000, this, [this, secondsLeft] { waitForServer(secondsLeft - 4); });
     };
-    connect(socket, &QTcpSocket::connected, this, [next] { next(true); });
+    onTcpConnected(socket, this, [next] { next(true); });
     connect(socket, &QTcpSocket::errorOccurred, this, [next] { next(false); });
     connect(timeout, &QTimer::timeout, this, [next] { next(false); });
     timeout->start(2000);
@@ -1254,7 +1258,7 @@ void TunnelsWindow::runChecks(int index)
                                ok ? QStringLiteral("Answers on port %1").arg(port)
                                   : QStringLiteral("Does not answer on port %1: %2").arg(port).arg(why));
         };
-        connect(socket, &QTcpSocket::connected, this, [done] { done(true, {}); });
+        onTcpConnected(socket, this, [done] { done(true, {}); });
         connect(socket, &QTcpSocket::errorOccurred, this, [done, socket] { done(false, socket->errorString()); });
         connect(timeout, &QTimer::timeout, this, [done] { done(false, QStringLiteral("no answer in 5 s")); });
         timeout->start(5000);
@@ -1275,7 +1279,7 @@ void TunnelsWindow::runChecks(int index)
                                ok ? QStringLiteral("%1 answers").arg(target)
                                   : QStringLiteral("%1 does not answer: %2").arg(target, why));
         };
-        connect(socket, &QTcpSocket::connected, this, [done] { done(true, {}); });
+        onTcpConnected(socket, this, [done] { done(true, {}); });
         connect(socket, &QTcpSocket::errorOccurred, this, [done, socket] { done(false, socket->errorString()); });
         connect(timeout, &QTimer::timeout, this, [done] { done(false, QStringLiteral("no answer in 5 s")); });
         timeout->start(5000);

@@ -4,6 +4,7 @@
 #include "remotescreenpage.h"
 
 #include "sessionendedpanel.h"
+#include "statusindicators.h"
 
 #include <QCursor>
 #include <QGuiApplication>
@@ -56,6 +57,7 @@ RemoteScreenPage::RemoteScreenPage(QWidget *parent)
     m_fullScreenLock->setToolTip(QStringLiteral("Connection Info"));
     connect(m_fullScreenLock, &QPushButton::clicked, this, &RemoteScreenPage::connectionInfoRequested);
     connect(this, &RemoteScreenPage::connectionInfoChanged, this, &RemoteScreenPage::updateFullScreenLock);
+    connect(TabPrompt::hub(), &TabPrompt::changed, this, &RemoteScreenPage::updateFullScreenLock);
     layout->addWidget(m_fullScreenText);
     layout->addWidget(m_fullScreenLock);
     layout->addWidget(leave);
@@ -90,21 +92,16 @@ void RemoteScreenPage::setShowFullScreenLock(bool show)
     s_showFullScreenLock = show;
 }
 
+bool RemoteScreenPage::hasEnded() const
+{
+    return m_endedPanel && m_endedPanel->isOffered();
+}
+
 void RemoteScreenPage::updateFullScreenLock()
 {
-    using Security = ConnectionInfo::Security;
-    QString text = QStringLiteral("Connecting…");
-    QString icon = QStringLiteral("security-medium");
-    switch (m_connectionInfo.security) {
-    case Security::PostQuantum: text = QStringLiteral("Post-quantum"); icon = QStringLiteral("security-high"); break;
-    case Security::Encrypted: text = QStringLiteral("Encrypted"); break;
-    case Security::Unencrypted: text = QStringLiteral("Not encrypted"); icon = QStringLiteral("security-low"); break;
-    case Security::Weak: text = QStringLiteral("Weak encryption"); icon = QStringLiteral("security-low"); break;
-    case Security::Local: text = QStringLiteral("Local"); icon = QStringLiteral("computer"); break;
-    case Security::Unknown: break;
-    }
-    m_fullScreenLock->setText(text);
-    m_fullScreenLock->setIcon(QIcon::fromTheme(icon, style()->standardIcon(QStyle::SP_MessageBoxInformation)));
+    const auto label = connectionLabel(m_connectionInfo, hasEnded());
+    m_fullScreenLock->setText(label.text);
+    m_fullScreenLock->setIcon(QIcon::fromTheme(label.icon, style()->standardIcon(QStyle::SP_MessageBoxInformation)));
     m_fullScreenLock->setVisible(s_showFullScreenLock);
 }
 
@@ -159,8 +156,10 @@ bool RemoteScreenPage::handleFullScreenKey(QKeyEvent *event)
     // The keypad's Enter counts as Return, as in mstsc.
     const auto key = event->key() == Qt::Key_Enter ? Qt::Key_Return : Qt::Key(event->key());
     const QKeySequence pressed(QKeyCombination(event->modifiers() & ~Qt::KeypadModifier, key));
-    if (!fullScreenKey.isEmpty() && pressed == fullScreenKey && !event->isAutoRepeat()) {
-        setFullScreen(!m_fullScreen);
+    if (!fullScreenKey.isEmpty() && pressed == fullScreenKey) {
+        // Held down: its repeats do nothing, here or on the remote computer.
+        if (!event->isAutoRepeat())
+            setFullScreen(!m_fullScreen);
         event->accept();
         return true;
     }

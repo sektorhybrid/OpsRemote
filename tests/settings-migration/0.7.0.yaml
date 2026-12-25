@@ -1,0 +1,57 @@
+# Settings files of OpsRemote 0.7.0 (settings version 6), one case each
+# (see 0.6.1.yaml).
+
+panel-fit:
+  # fit_panel as 0.7.0 saved it by default: on.
+  settings_version: 6
+  session_list:
+    fit_panel: true
+    indentation: 20
+
+panel-by-hand:
+  # Turned off by hand.
+  settings_version: 6
+  session_list:
+    fit_panel: false
+
+panel-missing:
+  # The key was never saved.
+  settings_version: 6
+  session_list:
+    indentation: 12
+
+panel-broken:
+  # Not a switch (edited by hand).
+  settings_version: 6
+  session_list:
+    fit_panel: [1, 2]
+    show_search: true
+
+icons-opsremote:
+  # The look "OpsRemote" as 0.7.0 saved it.
+  settings_version: 6
+  ui: {style: opsremote, color_theme: auto, icon_theme: Papirus, base_look: "builtin:opsremote", corner_radius: 4}
+
+icons-windows11:
+  settings_version: 6
+  ui: {style: windows11, color_theme: auto, icon_theme: Fluent, base_look: "builtin:windows11"}
+
+icons-no-look:
+  # Saved before looks were remembered.
+  settings_version: 6
+  ui: {style: opsremote, color_theme: auto, icon_theme: Papirus}
+
+icons-by-hand:
+  # Another theme chosen by hand under the look.
+  settings_version: 6
+  ui: {style: opsremote, color_theme: auto, icon_theme: Breeze, base_look: "builtin:opsremote"}
+
+icons-light-look:
+  # The same theme under a look that is always light.
+  settings_version: 6
+  ui: {style: opsremote, color_theme: light, icon_theme: Papirus, base_look: "builtin:opsremote-light"}
+
+icons-broken:
+  # Not text (edited by hand).
+  settings_version: 6
+  ui: {style: opsremote, color_theme: auto, icon_theme: [1, 2], base_look: "builtin:opsremote"}

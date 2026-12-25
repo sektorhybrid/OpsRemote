@@ -9,6 +9,13 @@
 #include <QTimer>
 
 #include <rfb/rfbclient.h>
+// The library's TLS session is GnuTLS's or OpenSSL's, as it was built (its
+// own order when both are there): never cast to the wrong one.
+#if defined(LIBVNCSERVER_HAVE_GNUTLS)
+#include <gnutls/gnutls.h>
+#elif defined(LIBVNCSERVER_HAVE_LIBSSL)
+#include <openssl/ssl.h>
+#endif
 
 #include <chrono>
 #include <condition_variable>
@@ -74,6 +81,25 @@ void logError(const char *format, ...)
     va_end(arguments);
     lastError = QString::fromUtf8(buffer).trimmed();
     qInfo("VNC: error: %s", qUtf8Printable(lastError));
+}
+
+// Messages that arrived together are read together, and WaitForMessage() looks
+// only at the socket: what the library, or TLS under it, already holds must be
+// handled first, or it waits there unseen (a blank desktop until the server
+// happened to send more).
+bool holdsData(rfbClient *client)
+{
+    if (client->buffered > 0)
+        return true;
+    if (!client->tlsSession)
+        return false;
+#if defined(LIBVNCSERVER_HAVE_GNUTLS)
+    return gnutls_record_check_pending(static_cast<gnutls_session_t>(client->tlsSession)) > 0;
+#elif defined(LIBVNCSERVER_HAVE_LIBSSL)
+    return SSL_pending(static_cast<SSL *>(client->tlsSession)) > 0;
+#else
+    return false;
+#endif
 }
 
 VncSession *ownerOf(rfbClient *client)
@@ -504,7 +530,7 @@ void VncSession::run(VncConnectionSettings settings)
     bool resizeKnown = false;
     while (!m_stopping) {
         flushInput(client);
-        const int ready = WaitForMessage(client, 5000);
+        const int ready = holdsData(client) ? 1 : WaitForMessage(client, 5000);
         if (ready < 0 || (ready > 0 && !HandleRFBServerMessage(client))) {
             reason = lastError.isEmpty() ? QStringLiteral("The connection was closed.")
                                          : QStringLiteral("Connection lost: %1").arg(lastError);
@@ -629,7 +655,7 @@ bool VncSession::allocateFrame(int width, int height, int depth)
         }
         m_frame.setColorTable(table);
     }
-    m_frame.fill(0);
+    m_frame.fill(depth == 8 || depth == 16 ? 0u : 0xFF000000u); // black, opaque
     return true;
 }
 
@@ -642,9 +668,17 @@ void VncSession::copyFrame(const unsigned char *buffer, int stride, const QRect 
             return;
         const int bytes = m_frame.depth() / 8;
         for (int row = clipped.top(); row <= clipped.bottom(); ++row) {
-            std::memcpy(m_frame.scanLine(row) + clipped.left() * bytes,
-                        buffer + qsizetype(row) * stride + clipped.left() * bytes,
-                        size_t(clipped.width()) * size_t(bytes));
+            uchar *to = m_frame.scanLine(row) + clipped.left() * bytes;
+            const uchar *from = buffer + qsizetype(row) * stride + clipped.left() * bytes;
+            std::memcpy(to, from, size_t(clipped.width()) * size_t(bytes));
+            // VNC leaves the fourth byte of a pixel at 0. Qt wants 255 there and
+            // copies it as it is: on Windows, pictures of the window had a
+            // see-through desktop.
+            if (bytes == 4) {
+                auto *pixels = reinterpret_cast<QRgb *>(to);
+                for (int column = 0; column < clipped.width(); ++column)
+                    pixels[column] |= 0xFF000000u;
+            }
         }
         m_pendingUpdate |= clipped;
         if (m_updatePosted)
