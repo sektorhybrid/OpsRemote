@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Thanos Athanasopoulos
 
 #include "sshauth.h"
+#include "programoutput.h"
 
 #include <QFile>
 #include <QLocale>
@@ -234,7 +235,7 @@ QString kerberosTicketSummary(const QByteArray &klistOutput, int exitCode, bool 
 {
     if (ok)
         *ok = false;
-    const auto text = QString::fromLocal8Bit(klistOutput);
+    const auto text = programOutput(klistOutput);
     static const QRegularExpression principalLine(QStringLiteral("^\\s*(?:Default p|P)rincipal:\\s*(\\S+)"),
                                                   QRegularExpression::MultilineOption);
     const auto principal = principalLine.match(text);

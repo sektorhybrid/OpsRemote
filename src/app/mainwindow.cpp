@@ -962,6 +962,9 @@ MainWindow::MainWindow(QWidget *parent)
     createMenus();
     createToolbar();
     loadSessions();
+    // With the Pinned and Recent groups in place before the folders' states are
+    // read: a state is kept under the folder's place in the list, which counts them.
+    refreshSessionList();
     if (m_sessionList.foldersAtStart == QStringLiteral("remember")) {
         restoreFolderExpansion();
     } else {
@@ -974,7 +977,6 @@ MainWindow::MainWindow(QWidget *parent)
         }
         saveFolderExpansion();
     }
-    refreshSessionList();
     applySessionListPreferences();
     m_tunnelsWindow = new TunnelsWindow(
         [this](const SavedTunnel &tunnel, SshConnectionSettings *settings) {
@@ -987,6 +989,20 @@ MainWindow::MainWindow(QWidget *parent)
             if (!m_networkTools)
                 m_networkTools = new NetworkToolsWindow(this);
             m_networkTools->showPortScan(host);
+        },
+        [this](const SavedTunnel &tunnel, bool passphrase, const QString &secret, bool replaces,
+               const std::function<void()> &saved) {
+            offerToSaveTunnelSecret(tunnel, passphrase, secret, replaces, saved);
+        },
+        [this](const QString &key, bool ask) {
+            if (m_vault.needsUnlock(key) && (!ask || !ensureVaultUnlocked()))
+                return false;
+            QString error;
+            if (m_vault.removePassword(key, &error))
+                return true;
+            if (ask)
+                QMessageBox::warning(m_tunnelsWindow, QStringLiteral("Could not forget the password"), error);
+            return false;
         },
         this);
     // Once the main window is up, so prompts have a parent to show over.

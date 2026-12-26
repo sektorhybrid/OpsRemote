@@ -462,7 +462,168 @@ diff -ru --unidirectional-new-file -x .git -x OPSREMOTE-CHANGES.md -x OPSREMOTE-
  #include <QKeyEvent>
  #include <QEvent>
  #include <QTime>
-@@ -3161,8 +3167,18 @@
+@@ -44,6 +50,8 @@
+ #include <QTimer>
+ #include <QtDebug>
+ #include <QUrl>
++#include <QHash>
++#include <cmath>
+ #include <QMimeData>
+ #include <QDrag>
+ 
+@@ -886,6 +894,115 @@
+     }
+ }
+ 
++// OpsRemote addition: readable text. Contrast as WCAG 2 defines it, from 1
++// (the same) to 21 (black on white); below 3, its lowest level, text is hard
++// to read.
++namespace {
++
++constexpr qreal ReadableContrast = 3.0;
++
++qreal luminance(const QColor& color)
++{
++    const auto linear = [](qreal part) {
++        return part <= 0.04045 ? part / 12.92 : std::pow((part + 0.055) / 1.055, 2.4);
++    };
++    return 0.2126 * linear(color.redF()) + 0.7152 * linear(color.greenF()) + 0.0722 * linear(color.blueF());
++}
++
++qreal contrast(qreal a, qreal b)
++{
++    return (qMax(a, b) + 0.05) / (qMin(a, b) + 0.05);
++}
++
++// The colour itself if it can be read on this background, otherwise mixed with
++// as little black or white as it takes.
++QColor readableColor(const QColor& text, const QColor& background)
++{
++    static QHash<quint64, QRgb> known; // drawing is on the GUI thread only
++    const quint64 key = (quint64(text.rgb()) << 32) | background.rgb();
++    if (const auto found = known.constFind(key); found != known.cend())
++        return QColor(*found);
++
++    const qreal behind = luminance(background);
++    const qreal before = luminance(text);
++    QColor result = text;
++    if (contrast(before, behind) < ReadableContrast)
++    {
++        // Lighter text gets lighter and darker text darker, unless that side
++        // has no room left (yellow on white).
++        const bool canLighten = contrast(1.0, behind) >= ReadableContrast;
++        const bool canDarken = contrast(0.0, behind) >= ReadableContrast;
++        const bool lighten = canLighten && (before > behind || !canDarken);
++        const int end = lighten ? 255 : 0;
++        const auto mixed = [&](int percent) {
++            const auto part = [&](int value) { return value + (end - value) * percent / 100; };
++            return QColor(part(text.red()), part(text.green()), part(text.blue()));
++        };
++        int low = 0, high = 100;
++        while (high - low > 1)
++        {
++            const int middle = (low + high) / 2;
++            (contrast(luminance(mixed(middle)), behind) < ReadableContrast ? low : high) = middle;
++        }
++        result = mixed(high);
++    }
++    if (known.size() >= 4096) // a picture in true colour, for example
++        known.clear();
++    known.insert(key, result.rgb());
++    return result;
++}
++
++// The terminal's own text or background colour, not one the program chose.
++bool isTerminalsOwn(const CharacterColor& color)
++{
++    for (const int which : {DEFAULT_FORE_COLOR, DEFAULT_BACK_COLOR})
++    {
++        CharacterColor own(COLOR_SPACE_DEFAULT, which);
++        if (color == own)
++            return true;
++        own.setIntensive();
++        if (color == own)
++            return true;
++    }
++    return false;
++}
++
++// Symbols that draw rather than write: lines and blocks, Braille dots (graphs),
++// Powerline separators, "legacy computing" blocks. Their colour has to match
++// the areas next to them.
++bool isDrawingSymbol(const Character& character)
++{
++    if (character.rendition & RE_EXTENDED_CHAR)
++        return false;
++    const quint32 c = character.character;
++    return (c >= 0x2500 && c <= 0x259F) || (c >= 0x2800 && c <= 0x28FF)
++           || (c >= 0xE0B0 && c <= 0xE0D7) || (c >= 0x1FB00 && c <= 0x1FBFF);
++}
++
++} // namespace
++
++void TerminalDisplay::setReadableText(bool readable)
++{
++    if (_readableText == readable)
++        return;
++    _readableText = readable;
++    update();
++}
++
++QColor TerminalDisplay::textColor(const Character& character) const
++{
++    const QColor text = character.foregroundColor.color(_colorTable);
++    if (!_readableText || isDrawingSymbol(character))
++        return text;
++    const QColor background = character.backgroundColor.color(_colorTable);
++    // Hidden on purpose: the program chose both colours, and the same. If it
++    // chose only one, it did not know the other (white text, white terminal).
++    if (text.rgb() == background.rgb() && !isTerminalsOwn(character.foregroundColor)
++        && !isTerminalsOwn(character.backgroundColor))
++        return text;
++    return readableColor(text, background);
++}
++
+ void TerminalDisplay::drawCharacters(QPainter& painter,
+                                      const QRect& rect,
+                                      const std::wstring& text,
+@@ -923,8 +1040,8 @@
+     }
+ 
+     // setup pen
+-    const CharacterColor& textColor = ( invertCharacterColor ? style->backgroundColor : style->foregroundColor );
+-    const QColor color = textColor.color(_colorTable);
++    // OpsRemote addition: textColor() instead of the character's own colour.
++    const QColor color = invertCharacterColor ? style->backgroundColor.color(_colorTable) : textColor(*style);
+     QPen pen = painter.pen();
+     if ( pen.color() != color )
+     {
+@@ -974,7 +1091,7 @@
+     painter.save();
+ 
+     // setup painter
+-    const QColor foregroundColor = style->foregroundColor.color(_colorTable);
++    const QColor foregroundColor = textColor(*style); // OpsRemote addition: the cursor's colour too
+     const QColor backgroundColor = style->backgroundColor.color(_colorTable);
+ 
+     // draw background if different from the display's background color
+@@ -1872,6 +1989,7 @@
+       }
+ 
+       bool lineDraw = isLineChar(_image[loc(x,y)]);
++      const bool symbol = isDrawingSymbol(_image[loc(x,y)]); // OpsRemote addition
+       bool doubleWidth = (_image[ qMin(loc(x,y)+1,_imageSize) ].character == 0);
+       int charWidth = fm.horizontalAdvance(QChar(c));
+       bool bigWidth = _fixedFont && !doubleWidth && charWidth > _fontWidth;
+@@ -1893,6 +2011,7 @@
+              !(_fixedFont && (nxtC = _image[loc(x+len,y)].character) && (nxtCharWidth = fm.horizontalAdvance(QChar(nxtC))) < _fontWidth) &&
+              !bigWidth &&
+              !(_fixedFont && !nxtDoubleWidth && nxtC && nxtCharWidth > _fontWidth) &&
++             isDrawingSymbol(_image[loc(x+len,y)]) == symbol && // OpsRemote addition
+              isLineChar(_image[loc(x+len,y)]) == lineDraw) // Assignment!
+       {
+         c = _image[loc(x+len,y)].character;
+@@ -3161,8 +3280,18 @@
        return;
  
    // Paste Clipboard by simulating keypress events
@@ -481,7 +642,7 @@ diff -ru --unidirectional-new-file -x .git -x OPSREMOTE-CHANGES.md -x OPSREMOTE-
    if ( ! text.isEmpty() )
    {
      text.replace(QLatin1String("\r\n"), QLatin1String("\n"));
-@@ -3173,13 +3189,23 @@
+@@ -3173,13 +3302,23 @@
          text.replace(regexp, QString());
      }
  
@@ -507,7 +668,7 @@ diff -ru --unidirectional-new-file -x .git -x OPSREMOTE-CHANGES.md -x OPSREMOTE-
  
      // appendReturn is intentionally handled _after_ enclosing texts with brackets as
      // that feature is used to allow execution of commands immediately after paste.
-@@ -3223,27 +3249,83 @@
+@@ -3223,27 +3362,83 @@
      }
  }
  
@@ -609,7 +770,7 @@ diff -ru --unidirectional-new-file -x .git -x OPSREMOTE-CHANGES.md -x OPSREMOTE-
  }
  
  void TerminalDisplay::setSelection(const QString& t)
-@@ -3252,6 +3334,10 @@
+@@ -3252,6 +3447,10 @@
      {
          QApplication::clipboard()->setText(t, QClipboard::Selection);
      }
@@ -620,7 +781,7 @@ diff -ru --unidirectional-new-file -x .git -x OPSREMOTE-CHANGES.md -x OPSREMOTE-
  }
  
  void TerminalDisplay::copyClipboard()
-@@ -3683,22 +3769,9 @@
+@@ -3683,22 +3882,9 @@
    }
    else
    {
@@ -646,7 +807,17 @@ diff -ru --unidirectional-new-file -x .git -x OPSREMOTE-CHANGES.md -x OPSREMOTE-
    }
  
    emit sendStringToEmu(dropText.toLocal8Bit().constData());
-@@ -3773,8 +3846,15 @@
+@@ -3730,6 +3916,9 @@
+                                                 " by pressing Ctrl+S."
+                                                "  Press <b>Ctrl+Q</b> to resume.</qt>"),
+                                                this );
++            // OpsRemote addition: said, not guessed (the program shows
++            // every other label as plain text).
++            _outputSuspendedLabel->setTextFormat(Qt::RichText);
+ 
+             QPalette palette(_outputSuspendedLabel->palette());
+             //KColorScheme::adjustBackground(palette,KColorScheme::NeutralBackground);
+@@ -3773,8 +3962,15 @@
  
  void TerminalDisplay::setMargin(int i)
  {
@@ -662,7 +833,7 @@ diff -ru --unidirectional-new-file -x .git -x OPSREMOTE-CHANGES.md -x OPSREMOTE-
  }
  
  AutoScrollHandler::AutoScrollHandler(QWidget* parent)
-@@ -3802,11 +3882,13 @@
+@@ -3802,11 +3998,13 @@
      Q_ASSERT( watched == parent() );
      Q_UNUSED( watched )
  
@@ -677,7 +848,7 @@ diff -ru --unidirectional-new-file -x .git -x OPSREMOTE-CHANGES.md -x OPSREMOTE-
              bool mouseInWidget = widget()->rect().contains(mouseEvent->pos());
  
              if (mouseInWidget)
-@@ -3823,7 +3905,7 @@
+@@ -3823,7 +4021,7 @@
                  break;
          }
          case QEvent::MouseButtonRelease:
@@ -686,6 +857,27 @@ diff -ru --unidirectional-new-file -x .git -x OPSREMOTE-CHANGES.md -x OPSREMOTE-
              {
                  killTimer(_timerId);
                  _timerId = 0;
+@@ -3838,6 +4036,20 @@
+ 
+ ScrollBar::ScrollBar(QWidget* parent) : QScrollBar(parent) {}
+ 
++// OpsRemote addition: Qt's "windows11" style makes a scroll bar's background
++// transparent, so the filling asked for in the constructor of TerminalDisplay
++// drew nothing and the strip stayed black.
++void ScrollBar::paintEvent(QPaintEvent* event)
++{
++  if (autoFillBackground())
++  {
++    QColor strip = QApplication::palette().color(QPalette::Window);
++    strip.setAlpha(255);
++    QPainter(this).fillRect(rect(), strip);
++  }
++  QScrollBar::paintEvent(event);
++}
++
+ void ScrollBar::enterEvent(QEnterEvent* event)
+ {
+   // show the mouse cursor that was auto-hidden
 diff -ru --unidirectional-new-file -x .git -x OPSREMOTE-CHANGES.md -x OPSREMOTE-CHANGES.patch a/lib/TerminalDisplay.h b/lib/TerminalDisplay.h
 --- a/lib/TerminalDisplay.h
 +++ b/lib/TerminalDisplay.h
@@ -704,7 +896,7 @@ diff -ru --unidirectional-new-file -x .git -x OPSREMOTE-CHANGES.md -x OPSREMOTE-
  
      /** change and wrap text corresponding to paste mode **/
      void bracketText(QString& text) const;
-@@ -431,6 +435,12 @@
+@@ -431,6 +435,15 @@
      void setMotionAfterPasting(MotionAfterPasting action);
      int motionAfterPasting();
      void setConfirmMultilinePaste(bool confirmMultilinePaste);
@@ -714,10 +906,13 @@ diff -ru --unidirectional-new-file -x .git -x OPSREMOTE-CHANGES.md -x OPSREMOTE-
 +    // OpsRemote addition: several pasted lines go as if typed, not as one
 +    // block (bracketed paste); the confirmation offers it for each paste.
 +    void setPasteLineByLine(bool lineByLine) { _pasteLineByLine = lineByLine; }
++    // OpsRemote addition: text hardly different from its background is drawn
++    // darker (or lighter on a dark one); see readableColor().
++    void setReadableText(bool readable);
      void setTrimPastedTrailingNewlines(bool trimPastedTrailingNewlines);
  
      /** Show destination URL tooltips when hovering link hotspots. */
-@@ -595,6 +605,9 @@
+@@ -595,6 +608,9 @@
  
     // qtermwidget signals
  	void copyAvailable(bool);
@@ -727,7 +922,7 @@ diff -ru --unidirectional-new-file -x .git -x OPSREMOTE-CHANGES.md -x OPSREMOTE-
  	void termGetFocus();
  	void termLostFocus();
  
-@@ -730,7 +743,8 @@
+@@ -730,7 +746,8 @@
      void scrollImage(int lines , const QRect& region);
  
      // shows the multiline prompt
@@ -737,15 +932,35 @@ diff -ru --unidirectional-new-file -x .git -x OPSREMOTE-CHANGES.md -x OPSREMOTE-
  
      void calcGeometry();
      void propagateSize();
-@@ -884,6 +898,8 @@
+@@ -760,6 +777,8 @@
+ 
+     bool isLineChar(Character c) const;
+     bool isLineCharString(const std::wstring& string) const;
++    // OpsRemote addition: the colour a character's text is drawn in.
++    QColor textColor(const Character& character) const;
+ 
+     void hideStaleMouse() const; // conditionally hides the mouse cursor
+ 
+@@ -884,6 +903,9 @@
  
      MotionAfterPasting mMotionAfterPasting;
      bool _confirmMultilinePaste;
 +    bool _editMultilinePaste = false; // OpsRemote addition
 +    bool _pasteLineByLine = false; // OpsRemote addition
++    bool _readableText = false; // OpsRemote addition
      bool _trimPastedTrailingNewlines;
      bool _linkTooltipsEnabled;
      QTimer* _linkTooltipTimer;
+@@ -936,6 +958,9 @@
+ 
+ public:
+     ScrollBar(QWidget* parent = nullptr);
++
++    // OpsRemote addition: always an opaque strip, whatever the style does.
++    void paintEvent(QPaintEvent* event) override;
+ protected:
+     void enterEvent(QEnterEvent* event) override;
+ };
 diff -ru --unidirectional-new-file -x .git -x OPSREMOTE-CHANGES.md -x OPSREMOTE-CHANGES.patch a/lib/Vt102Emulation.cpp b/lib/Vt102Emulation.cpp
 --- a/lib/Vt102Emulation.cpp
 +++ b/lib/Vt102Emulation.cpp
@@ -802,7 +1017,7 @@ diff -ru --unidirectional-new-file -x .git -x OPSREMOTE-CHANGES.md -x OPSREMOTE-
      connect(m_impl->m_session, SIGNAL(finished()), this, SLOT(sessionFinished()));
      connect(m_impl->m_session, &Session::titleChanged, this, &QTermWidget::titleChanged);
      connect(m_impl->m_session, &Session::currentDirectoryChanged, this, &QTermWidget::currentDirectoryChanged);
-@@ -604,6 +614,28 @@
+@@ -604,6 +614,34 @@
      m_impl->m_terminalDisplay->pasteSelection();
  }
  
@@ -815,6 +1030,12 @@ diff -ru --unidirectional-new-file -x .git -x OPSREMOTE-CHANGES.md -x OPSREMOTE-
 +void QTermWidget::setEditMultilinePaste(bool edit)
 +{
 +    m_impl->m_terminalDisplay->setEditMultilinePaste(edit);
++}
++
++// OpsRemote addition.
++void QTermWidget::setReadableText(bool readable)
++{
++    m_impl->m_terminalDisplay->setReadableText(readable);
 +}
 +
 +// OpsRemote addition.
@@ -831,7 +1052,7 @@ diff -ru --unidirectional-new-file -x .git -x OPSREMOTE-CHANGES.md -x OPSREMOTE-
  void QTermWidget::setZoom(int step)
  {
      QFont font = m_impl->m_terminalDisplay->getVTFont();
-@@ -764,6 +796,12 @@
+@@ -764,6 +802,12 @@
      return m_impl->m_session->getPtySlaveFd();
  }
  
@@ -844,7 +1065,7 @@ diff -ru --unidirectional-new-file -x .git -x OPSREMOTE-CHANGES.md -x OPSREMOTE-
  QString QTermWidget::getPtyName() const
  {
      return m_impl->m_session->getPtyName();
-@@ -858,6 +896,22 @@
+@@ -858,6 +902,22 @@
      m_impl->m_terminalDisplay->setTrimPastedTrailingNewlines(trimPastedTrailingNewlines);
  }
  
@@ -936,7 +1157,7 @@ diff -ru --unidirectional-new-file -x .git -x OPSREMOTE-CHANGES.md -x OPSREMOTE-
  public slots:
      // Copy selection to clipboard
      void copyClipboard();
-@@ -326,6 +353,18 @@
+@@ -326,6 +353,21 @@
      // Paste selection to terminal
      void pasteSelection();
  
@@ -948,6 +1169,9 @@ diff -ru --unidirectional-new-file -x .git -x OPSREMOTE-CHANGES.md -x OPSREMOTE-
 +    // OpsRemote addition: several pasted lines go as if typed instead of as
 +    // one block (bracketed paste); the confirmation starts with this choice.
 +    void setPasteLineByLine(bool lineByLine);
++    // OpsRemote addition: text hardly different from its background is drawn
++    // darker (or lighter on a dark one). Off by default.
++    void setReadableText(bool readable);
 +
 +    // True while the program in the terminal has asked for mouse events.
 +    bool terminalUsesMouse() const;

@@ -4,6 +4,7 @@
 // MainWindow: opening sessions in tabs: local terminals and programs, containers, session tabs and their menus, activity marks, startup tabs.
 
 #include "mainwindow_p.h"
+#include "stayactive.h"
 
 using namespace mainwindow_p;
 
@@ -848,6 +849,7 @@ void MainWindow::addSessionTab(QWidget *page, const QString &title, const QStrin
     page->setProperty("opsremoteTabTitle", title);
     page->setProperty("opsremoteTabToolTip", toolTip);
     watchConnectionInfo(page);
+    new StayActiveFor(page);
     // A terminal opened for Split Right / Split Down goes into that tab.
     if (const auto pending = std::exchange(m_pendingSplit, {}); pending.beside) {
         if (auto *terminal = qobject_cast<TerminalPage *>(page)) {
@@ -1096,8 +1098,14 @@ void MainWindow::offerToSavePassword(QWidget *page, const QString &key, const QS
         return;
     }
     // Without the bars above the panes: a question that does not block the window.
-    auto *box = new QMessageBox(QMessageBox::Question, QStringLiteral("Save Password"), text,
-                                QMessageBox::Save | QMessageBox::Cancel, this);
+    askToSaveSecret(this, text, replaces, save, forget);
+}
+
+void MainWindow::askToSaveSecret(QWidget *over, const QString &question, bool replaces, std::function<void()> save,
+                                 std::function<void()> forget)
+{
+    auto *box = new QMessageBox(QMessageBox::Question, QStringLiteral("Save Password"), question,
+                                QMessageBox::Save | QMessageBox::Cancel, over);
     box->button(QMessageBox::Cancel)->setText(QStringLiteral("Not now"));
     if (replaces)
         box->button(QMessageBox::Save)->setText(QStringLiteral("Replace"));
@@ -1108,5 +1116,55 @@ void MainWindow::offerToSavePassword(QWidget *page, const QString &key, const QS
         forget();
     });
     box->open();
+}
+
+QString MainWindow::tunnelKeyFile(const SavedTunnel &tunnel) const
+{
+    if (tunnel.server.startsWith(JumpHost::SessionPrefix)) {
+        const auto session = m_sessions.constFind(tunnel.server.mid(JumpHost::SessionPrefix.size()));
+        return session == m_sessions.cend()
+                   ? QString()
+                   : sessionSshOptions(*session).appliedTo(loadSshPreferences()).identityFile;
+    }
+    return tunnel.logOn == SavedTunnel::LogOn::Key         ? tunnel.identityFile
+           : tunnel.logOn == SavedTunnel::LogOn::Automatic ? loadSshPreferences().identityFile
+                                                           : QString();
+}
+
+void MainWindow::offerToSaveTunnelSecret(const SavedTunnel &tunnel, bool passphrase, const QString &secret,
+                                         bool replaces, const std::function<void()> &saved)
+{
+    const QString file = passphrase ? tunnelKeyFile(tunnel) : QString();
+    const QString key = passphrase ? (file.isEmpty() ? QString() : keyPassphraseVaultKey(file))
+                                   : tunnelPasswordKey(tunnel.server);
+    if (!m_security.offerToSave || key.isEmpty() || secret.isEmpty()
+        || (!m_vault.needsUnlock(key) && m_vault.passwordForSession(key) == secret))
+        return;
+    const auto info = describeTunnelServer(tunnel.server, tunnel.via);
+    const QString what = passphrase
+        ? QStringLiteral("the passphrase of the key %1").arg(QFileInfo(file).fileName())
+        : QStringLiteral("the password for %1").arg(info.valid ? info.label : tunnel.name);
+    const std::shared_ptr<QString> kept(new QString(secret), [](QString *text) {
+        text->fill(QChar(0));
+        delete text;
+    });
+    qInfo("Password: offered to save for a tunnel");
+    askToSaveSecret(
+        m_tunnelsWindow && m_tunnelsWindow->isVisible() ? static_cast<QWidget *>(m_tunnelsWindow) : this,
+        (replaces ? QStringLiteral("Replace the saved one with %1 that just worked?")
+                  : QStringLiteral("Save %1? The tunnel then starts without asking.")).arg(what),
+        replaces,
+        [this, kept, key, saved] {
+            QString error;
+            if (m_vault.needsVault(key) && !ensureVaultUnlocked())
+                return;
+            if (!m_vault.setPassword(key, *kept, &error)) {
+                QMessageBox::warning(this, QStringLiteral("Could not save password"), error);
+                return;
+            }
+            qInfo("Password: saved for a tunnel");
+            saved();
+        },
+        [] {});
 }
 

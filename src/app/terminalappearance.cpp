@@ -100,6 +100,8 @@ TerminalAppearance TerminalAppearance::overriddenBy(const TerminalAppearance &ov
         result.confirmMultilinePaste = override.confirmMultilinePaste;
     if (override.pasteLineByLine >= 0)
         result.pasteLineByLine = override.pasteLineByLine;
+    if (override.readableText >= 0)
+        result.readableText = override.readableText;
     if (override.uploadDroppedFiles >= 0)
         result.uploadDroppedFiles = override.uploadDroppedFiles;
     return result;
@@ -316,6 +318,22 @@ TerminalAppearanceEditor::TerminalAppearanceEditor(const TerminalAppearance &val
     m_sizeSpin->setValue(shownFont.pointSize());
     fontRow->addWidget(m_sizeSpin);
     form->addRow(QStringLiteral("Font:"), fontRow);
+    // On or off for this session; the inherited choice first, then only the
+    // other one (inheritance.h).
+    const auto onOff = [this](bool inherited, int value) {
+        auto *box = new QComboBox(this);
+        addInheritedItem(box, inherited ? QStringLiteral("On") : QStringLiteral("Off"), -1);
+        box->addItem(inherited ? QStringLiteral("Off") : QStringLiteral("On"), inherited ? 0 : 1);
+        box->setCurrentIndex(qMax(0, box->findData(value)));
+        return box;
+    };
+    if (overrideMode) {
+        m_readableCombo = onOff(loadTerminalBehaviour().readableText, value.readableText);
+        m_readableCombo->setToolTip(QStringLiteral(
+            "On: text hard to tell from its background, such as yellow on white, is drawn darker, or "
+            "lighter on a dark background. Off: colours exactly as the program sends them."));
+        form->addRow(QStringLiteral("Readable text:"), m_readableCombo);
+    }
 
     m_preview = new QTermWidget(0, this);
     registerTerminalResources(m_preview);
@@ -333,16 +351,7 @@ TerminalAppearanceEditor::TerminalAppearanceEditor(const TerminalAppearance &val
     m_preview->installEventFilter(this);
     form->addRow(QStringLiteral("Preview:"), m_preview);
     if (overrideMode) {
-        // On or off for this session; the inherited choice first, then only
-        // the other one (inheritance.h).
         const auto &mouse = Clipboard::preferences();
-        const auto onOff = [this](bool inherited, int value) {
-            auto *box = new QComboBox(this);
-            addInheritedItem(box, inherited ? QStringLiteral("On") : QStringLiteral("Off"), -1);
-            box->addItem(inherited ? QStringLiteral("Off") : QStringLiteral("On"), inherited ? 0 : 1);
-            box->setCurrentIndex(qMax(0, box->findData(value)));
-            return box;
-        };
         auto *copyPaste = addFormCard(cards, QStringLiteral("Copy & paste"), this);
         m_linksCombo = onOff(mouse.links != QStringLiteral("off"), value.linksEnabled);
         m_linksCombo->setToolTip(QStringLiteral("Detected web addresses and links sent by programs."));
@@ -375,7 +384,7 @@ TerminalAppearanceEditor::TerminalAppearanceEditor(const TerminalAppearance &val
             changed();
     };
     connect(m_schemeCombo, &QComboBox::currentIndexChanged, this, refresh);
-    for (auto *box : {m_linksCombo, m_confirmCombo, m_lineByLineCombo, m_dropCombo})
+    for (auto *box : {m_readableCombo, m_linksCombo, m_confirmCombo, m_lineByLineCombo, m_dropCombo})
         if (box)
             connect(box, &QComboBox::currentIndexChanged, this, refresh);
     connect(m_fontCombo, &QFontComboBox::currentFontChanged, this, refresh);
@@ -396,6 +405,8 @@ TerminalAppearance TerminalAppearanceEditor::value() const
 {
     TerminalAppearance result;
     result.colorScheme = m_schemeCombo->currentData().toString();
+    if (m_readableCombo)
+        result.readableText = m_readableCombo->currentData().toInt();
     if (m_linksCombo)
         result.linksEnabled = m_linksCombo->currentData().toInt();
     if (m_confirmCombo)
@@ -436,5 +447,7 @@ void TerminalAppearanceEditor::updatePreview()
 {
     const auto shown = m_overrideMode ? m_defaults.overriddenBy(value()) : value();
     applyTerminalAppearance(m_preview, shown);
+    m_preview->setReadableText(shown.readableText < 0 ? loadTerminalBehaviour().readableText
+                                                      : shown.readableText == 1);
     writePreview();
 }

@@ -5,15 +5,18 @@ OpsRemote builds libvncclient from the official LibVNCServer 0.9.15 release
 `packaging/windows/Dockerfile`), with three security fixes from upstream's
 own repository applied, because no release contains them yet. Modified for
 OpsRemote by Thanos Athanasopoulos in 2026, as the GPL requires changed
-files to state. The patches are unchanged upstream commits, in `patches/`.
+files to state. The first three patches are unchanged upstream commits; the
+fourth is OpsRemote's own. All are in `patches/`.
 
 | Patch | Upstream commit | Fixes |
 |---|---|---|
 | `0001-libvncclient-ultrazip-subrectangle-bounds.patch` | `009008e` (2026-03-22) | Heap out-of-bounds read in UltraZip decoding (GHSA-87q7-v983-qwcj) |
 | `0002-libvncclient-tight-gradient-overflow.patch` | `5b27054` (2026-05-06) | Heap and stack out-of-bounds writes in Tight gradient decoding (CVE-2026-44988, GHSA-jcc5-8wj4-7c58) |
 | `0003-libvncclient-tight-too-many-rows.patch` | `540332b` (2026-05-29) | Heap out-of-bounds write when Tight decompresses more rows than the rectangle has (CVE-2026-50538, GHSA-v9pm-47h4-jcq8) |
+| `0004-libvncclient-certificate-by-address.patch` | none (OpsRemote, 2026-12-25) | A server reached by IP address was refused even when its certificate names that address: the address was compared as a host name. It is now compared with the certificate's addresses; names are checked as before |
 
-A malicious VNC server could trigger each of them. The files changed are
-`src/libvncclient/ultra.c`, `src/libvncclient/tight.c` and
-`include/rfb/rfbclient.h` (a named constant only). When a LibVNCServer
-release includes these fixes, the patches are dropped.
+A malicious VNC server could trigger each of the first three. The files
+changed are `src/libvncclient/ultra.c`, `src/libvncclient/tight.c`,
+`include/rfb/rfbclient.h` (a named constant only) and
+`src/libvncclient/tls_openssl.c`. When a LibVNCServer release includes a
+fix, its patch is dropped.

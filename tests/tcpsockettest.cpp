@@ -1,19 +1,26 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 Thanos Athanasopoulos
 // Connections opened by src/platform/tcpsocket: an open port, a closed one, one
-// that never answers, a name with several addresses, a name that is not there.
+// that never answers, a name with several addresses, a name that is not there;
+// and that a program started meanwhile gets no copy of the connection.
 // Only this computer's own addresses are used.
 
 #include "tcpsocket.h"
 
 #include <QCoreApplication>
 #include <QElapsedTimer>
+#ifndef Q_OS_WIN
+#include <QProcess>
+#endif
 #include <QTcpServer>
 #include <QTcpSocket>
 
 #include <cstdio>
 #include <memory>
 #include <vector>
+#ifdef Q_OS_WIN
+#include <windows.h>
+#endif
 
 static int failures = 0;
 
@@ -47,6 +54,20 @@ static Attempt attempt(const QString &host, quint16 port, int milliseconds)
     return result;
 }
 
+// Whether a program started now would hold the connection open too.
+static bool inherited(TcpSocket::Handle socket)
+{
+#ifdef Q_OS_WIN
+    DWORD flags = HANDLE_FLAG_INHERIT;
+    return !GetHandleInformation(HANDLE(socket), &flags) || (flags & HANDLE_FLAG_INHERIT);
+#else
+    QProcess shell;
+    shell.start(QStringLiteral("/bin/sh"),
+                {QStringLiteral("-c"), QStringLiteral("test -e /dev/fd/%1 && echo there || echo gone").arg(socket)});
+    return !shell.waitForFinished(5000) || shell.readAllStandardOutput().trimmed() != "gone";
+#endif
+}
+
 int main(int argc, char **argv)
 {
     QCoreApplication app(argc, argv);
@@ -60,6 +81,15 @@ int main(int argc, char **argv)
     const quint16 open = server.serverPort();
     auto seen = attempt(here, open, 10000);
     check("open port", seen.connected && seen.milliseconds < 2000, seen.text());
+
+    {
+        QString error;
+        const auto socket = TcpSocket::connectTo(here, open, 10000, &error);
+        const bool copied = socket == TcpSocket::Invalid || inherited(socket);
+        check("no copy for started programs", !copied, copied ? QStringLiteral("inherited") : QStringLiteral("not inherited"));
+        if (socket != TcpSocket::Invalid)
+            TcpSocket::close(socket);
+    }
 
     // Only 127.0.0.1 listens; where localhost is ::1 too, that one refuses first.
     seen = attempt(QStringLiteral("localhost"), open, 10000);

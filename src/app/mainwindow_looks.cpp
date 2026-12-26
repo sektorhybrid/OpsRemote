@@ -96,11 +96,26 @@ void MainWindow::applyUiStyle(const QString &styleKey)
 void MainWindow::applyColorTheme(const QString &requestedKey)
 {
     // A Kvantum theme brings its own colours: "System" uses those.
-    if (requestedKey == QStringLiteral("system") && KvantumThemes::isKvantumKey(m_selectedStyleKey)) {
-        QApplication::setPalette(withFadedDisabledButtons(QApplication::style()->standardPalette()));
-        return;
-    }
-    QApplication::setPalette(withFadedDisabledButtons(paletteFor(requestedKey, m_customColors)));
+    const bool themeColors =
+        requestedKey == QStringLiteral("system") && KvantumThemes::isKvantumKey(m_selectedStyleKey);
+#if defined(Q_OS_MACOS) || defined(Q_OS_WIN)
+    // macOS draws title bars, toolbars, tabs and buttons itself, light or dark
+    // as the system is, and the Windows 11 style takes the text colour of menus
+    // and tabs from there: both are told to match a colour theme that is not.
+    const bool followsSystem = !themeColors
+        && (requestedKey == QStringLiteral("system") || requestedKey == QStringLiteral("auto"));
+    if (followsSystem)
+        QGuiApplication::styleHints()->setColorScheme(Qt::ColorScheme::Unknown);
+#endif
+    const QPalette palette = withFadedDisabledButtons(
+        themeColors ? QApplication::style()->standardPalette() : paletteFor(requestedKey, m_customColors));
+#if defined(Q_OS_MACOS) || defined(Q_OS_WIN)
+    if (!followsSystem)
+        QGuiApplication::styleHints()->setColorScheme(palette.color(QPalette::Window).lightness() < 128
+                                                          ? Qt::ColorScheme::Dark
+                                                          : Qt::ColorScheme::Light);
+#endif
+    QApplication::setPalette(palette);
 }
 
 // An inactive button's text halfway between its text and its background, so

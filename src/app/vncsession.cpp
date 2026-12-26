@@ -4,6 +4,7 @@
 #include "vncsession.h"
 
 #include "sessionthread.h"
+#include "systemtrust.h"
 
 #include <QMetaObject>
 #include <QTimer>
@@ -277,8 +278,23 @@ struct VncCallbacks
         if (!credential)
             return nullptr;
         if (type == rfbCredentialTypeX509) {
-            // No client certificate; the system's CA store checks the server.
+            // No client certificate; the system's authorities check the server
+            // and its name (libvncclient refuses, it cannot ask).
+            if (const auto file = SystemTrust::authoritiesFile(); !file.isEmpty())
+                credential->x509Credential.x509CACertFile = copyString(file);
             credential->x509Credential.x509CrlVerifyMode = rfbX509CrlVerifyNone;
+            // Already connected: from here on serverHost is only the name the
+            // certificate is checked against.
+            if (!owner->m_serverName.isEmpty()) {
+                char *name = copyString(owner->m_serverName);
+                if (!name) { // never check against the tunnel's name instead
+                    std::free(credential->x509Credential.x509CACertFile);
+                    std::free(credential);
+                    return nullptr;
+                }
+                std::free(client->serverHost);
+                client->serverHost = name;
+            }
             return credential;
         }
         if (type != rfbCredentialTypeUser) {
@@ -340,6 +356,7 @@ void VncSession::run(VncConnectionSettings settings)
     m_password = settings.password;
     settings.password.fill(QChar(0));
     m_username = settings.username;
+    m_serverName = settings.serverName;
     m_depth = options.colorDepth == 16 || options.colorDepth == 8 ? options.colorDepth : 32;
 
     const auto finish = [this](const QString &reason, bool error) {
@@ -456,6 +473,9 @@ void VncSession::run(VncConnectionSettings settings)
         repeaterHost = repeater.toUtf8();
         repeaterTarget = options.repeaterId.isEmpty() ? host
                                                       : ("ID:" + options.repeaterId.toUtf8());
+        // With an ID only the repeater knows which server it is.
+        if (options.repeaterId.isEmpty() && m_serverName.isEmpty())
+            m_serverName = settings.host;
         client->serverHost = strdup(repeaterHost.constData());
         client->serverPort = repeaterPort;
         client->destHost = strdup(repeaterTarget.constData());

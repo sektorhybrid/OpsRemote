@@ -50,6 +50,8 @@
 #include <QTimer>
 #include <QtDebug>
 #include <QUrl>
+#include <QHash>
+#include <cmath>
 #include <QMimeData>
 #include <QDrag>
 
@@ -892,6 +894,115 @@ void TerminalDisplay::drawCursor(QPainter& painter,
     }
 }
 
+// OpsRemote addition: readable text. Contrast as WCAG 2 defines it, from 1
+// (the same) to 21 (black on white); below 3, its lowest level, text is hard
+// to read.
+namespace {
+
+constexpr qreal ReadableContrast = 3.0;
+
+qreal luminance(const QColor& color)
+{
+    const auto linear = [](qreal part) {
+        return part <= 0.04045 ? part / 12.92 : std::pow((part + 0.055) / 1.055, 2.4);
+    };
+    return 0.2126 * linear(color.redF()) + 0.7152 * linear(color.greenF()) + 0.0722 * linear(color.blueF());
+}
+
+qreal contrast(qreal a, qreal b)
+{
+    return (qMax(a, b) + 0.05) / (qMin(a, b) + 0.05);
+}
+
+// The colour itself if it can be read on this background, otherwise mixed with
+// as little black or white as it takes.
+QColor readableColor(const QColor& text, const QColor& background)
+{
+    static QHash<quint64, QRgb> known; // drawing is on the GUI thread only
+    const quint64 key = (quint64(text.rgb()) << 32) | background.rgb();
+    if (const auto found = known.constFind(key); found != known.cend())
+        return QColor(*found);
+
+    const qreal behind = luminance(background);
+    const qreal before = luminance(text);
+    QColor result = text;
+    if (contrast(before, behind) < ReadableContrast)
+    {
+        // Lighter text gets lighter and darker text darker, unless that side
+        // has no room left (yellow on white).
+        const bool canLighten = contrast(1.0, behind) >= ReadableContrast;
+        const bool canDarken = contrast(0.0, behind) >= ReadableContrast;
+        const bool lighten = canLighten && (before > behind || !canDarken);
+        const int end = lighten ? 255 : 0;
+        const auto mixed = [&](int percent) {
+            const auto part = [&](int value) { return value + (end - value) * percent / 100; };
+            return QColor(part(text.red()), part(text.green()), part(text.blue()));
+        };
+        int low = 0, high = 100;
+        while (high - low > 1)
+        {
+            const int middle = (low + high) / 2;
+            (contrast(luminance(mixed(middle)), behind) < ReadableContrast ? low : high) = middle;
+        }
+        result = mixed(high);
+    }
+    if (known.size() >= 4096) // a picture in true colour, for example
+        known.clear();
+    known.insert(key, result.rgb());
+    return result;
+}
+
+// The terminal's own text or background colour, not one the program chose.
+bool isTerminalsOwn(const CharacterColor& color)
+{
+    for (const int which : {DEFAULT_FORE_COLOR, DEFAULT_BACK_COLOR})
+    {
+        CharacterColor own(COLOR_SPACE_DEFAULT, which);
+        if (color == own)
+            return true;
+        own.setIntensive();
+        if (color == own)
+            return true;
+    }
+    return false;
+}
+
+// Symbols that draw rather than write: lines and blocks, Braille dots (graphs),
+// Powerline separators, "legacy computing" blocks. Their colour has to match
+// the areas next to them.
+bool isDrawingSymbol(const Character& character)
+{
+    if (character.rendition & RE_EXTENDED_CHAR)
+        return false;
+    const quint32 c = character.character;
+    return (c >= 0x2500 && c <= 0x259F) || (c >= 0x2800 && c <= 0x28FF)
+           || (c >= 0xE0B0 && c <= 0xE0D7) || (c >= 0x1FB00 && c <= 0x1FBFF);
+}
+
+} // namespace
+
+void TerminalDisplay::setReadableText(bool readable)
+{
+    if (_readableText == readable)
+        return;
+    _readableText = readable;
+    update();
+}
+
+QColor TerminalDisplay::textColor(const Character& character) const
+{
+    const QColor text = character.foregroundColor.color(_colorTable);
+    if (!_readableText || isDrawingSymbol(character))
+        return text;
+    const QColor background = character.backgroundColor.color(_colorTable);
+    // Hidden on purpose: the program chose both colours, and the same. If it
+    // chose only one, it did not know the other (white text, white terminal).
+    if (text.rgb() == background.rgb() && !isTerminalsOwn(character.foregroundColor)
+        && !isTerminalsOwn(character.backgroundColor))
+        return text;
+    return readableColor(text, background);
+}
+
 void TerminalDisplay::drawCharacters(QPainter& painter,
                                      const QRect& rect,
                                      const std::wstring& text,
@@ -929,8 +1040,8 @@ void TerminalDisplay::drawCharacters(QPainter& painter,
     }
 
     // setup pen
-    const CharacterColor& textColor = ( invertCharacterColor ? style->backgroundColor : style->foregroundColor );
-    const QColor color = textColor.color(_colorTable);
+    // OpsRemote addition: textColor() instead of the character's own colour.
+    const QColor color = invertCharacterColor ? style->backgroundColor.color(_colorTable) : textColor(*style);
     QPen pen = painter.pen();
     if ( pen.color() != color )
     {
@@ -980,7 +1091,7 @@ void TerminalDisplay::drawTextFragment(QPainter& painter ,
     painter.save();
 
     // setup painter
-    const QColor foregroundColor = style->foregroundColor.color(_colorTable);
+    const QColor foregroundColor = textColor(*style); // OpsRemote addition: the cursor's colour too
     const QColor backgroundColor = style->backgroundColor.color(_colorTable);
 
     // draw background if different from the display's background color
@@ -1878,6 +1989,7 @@ void TerminalDisplay::drawContents(QPainter &paint, const QRect &rect)
       }
 
       bool lineDraw = isLineChar(_image[loc(x,y)]);
+      const bool symbol = isDrawingSymbol(_image[loc(x,y)]); // OpsRemote addition
       bool doubleWidth = (_image[ qMin(loc(x,y)+1,_imageSize) ].character == 0);
       int charWidth = fm.horizontalAdvance(QChar(c));
       bool bigWidth = _fixedFont && !doubleWidth && charWidth > _fontWidth;
@@ -1899,6 +2011,7 @@ void TerminalDisplay::drawContents(QPainter &paint, const QRect &rect)
              !(_fixedFont && (nxtC = _image[loc(x+len,y)].character) && (nxtCharWidth = fm.horizontalAdvance(QChar(nxtC))) < _fontWidth) &&
              !bigWidth &&
              !(_fixedFont && !nxtDoubleWidth && nxtC && nxtCharWidth > _fontWidth) &&
+             isDrawingSymbol(_image[loc(x+len,y)]) == symbol && // OpsRemote addition
              isLineChar(_image[loc(x+len,y)]) == lineDraw) // Assignment!
       {
         c = _image[loc(x+len,y)].character;
@@ -3803,6 +3916,9 @@ void TerminalDisplay::outputSuspended(bool suspended)
                                                 " by pressing Ctrl+S."
                                                "  Press <b>Ctrl+Q</b> to resume.</qt>"),
                                                this );
+            // OpsRemote addition: said, not guessed (the program shows
+            // every other label as plain text).
+            _outputSuspendedLabel->setTextFormat(Qt::RichText);
 
             QPalette palette(_outputSuspendedLabel->palette());
             //KColorScheme::adjustBackground(palette,KColorScheme::NeutralBackground);
@@ -3919,6 +4035,20 @@ bool AutoScrollHandler::eventFilter(QObject* watched,QEvent* event)
 }
 
 ScrollBar::ScrollBar(QWidget* parent) : QScrollBar(parent) {}
+
+// OpsRemote addition: Qt's "windows11" style makes a scroll bar's background
+// transparent, so the filling asked for in the constructor of TerminalDisplay
+// drew nothing and the strip stayed black.
+void ScrollBar::paintEvent(QPaintEvent* event)
+{
+  if (autoFillBackground())
+  {
+    QColor strip = QApplication::palette().color(QPalette::Window);
+    strip.setAlpha(255);
+    QPainter(this).fillRect(rect(), strip);
+  }
+  QScrollBar::paintEvent(event);
+}
 
 void ScrollBar::enterEvent(QEnterEvent* event)
 {

@@ -9,7 +9,7 @@ FROM almalinux:9
 # this layer until REFRESHED changes, so the date is raised on purpose (at
 # least monthly) with the base image pulled again; every step below is then
 # built again.
-ARG REFRESHED=2026-12-08
+ARG REFRESHED=2026-12-26
 RUN echo "distribution updates of ${REFRESHED}" && dnf -y upgrade --refresh && dnf clean all
 
 RUN dnf -y install epel-release dnf-plugins-core \
@@ -79,15 +79,16 @@ RUN curl -fsSLo /tmp/zstd.tar.gz \
 ARG LIBVNC_VERSION=0.9.15
 ARG LIBVNC_SHA256=62352c7795e231dfce044beb96156065a05a05c974e5de9e023d688d8ff675d7
 # Three upstream security fixes no LibVNCServer release has yet (Tight and
-# UltraZip decoding; see libvncserver/OPSREMOTE-CHANGES.md). A patch that no
-# longer applies stops the build.
+# UltraZip decoding), and our own for certificates checked by IP address; see
+# libvncserver/OPSREMOTE-CHANGES.md. A patch that no longer applies stops the
+# build.
 COPY libvncserver/patches/ /tmp/libvnc-patches/
 RUN dnf -y install libjpeg-turbo-devel patch && dnf clean all \
     && curl -fsSLo /tmp/libvnc.tar.gz \
         "https://github.com/LibVNC/libvncserver/archive/refs/tags/LibVNCServer-${LIBVNC_VERSION}.tar.gz" \
     && echo "${LIBVNC_SHA256}  /tmp/libvnc.tar.gz" | sha256sum -c - \
     && mkdir /tmp/libvnc && tar -C /tmp/libvnc --strip-components=1 -xf /tmp/libvnc.tar.gz \
-    && for patch in /tmp/libvnc-patches/*.patch; do patch -d /tmp/libvnc -p1 --forward --batch --fuzz=0 < "${patch}"; done \
+    && for patch in /tmp/libvnc-patches/*.patch; do patch -d /tmp/libvnc -p1 --forward --batch --fuzz=0 < "${patch}" || exit 1; done \
     && cmake -S /tmp/libvnc -B /tmp/libvnc/build -G Ninja \
         -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON \
         -DWITH_ZLIB=ON -DWITH_JPEG=ON -DWITH_OPENSSL=ON -DWITH_GNUTLS=OFF -DWITH_GCRYPT=OFF \

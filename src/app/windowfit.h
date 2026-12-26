@@ -28,6 +28,12 @@ void adjustSize(QWidget *window);
 // large as its content asks, never smaller than now, within the screen.
 void grow(QWidget *window);
 
+// The tallest window can be on its screen (without its title bar), and window
+// made that tall at most, kept on the screen: for one that works out its
+// height itself.
+int tallest(const QWidget *window);
+void setHeight(QWidget *window, int height);
+
 // page in a frameless scroll area that resizes it, for a tab or page that
 // can get taller than a small screen: tab widgets hold the scroll area
 // (indexOfPage finds it). It asks for the page's full size, so it only

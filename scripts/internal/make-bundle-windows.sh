@@ -9,6 +9,8 @@ set -euo pipefail
 PROJECT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
 # shellcheck source=lib/errors.sh
 source "${PROJECT_DIR}/scripts/internal/lib/errors.sh"
+# shellcheck source=lib/jobs.sh
+source "${PROJECT_DIR}/scripts/internal/lib/jobs.sh"
 BUILD_DIR="${BUILD_DIR:-${PROJECT_DIR}/build/windows}"
 DIST_DIR="${DIST_DIR:-${PROJECT_DIR}/build/stage}"
 BUNDLE_NAME="OpsRemote-windows-x86_64"
@@ -62,7 +64,8 @@ bundle_dependencies() {
 
 echo "==> Building Release configuration in ${BUILD_DIR}"
 mingw64-cmake -S "${PROJECT_DIR}" -B "${BUILD_DIR}" -G Ninja -DCMAKE_BUILD_TYPE=Release
-cmake --build "${BUILD_DIR}"
+jobs="$(build_jobs)"
+cmake --build "${BUILD_DIR}" --parallel "${jobs}"
 
 echo "==> Assembling ${BUNDLE}"
 # Keep the user's state from an earlier build of this bundle.

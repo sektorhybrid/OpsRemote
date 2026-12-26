@@ -159,6 +159,7 @@ private:
     enum class PromptPurpose { Username, Authentication };
 
     void applyMouseClipboard();
+    void applyReadableText();
     void createTerminal();
     // always: open the menu even when right-click is set to paste.
     void showTerminalMenu(const QPoint &position, bool always = false);

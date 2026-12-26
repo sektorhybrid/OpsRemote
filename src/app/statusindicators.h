@@ -155,6 +155,10 @@ private:
 // start the same distance below their tab bars, so they read as one line.
 constexpr int PanelRowTop = 4;
 int panelRowHeight(const QWidget *context);
+// macOS's own style, also inside our wrappers. It draws a push button only at
+// Apple's heights (cut in a lower strip; its tool button fits any height),
+// with empty room above and below it.
+bool usesMacStyle();
 
 // Whether the Messages and Transfers lists let the window show through
 // (Preferences → Appearance → Looks); solid by default.
@@ -175,6 +179,7 @@ class TabMessageStrip final : public QWidget
 public:
     explicit TabMessageStrip(QWidget *parent = nullptr);
     void showEntry(const MessageLog::Entry &entry, const QString &pane);
+    QString text() const { return m_entry.text; }
     void clear();
     // The tab's newest running transfer on the right, "+N" for the others;
     // ended: its state ("done", "failed") instead of its progress.

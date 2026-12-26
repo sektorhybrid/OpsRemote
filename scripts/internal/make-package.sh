@@ -184,9 +184,10 @@ Open again (macOS 14 and newer: System Settings > Privacy & Security >
 Open Anyway), or run in Terminal, in this folder:
   xattr -dr com.apple.quarantine OpsRemote.app
 
-The Linux and Windows programs are stored in the compressed folder. The
-first start of each version unpacks it into the runtime folder here, which
-takes a few seconds; later starts reuse it. Keep this folder writable.
+The Linux and Windows programs are stored in the compressed folder. Each
+start unpacks them into the runtime folder here, which takes a few seconds,
+and closing OpsRemote removes them again; Preferences > Data & backup can
+keep them for faster starts. Keep this folder writable.
 
 OpsRemote is free software by Thanos Athanasopoulos, under the GNU GPL
 version 3 or later (LICENSE). It includes third-party components under their

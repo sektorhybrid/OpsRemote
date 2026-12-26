@@ -19,6 +19,7 @@
 #include <QEventLoop>
 #include <QFormLayout>
 #include <QHeaderView>
+#include <QPushButton>
 #include <QToolButton>
 #include <QTreeWidget>
 #include <QPalette>
@@ -33,6 +34,7 @@
 #include <QProxyStyle>
 #include <QRadioButton>
 #include <QRegularExpression>
+#include <QScrollArea>
 #include <QScrollBar>
 #include <QStackedWidget>
 #include <QStyleOptionComboBox>
@@ -201,6 +203,8 @@ int missing(const QWidget *widget)
         const int icon = combo->itemIcon(combo->currentIndex()).isNull() ? 0 : combo->iconSize().width() + 4;
         const int text = qCeil(QFontMetricsF(combo->font()).horizontalAdvance(combo->currentText()));
         const int lost = qMax(0, text + icon - room);
+        // OPSREMOTE_TEST_LAYOUT_ROOM=1: also says the room of every drop-down
+        // text, and the colours of panels as they are seen.
         if (qEnvironmentVariableIsSet("OPSREMOTE_TEST_LAYOUT_ROOM"))
             say(QStringLiteral("layout room \"%1\": text %2, drawn in %3, field %4, box %5, wanted %6")
                     .arg(combo->currentText()).arg(text + icon).arg(room)
@@ -302,6 +306,32 @@ bool inspectField(QWidget *widget, const QWidget *page, const QString &name, Tot
     return true;
 }
 
+// Content wider than its scroll area: what is at the right is out of view,
+// though no field is cut (SSH Tunnels' Start on a small desktop, 2026-12-26).
+// Lists and texts may scroll sideways, a form may not.
+void inspectSideways(QWidget *page, const QString &name, Totals &totals)
+{
+    auto areas = page->findChildren<QScrollArea *>();
+    if (auto *own = qobject_cast<QScrollArea *>(page))
+        areas.prepend(own);
+    for (auto *area : areas) {
+        // A window meant to be seen whole that has to scroll (SSH Tunnels in
+        // macOS's own style, its bottom buttons cut, 2026-12-26).
+        if (const int below = area->verticalScrollBar()->maximum();
+            area->isVisible() && area->property("mustFit").toBool() && below > 0) {
+            ++totals.cut;
+            say(QStringLiteral("layout CUT %1: %2 px of the content are out of view at the bottom (%3 px shown)")
+                    .arg(name).arg(below).arg(area->viewport()->height()));
+        }
+        const int hidden = area->horizontalScrollBar()->maximum();
+        if (!area->isVisible() || !area->widget() || hidden <= 1)
+            continue;
+        ++totals.cut;
+        say(QStringLiteral("layout CUT %1: %2 px of the content are out of view at the right (%3 px shown)")
+                .arg(name).arg(hidden).arg(area->viewport()->width()));
+    }
+}
+
 void inspect(QWidget *page, const QString &name, Totals &totals)
 {
     ++totals.pages;
@@ -314,6 +344,7 @@ void inspect(QWidget *page, const QString &name, Totals &totals)
     for (auto *widget : page->findChildren<QWidget *>())
         if (inspectField(widget, page, name, totals))
             ++fields;
+    inspectSideways(page, name, totals);
     say(QStringLiteral("layout page %1: %2 fields").arg(name).arg(fields));
 }
 
@@ -456,19 +487,46 @@ void checkWindow(const QString &name, const std::function<void()> &open, Totals 
             if (button)
                 checkWindow(name + QStringLiteral(" / ") + withoutMnemonic(button->text()),
                             [button] { button->click(); }, totals, depth + 1);
-        // A "+ New…" menu button that fills the window itself (tunnels): the
-        // window again after each of its entries.
-        for (const QPointer<QToolButton> button : depth == 0 ? opened->findChildren<QToolButton *>() : QList<QToolButton *>()) {
-            if (!button || !button->isVisible() || !button->menu() || !button->text().startsWith(QStringLiteral("+ New")))
-                continue;
-            for (const QPointer<QAction> action : button->menu()->actions()) {
-                if (!action || !action->isEnabled() || action->isSeparator() || !guard)
-                    continue;
-                const auto entry = withoutMnemonic(action->text());
-                action->trigger();
-                settle(150);
+        // SSH Tunnels fills itself anew for every kind, and shows More Options
+        // as a panel: the window again with each of them.
+        QPointer<QComboBox> kinds;
+        QPointer<QPushButton> options;
+        if (depth == 0 && guard) {
+            // Without a tunnel its fields are hidden: make one.
+            for (auto *button : guard->findChildren<QPushButton *>())
+                if (button->isVisible() && button->text() == QStringLiteral("+ New Tunnel")) {
+                    button->click();
+                    settle(300);
+                    break;
+                }
+            for (auto *box : guard->findChildren<QComboBox *>())
+                if (box->isVisible() && box->accessibleName() == QStringLiteral("Kind"))
+                    kinds = box;
+            for (auto *button : guard->findChildren<QPushButton *>())
+                if (button->isVisible() && button->isCheckable() && button->text() == QStringLiteral("More Options"))
+                    options = button;
+        }
+        for (int row = 0; kinds && row < kinds->count(); ++row) {
+            const auto entry = kinds->itemText(row);
+            kinds->setCurrentIndex(row);
+            emit kinds->activated(row);
+            settle(150);
+            // Lines that show only sometimes have to fit as well.
+            if (guard)
+                for (auto *label : guard->findChildren<QLabel *>())
+                    if (label->property("sometimes").toBool())
+                        label->show();
+            settle(50);
+            if (guard)
                 inspectTabs(guard, name + QStringLiteral(" / ") + entry, totals);
-            }
+        }
+        if (options) {
+            options->setChecked(true);
+            settle(150);
+            if (guard)
+                inspectTabs(guard, name + QStringLiteral(" / More Options"), totals);
+            if (options)
+                options->setChecked(false);
         }
         if (auto *dialog = qobject_cast<QDialog *>(guard.data()))
             dialog->reject();

@@ -6,6 +6,8 @@ set -euo pipefail
 PROJECT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 # shellcheck source=internal/lib/errors.sh
 source "${PROJECT_DIR}/scripts/internal/lib/errors.sh"
+# shellcheck source=internal/lib/jobs.sh
+source "${PROJECT_DIR}/scripts/internal/lib/jobs.sh"
 BUILD_DIR="${BUILD_DIR:-${PROJECT_DIR}/build/dev}"
 BUILD_TYPE="${BUILD_TYPE:-Debug}"
 PACKAGE_DIR="${PROJECT_DIR}/dist/OpsRemote"
@@ -111,7 +113,9 @@ run_package() {
 
 dev_build() {
     cmake -S "${PROJECT_DIR}" -B "${BUILD_DIR}" -DCMAKE_BUILD_TYPE="${BUILD_TYPE}"
-    cmake --build "${BUILD_DIR}" --parallel
+    local jobs
+    jobs="$(build_jobs)"
+    cmake --build "${BUILD_DIR}" --parallel "${jobs}"
 }
 
 dev_run() {

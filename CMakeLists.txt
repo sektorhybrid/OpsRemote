@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: 2026 Thanos Athanasopoulos
 cmake_minimum_required(VERSION 3.21)
 
-project(OpsRemote VERSION 0.7.0 LANGUAGES CXX)
+project(OpsRemote VERSION 0.7.1 LANGUAGES CXX)
 # A pre-release label ("beta.1", "rc.1"; empty for a release): the version
 # is then 0.6.6-beta.1 (About page, archive names, tag v0.6.6-beta.1).
 set(OPSREMOTE_VERSION_LABEL "")
@@ -103,6 +103,29 @@ add_executable(tcp-socket-test EXCLUDE_FROM_ALL
 target_include_directories(tcp-socket-test PRIVATE src/platform)
 target_link_libraries(tcp-socket-test PRIVATE Qt6::Network $<$<BOOL:${WIN32}>:ws2_32>)
 add_test(NAME tcp-socket COMMAND tcp-socket-test)
+# Labels, message boxes and tooltips show texts as they are.
+add_executable(plain-texts-test EXCLUDE_FROM_ALL
+    tests/plaintextstest.cpp
+    src/app/plaintexts.cpp
+)
+target_include_directories(plain-texts-test PRIVATE src/app)
+target_link_libraries(plain-texts-test PRIVATE Qt6::Widgets)
+add_test(NAME plain-texts COMMAND plain-texts-test)
+set_tests_properties(plain-texts PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+# Server certificates: issuer, name, dates, chain.
+add_executable(system-trust-test EXCLUDE_FROM_ALL
+    tests/systemtrusttest.cpp
+    src/app/systemtrust.cpp
+    src/platform/appdirs.cpp
+    $<IF:$<BOOL:${WIN32}>,src/platform/appdirs_windows.cpp,src/platform/appdirs_unix.cpp>
+)
+target_include_directories(system-trust-test PRIVATE src/app src/platform)
+target_link_libraries(system-trust-test PRIVATE Qt6::Network PkgConfig::LIBCRYPTO)
+if(APPLE)
+    target_sources(system-trust-test PRIVATE src/platform/appdirs_macos.cpp)
+    target_link_libraries(system-trust-test PRIVATE "-framework CoreFoundation")
+endif()
+add_test(NAME system-trust COMMAND system-trust-test)
 # Every saved setting with its default, against the committed snapshot.
 add_test(NAME settings-schema
          COMMAND "${CMAKE_COMMAND}" "-DAPP=$<TARGET_FILE:opsremote>"
@@ -208,6 +231,13 @@ qt_add_executable(opsremote
     src/app/keymanager.h
     src/platform/pageant.h
     src/platform/processinfo.h
+    src/platform/programoutput.h
+    src/platform/stayactive.h
+    src/platform/taskbarpin.h
+    src/app/systemtrust.cpp
+    src/app/systemtrust.h
+    src/app/plaintexts.cpp
+    src/app/plaintexts.h
     src/app/portforward.cpp
     src/app/proxy.cpp
     src/app/proxy.h
@@ -415,6 +445,9 @@ if(WIN32)
         src/platform/appdirs_windows.cpp
         src/platform/commandline_windows.cpp
         src/platform/pageant_windows.cpp
+        src/platform/programoutput_windows.cpp
+        src/platform/stayactive_none.cpp
+        src/platform/taskbarpin_windows.cpp
         src/platform/processinfo_windows.cpp
         src/platform/systemcredentials_windows.cpp
         src/platform/tcpkeepalive_windows.cpp
@@ -425,18 +458,22 @@ else()
         src/platform/appdirs_unix.cpp
         src/platform/commandline_unix.cpp
         src/platform/pageant_none.cpp
+        src/platform/programoutput_unix.cpp
+        src/platform/taskbarpin_none.cpp
         src/platform/tcpkeepalive_unix.cpp
         src/platform/tcpsocket_unix.cpp)
     if(APPLE)
         target_sources(opsremote PRIVATE
             src/platform/appdirs_macos.cpp
             src/platform/processinfo_libproc.cpp
+            src/platform/stayactive_macos.cpp
             src/platform/systemcredentials_keychain.cpp
             src/platform/threadtimes_mach.cpp)
         target_link_libraries(opsremote PRIVATE "-framework Security" "-framework CoreFoundation")
     else()
         target_sources(opsremote PRIVATE
             src/platform/processinfo_proc.cpp
+            src/platform/stayactive_none.cpp
             src/platform/systemcredentials_libsecret.cpp
             src/platform/threadtimes_posix.cpp)
     endif()

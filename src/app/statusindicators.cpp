@@ -444,7 +444,6 @@ ListCard listCard(QWidget *anchor, const QString &title, const QString &buttonTe
     layout->setSpacing(unit / 2);
     auto *header = new QHBoxLayout;
     auto *heading = new QLabel(card);
-    heading->setTextFormat(Qt::PlainText);
     heading->setText(title);
     QFont headingFont = heading->font();
     headingFont.setBold(true);
@@ -489,7 +488,6 @@ void showMessageList(QWidget *anchor, const QString &title, const QList<MessageL
         time->setAlignment(Qt::AlignTop);
         row->addWidget(time);
         auto *text = new QLabel(list);
-        text->setTextFormat(Qt::PlainText);
         text->setText(entry.text);
         text->setWordWrap(true);
         text->setTextInteractionFlags(Qt::TextSelectableByMouse);
@@ -541,16 +539,12 @@ int panelRowHeight(const QWidget *context)
     return probe.sizeHint().height();
 }
 
-namespace {
-// macOS's own style draws a push button only at Apple's heights and cuts its
-// text in the lower strip; its tool button fits any height.
-bool pushButtonsCut()
+bool usesMacStyle()
 {
     const QStyle *style = QApplication::style();
     while (auto *proxy = qobject_cast<const QProxyStyle *>(style))
         style = proxy->baseStyle();
     return style->inherits("QMacStyle");
-}
 }
 
 TabMessageStrip::TabMessageStrip(QWidget *parent) : QWidget(parent)
@@ -682,7 +676,7 @@ void TabMessageStrip::showPrompt(const QString &text, bool warning, const QStrin
     m_entry.level = warning ? MessageLog::Level::Warning : MessageLog::Level::Notice;
     m_pane = pane;
     // The same buttons again keep their widgets (no flicker on updates).
-    const bool toolButtons = pushButtonsCut();
+    const bool toolButtons = usesMacStyle();
     bool same = m_buttons.size() == buttons.size();
     for (int index = 0; same && index < buttons.size(); ++index)
         same = m_buttons[index]->text() == buttons[index].first
@@ -1154,7 +1148,6 @@ void showTransferList(QWidget *anchor, const std::function<bool(QWidget *)> &inc
             TransferRow shown;
             auto *top = new QHBoxLayout;
             shown.name = new QLabel(rowWidget);
-            shown.name->setTextFormat(Qt::PlainText);
             shown.name->setMinimumWidth(1);
             top->addWidget(shown.name, 1);
             shown.percent = new QLabel(rowWidget);
@@ -1167,7 +1160,6 @@ void showTransferList(QWidget *anchor, const std::function<bool(QWidget *)> &inc
             shown.bar->setFixedHeight(qMax(4, unit / 3));
             texts->addWidget(shown.bar);
             shown.detail = new QLabel(rowWidget);
-            shown.detail->setTextFormat(Qt::PlainText);
             shown.detail->setMinimumWidth(1);
             shown.detail->setEnabled(false);
             QFont small = shown.detail->font();

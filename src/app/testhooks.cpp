@@ -62,11 +62,18 @@
 #include <QAbstractSpinBox>
 #include <QUrl>
 #include <QHeaderView>
+#include <QToolTip>
+#include <QHelpEvent>
 #include <QScrollBar>
 #include <QThread>
 #include <QTimer>
 #include <QTreeView>
 #include <QSplitter>
+#include <QStatusBar>
+#include <QStyle>
+#include <QTabBar>
+#include <QStyleOptionComboBox>
+#include <QToolBar>
 #include <QToolButton>
 #include <QTreeWidget>
 #include <QTreeWidgetItemIterator>
@@ -232,6 +239,20 @@ int runHeadlessTest()
 
 namespace {
 
+// A status with the line below it ("status | more"), whole even when cut;
+// any other label's text.
+QString tunnelStatus(const QLabel *label)
+{
+    const auto whole = [](const QLabel *line) {
+        return (line->toolTip().isEmpty() ? line->text() : line->toolTip()).simplified();
+    };
+    if (label->parentWidget()->objectName() == QStringLiteral("tunnelStatus"))
+        for (const auto *line : label->parentWidget()->findChildren<QLabel *>())
+            if (line != label && !line->text().isEmpty())
+                return QStringLiteral("%1 | %2").arg(whole(label), whole(line));
+    return whole(label);
+}
+
 // The mouse as a user moves it: pressed at from, moved to to, released.
 void dragMouse(QWidget *widget, QPointF from, QPointF to)
 {
@@ -245,26 +266,237 @@ void dragMouse(QWidget *widget, QPointF from, QPointF to)
     send(QEvent::MouseButtonRelease, to, Qt::LeftButton, Qt::NoButton);
 }
 
+double lightOf(const QColor &colour)
+{
+    const auto part = [](double c) { return c <= 0.03928 ? c / 12.92 : std::pow((c + 0.055) / 1.055, 2.4); };
+    return 0.2126 * part(colour.redF()) + 0.7152 * part(colour.greenF()) + 0.0722 * part(colour.blueF());
+}
+
+double contrastOf(const QColor &a, const QColor &b)
+{
+    const double one = lightOf(a), other = lightOf(b);
+    return (qMax(one, other) + 0.05) / (qMin(one, other) + 0.05);
+}
+
+// The colour most of this part of a picture has.
+QColor mainColour(const QImage &image)
+{
+    QHash<QRgb, int> found;
+    for (int y = 0; y < image.height(); ++y)
+        for (int x = 0; x < image.width(); ++x)
+            ++found[image.pixel(x, y)];
+    QRgb most = 0;
+    for (auto it = found.cbegin(); it != found.cend(); ++it)
+        if (it.value() > found.value(most))
+            most = it.key();
+    return QColor::fromRgb(most);
+}
+
+// The colour in this part of a picture that differs most from what is behind.
+QColor clearestColour(const QImage &image, const QColor &behind)
+{
+    QColor clearest = behind;
+    for (int y = 0; y < image.height(); ++y)
+        for (int x = 0; x < image.width(); ++x)
+            if (const QColor here = image.pixelColor(x, y); contrastOf(here, behind) > contrastOf(clearest, behind))
+                clearest = here;
+    return clearest;
+}
+
+void judgeLook(int *faults, const QString &what, const QString &seen, bool good)
+{
+    *faults += good ? 0 : 1;
+    std::printf("look %s: %s, %s\n", qPrintable(what), qPrintable(seen), good ? "good" : "FAULT");
+}
+
+// The second part of checkLook(): the window's picture, its bars and what
+// stands on them. Closes the window when done.
+void showAndMeasureWindow(MainWindow &window, TerminalPage *page, QTermWidget *terminal, QWidget *display,
+                          const QString &file, int *faults)
+{
+    // The window's picture, with ordinary output, and its bars.
+    page->setAppearance({});
+    QTimer::singleShot(1000, &window, [=] {
+        const QByteArray shown = "\x1b[0m\x1b[2J\x1b[H\x1b[?25h"
+            "PS C:\\> \x1b[93mGet-ChildItem\x1b[0m \x1b[90m-Force\x1b[0m \x1b[36m'C:\\Temp'\x1b[0m\r\n"
+            "\x1b[93mWARNING: bright yellow\x1b[0m  \x1b[33myellow\x1b[0m  \x1b[92mbright green\x1b[0m  "
+            "\x1b[96mbright cyan\x1b[0m  \x1b[97mbright white\x1b[0m  \x1b[37mwhite\x1b[0m\r\n"
+            "\x1b[30mblack\x1b[0m  \x1b[34mblue\x1b[0m  \x1b[94mbright blue\x1b[0m  \x1b[91mbright red\x1b[0m  "
+            "\x1b[95mbright magenta\x1b[0m\r\n"
+            "\x1b[7;93m selected look \x1b[0m  \x1b[93;44m on blue \x1b[0m  \x1b[30;43m on yellow \x1b[0m\r\n"
+            "\x1b[93m\xe2\x94\x8c\xe2\x94\x80\xe2\x94\x80\xe2\x94\x90 \xe2\x96\x88\xe2\x96\x88 lines and blocks keep their colour\x1b[0m\r\n";
+        terminal->receiveData(shown.constData(), int(shown.size()));
+    });
+    QTimer::singleShot(1500, &window, [=, &window] {
+        const QImage shot = window.grab().toImage().convertToFormat(QImage::Format_ARGB32);
+        shot.save(file);
+        const double ratio = window.devicePixelRatioF();
+        const auto part = [&](QWidget *widget) {
+            const QRect where(widget->mapTo(&window, QPoint()), widget->size());
+            return shot.copy(QRect(where.topLeft() * ratio, where.size() * ratio));
+        };
+        const QColor behind = QApplication::palette().color(QPalette::Window);
+        const auto bar = [&](const QString &name, QWidget *widget) {
+            if (!widget || !widget->isVisible() || widget->size().isEmpty())
+                return;
+            const QColor colour = mainColour(part(widget));
+            judgeLook(faults, name, QStringLiteral("%1 in a window of %2").arg(colour.name(QColor::HexArgb), behind.name()),
+                  colour.alpha() == 255 && qAbs(colour.lightness() - behind.lightness()) < 70);
+        };
+        for (auto *toolBar : window.findChildren<QToolBar *>())
+            bar(QStringLiteral("toolbar"), toolBar);
+        for (auto *tabs : window.findChildren<QTabWidget *>())
+            bar(QStringLiteral("tab bar"), tabs->tabBar());
+        bar(QStringLiteral("status bar"), window.findChild<QStatusBar *>());
+        for (auto *scroll : display->findChildren<QScrollBar *>())
+            // Drawn over the text where the style hides it (macOS).
+            if (!scroll->style()->styleHint(QStyle::SH_ScrollBar_Transient, nullptr, scroll))
+                bar(QStringLiteral("scroll bar"), scroll);
+        // What stands on the bars: the style draws it, light or dark by itself.
+        const QImage plain = shot.convertToFormat(QImage::Format_RGB32);
+        const auto text = [&](const QString &name, QWidget *widget, QRect where, double atLeast) {
+            where = QRect(widget->mapTo(&window, where.topLeft()), where.size());
+            const QImage words = plain.copy(QRect(where.topLeft() * ratio, where.size() * ratio));
+            const QColor under = mainColour(words), clearest = clearestColour(words, under);
+            const double contrast = contrastOf(clearest, under);
+            judgeLook(faults, name, QStringLiteral("%1 on %2, contrast %3").arg(clearest.name(), under.name()).arg(contrast, 0, 'f', 1),
+                      contrast >= atLeast);
+        };
+        // The middle of a place, as large as its text: without its frame.
+        const auto middle = [](const QWidget *widget, const QRect &where, const QString &words) {
+            QRect inner(QPoint(), widget->fontMetrics().size(Qt::TextShowMnemonic, words));
+            inner.moveCenter(where.center());
+            return inner & where;
+        };
+        if (auto *menus = window.menuBar(); menus->isVisible() && !menus->isNativeMenuBar())
+            for (auto *action : menus->actions())
+                if (action->isVisible() && !action->text().isEmpty())
+                    text(QStringLiteral("menu %1").arg(action->text().remove(QLatin1Char('&'))), menus,
+                         middle(menus, menus->actionGeometry(action), action->text()), 3);
+        for (auto *tabs : window.findChildren<QTabBar *>())
+            for (int index = 0; index < tabs->count(); ++index)
+                if (tabs->isVisible() && tabs->isTabVisible(index) && tabs->isTabEnabled(index) && tabs->tabIcon(index).isNull()
+                    && !tabs->tabButton(index, QTabBar::RightSide) && !tabs->tabButton(index, QTabBar::LeftSide)
+                    && !tabs->tabText(index).isEmpty())
+                    text(QStringLiteral("tab %1").arg(tabs->tabText(index).remove(QLatin1Char('&'))), tabs,
+                         middle(tabs, tabs->tabRect(index), tabs->tabText(index)), 3);
+        if (auto *box = window.findChild<QComboBox *>(QStringLiteral("quickConnect")); box && box->isVisible()) {
+            QStyleOptionComboBox option;
+            option.initFrom(box);
+            option.editable = true;
+            option.subControls = QStyle::SC_All;
+            QRect arrow = box->style()->subControlRect(QStyle::CC_ComboBox, &option, QStyle::SC_ComboBoxArrow, box);
+            text(QStringLiteral("arrow of Quick connect"), box, arrow.adjusted(3, 5, -3, -5), 2);
+        }
+        std::printf("look check: %d faults\n", *faults);
+        std::fflush(stdout);
+        delete faults;
+        QTimer::singleShot(500, &window, &QWidget::close);
+    });
+}
+
+// OPSREMOTE_TEST_LOOK_CHECK, below.
+void checkLook(MainWindow &window, const QString &file)
+{
+    auto *page = window.findChild<TerminalPage *>();
+    auto *terminal = page ? page->findChild<QTermWidget *>() : nullptr;
+    QWidget *display = nullptr;
+    for (auto *widget : terminal ? terminal->findChildren<QWidget *>() : QList<QWidget *>())
+        if (widget->inherits("Konsole::TerminalDisplay"))
+            display = widget;
+    if (!display) {
+        std::printf("look check: no terminal\n");
+        std::fflush(stdout);
+        return;
+    }
+    // Each sample fills the terminal: colours, then what is written. In this
+    // order the picture of one is never good for the next: an old one still on
+    // the screen does not count.
+    struct Sample { const char *name; QColor text; QColor behind; const char *written; bool terminalsOwn = false; };
+    static const QList<Sample> samples{
+        {"yellow on white", QColor(255, 255, 84), Qt::white, "M"},
+        {"blue on black", QColor(0, 0, 139), Qt::black, "M"},
+        {"blocks", QColor(255, 255, 84), Qt::white, "\xe2\x96\x88"},
+        {"red on white", QColor(178, 24, 24), Qt::white, "M"},
+        {"hidden", Qt::white, Qt::white, "M"},
+        // Only the text's colour chosen, and it is the (white) terminal's own.
+        {"white on the terminal's white", Qt::white, Qt::white, "M", true},
+    };
+    auto *faults = new int(0);
+    const bool readable = loadTerminalBehaviour().readableText;
+    // What the terminal shows now of a sample: as text, and whether it is right.
+    const auto measure = [display](const Sample &sample, bool on) {
+        const QImage all = display->grab().toImage().convertToFormat(QImage::Format_RGB32);
+        const QImage part = all.copy(all.width() / 4, all.height() / 4, all.width() / 4, all.height() / 4);
+        const QColor furthest = clearestColour(part, sample.behind);
+        const double seen = contrastOf(furthest, sample.behind), sent = contrastOf(sample.text, sample.behind);
+        const bool changes = on && sample.written[0] == 'M' && sent < 3 && (sample.text != sample.behind || sample.terminalsOwn);
+        // Letters are smoothed: their clearest pixel may be a little weaker.
+        return std::pair(QStringLiteral("%1, contrast %2 of %3").arg(furthest.name()).arg(seen, 0, 'f', 1).arg(sent, 0, 'f', 1),
+                         changes ? seen > 2.5 && seen < 4 : seen < sent + 0.1 && seen > qMin(sent, 1 + (sent - 1) * 0.6) - 0.01);
+    };
+    const auto write = [terminal](const Sample &sample) {
+        const auto colour = [](const QColor &c) { return QByteArray::number(c.red()) + ';' + QByteArray::number(c.green()) + ';' + QByteArray::number(c.blue()); };
+        QByteArray data = "\x1b[?25l\x1b[H\x1b[0;38;2;" + colour(sample.text) + (sample.terminalsOwn ? QByteArray(";49") : ";48;2;" + colour(sample.behind)) + "m\x1b[2J";
+        for (int cell = 0; cell < terminal->screenColumnsCount() * (terminal->screenLinesCount() - 1); ++cell)
+            data += sample.written;
+        terminal->receiveData(data.constData(), int(data.size()));
+    };
+    // Large letters: small ones are all smoothed edges, paler than their colour.
+    TerminalAppearance large;
+    large.fontSize = 36;
+    page->setAppearance(large);
+    // Written again and looked at until it is right, at most Tries times: a
+    // shell may draw its own screen over it (Windows, after a new font size),
+    // and a busy machine draws late. The number of tries is printed.
+    constexpr int Tries = 10;
+    const auto finish = [=, &window] { showAndMeasureWindow(window, page, terminal, display, file, faults); };
+    auto *step = new std::function<void(int, int)>;
+    *step = [=, &window](int index, int tried) {
+        if (index > samples.size()) {
+            finish();
+            return;
+        }
+        // After the samples, the session's own choice: the other one than in
+        // Preferences.
+        const bool own = index == samples.size();
+        const Sample &sample = own ? samples.first() : samples.at(index);
+        if (own && tried == 0) {
+            TerminalAppearance other = large;
+            other.readableText = readable ? 0 : 1;
+            page->setAppearance(other);
+        }
+        write(sample);
+        QTimer::singleShot(300, &window, [=] {
+            const auto [seen, good] = measure(sample, own ? !readable : readable);
+            if (!good && tried + 1 < Tries) {
+                (*step)(index, tried + 1);
+                return;
+            }
+            judgeLook(faults, QStringLiteral("%1%2").arg(QLatin1String(sample.name), own ? QStringLiteral(" (session's own)") : QString()),
+                      QStringLiteral("%1, try %2").arg(seen).arg(tried + 1), good);
+            (*step)(index + 1, 0);
+        });
+    };
+    QTimer::singleShot(300, &window, [step] { (*step)(0, 0); });
+}
+
 // How far a drawn icon stands out from what is behind it: the contrast its
 // clearest tenth reaches (1: not at all).
 double iconContrast(const QPixmap &pixmap, const QColor &behind)
 {
-    const auto light = [](const QColor &colour) {
-        const auto part = [](double c) { return c <= 0.03928 ? c / 12.92 : std::pow((c + 0.055) / 1.055, 2.4); };
-        return 0.2126 * part(colour.redF()) + 0.7152 * part(colour.greenF()) + 0.0722 * part(colour.blueF());
-    };
     QImage image(pixmap.size(), QImage::Format_ARGB32_Premultiplied);
     image.fill(behind);
     QPixmap plain = pixmap;
     plain.setDevicePixelRatio(1);
     QPainter(&image).drawPixmap(0, 0, plain);
     const QImage shape = plain.toImage();
-    const double under = light(behind);
+    const double under = lightOf(behind);
     QList<double> found;
     for (int y = 0; y < image.height(); ++y)
         for (int x = 0; x < image.width(); ++x)
             if (shape.pixelColor(x, y).alpha() > 40) {
-                const double here = light(image.pixelColor(x, y));
+                const double here = lightOf(image.pixelColor(x, y));
                 found << (qMax(here, under) + 0.05) / (qMin(here, under) + 0.05);
             }
     std::sort(found.begin(), found.end());
@@ -345,6 +577,26 @@ RdpConnectionSettings silentServer(QObject *parent)
         settings.port = server->serverPort();
     }
     return settings;
+}
+
+// The last two lines of every terminal shown.
+static void printTerminals(MainWindow &window, const QString &label)
+{
+    for (auto *page : window.findChildren<TerminalPage *>()) {
+        auto *terminal = page->findChild<QTermWidget *>();
+        if (!terminal || !page->isVisible())
+            continue;
+        QBuffer buffer;
+        buffer.open(QIODevice::WriteOnly);
+        terminal->saveHistory(&buffer);
+        QStringList lines;
+        for (const auto &line : QString::fromUtf8(buffer.data()).split(QLatin1Char('\n')))
+            if (const auto text = line.trimmed(); !text.isEmpty())
+                lines << text;
+        std::printf("%s: %s\n", qPrintable(label),
+                    lines.isEmpty() ? "EMPTY"
+                                    : qPrintable(lines.mid(qMax(0, int(lines.size()) - 2)).join(QStringLiteral(" | "))));
+    }
 }
 
 // Whether a button's text is drawn in its whole height: the rows of its
@@ -623,6 +875,35 @@ void installWindowTestHooks(MainWindow &window)
             });
         });
     }
+    // OPSREMOTE_TEST_FILES_HOVER=text: hovers over the first file whose name
+    // contains text once the file browser of the first tab shows it, and
+    // prints how its tooltip is shown: "file hover: plain, 40 px: …".
+    if (const auto part = qEnvironmentVariable("OPSREMOTE_TEST_FILES_HOVER"); !part.isEmpty()) {
+        auto *poll = new QTimer(&window);
+        poll->start(200);
+        QObject::connect(poll, &QTimer::timeout, &window, [&window, poll, part] {
+            for (auto *panel : window.findChildren<SftpPanel *>()) {
+                auto *view = panel->findChild<QTreeWidget *>();
+                for (int row = 0; view && row < view->topLevelItemCount(); ++row) {
+                    auto *item = view->topLevelItem(row);
+                    if (!item->text(0).contains(part))
+                        continue;
+                    poll->stop();
+                    view->scrollToItem(item);
+                    const QPoint at = view->visualItemRect(item).center();
+                    QHelpEvent help(QEvent::ToolTip, at, view->viewport()->mapToGlobal(at));
+                    QApplication::sendEvent(view->viewport(), &help);
+                    for (auto *top : QApplication::topLevelWidgets())
+                        if (auto *tip = qobject_cast<QLabel *>(top); tip && tip->inherits("QTipLabel") && tip->isVisible())
+                            std::printf("file hover: %s, %d px: %s\n",
+                                        tip->textFormat() == Qt::PlainText ? "plain" : "formatted", tip->height(),
+                                        qPrintable(tip->text().simplified()));
+                    std::fflush(stdout);
+                    return;
+                }
+            }
+        });
+    }
     // OPSREMOTE_TEST_FILES_TAB=ftp://user:password@host:port?upload=file&download=path[&cancel=ms][&same=…]
     // opens an FTP file tab, uploads the file to the home folder and
     // downloads path to a temporary folder at the same time (cancelling
@@ -773,6 +1054,18 @@ void installWindowTestHooks(MainWindow &window)
     // "icon states: N menu icons, M greyed-out buttons, K faults".
     if (const auto file = qEnvironmentVariable("OPSREMOTE_TEST_ICON_STATES"); !file.isEmpty())
         QTimer::singleShot(2500, &window, [&window, file] { pictureIconStates(window, file); });
+    // OPSREMOTE_TEST_LOOK_CHECK=file: a local terminal, whose picture is
+    // measured: text hard to read is made readable (Preferences → Terminal →
+    // Readable text), hidden text and blocks are left alone, a session can
+    // choose for itself; then toolbar, tabs, status bar and the terminal's
+    // scroll bar fit the window, light or dark, and the text of menu and tabs
+    // and the Quick connect arrow stand out from them. Prints "look …: …, good|FAULT"
+    // for each and "look check: N faults"; the window's picture goes to file,
+    // and the window closes.
+    if (const auto file = qEnvironmentVariable("OPSREMOTE_TEST_LOOK_CHECK"); !file.isEmpty()) {
+        QTimer::singleShot(300, &window, [&window] { window.openLocalTerminal(); });
+        QTimer::singleShot(4000, &window, [&window, file] { checkLook(window, file); });
+    }
     if (const auto drop = qEnvironmentVariable("OPSREMOTE_TEST_DROP"); !drop.isEmpty()) {
         QTimer::singleShot(300, &window, [&window, drop] {
             window.openLocalTerminal();
@@ -1131,10 +1424,11 @@ void installWindowTestHooks(MainWindow &window)
         answer->start();
     }
     // OPSREMOTE_TEST_TYPE_PASSWORD=file: types the password read from file
-    // (never printed) into every terminal's log-on prompt after 4 s (split
-    // panes each have their own).
+    // (never printed) into every terminal's log-on prompt after 4 s, or
+    // OPSREMOTE_TEST_TYPE_PASSWORD_MS (split panes each have their own).
     if (const auto file = qEnvironmentVariable("OPSREMOTE_TEST_TYPE_PASSWORD"); !file.isEmpty()) {
-        QTimer::singleShot(4000, &window, [&window, file] {
+        const int typeAt = qEnvironmentVariableIntValue("OPSREMOTE_TEST_TYPE_PASSWORD_MS");
+        QTimer::singleShot(typeAt > 0 ? typeAt : 4000, &window, [&window, file] {
             QFile secret(file);
             if (!secret.open(QIODevice::ReadOnly))
                 return;
@@ -1144,8 +1438,9 @@ void installWindowTestHooks(MainWindow &window)
         });
     }
     // OPSREMOTE_TEST_PASTE=file: pastes the file's text into the first
-    // terminal after 7 s and accepts the window that asks; _LINES=1 or 0
-    // sets its "Send line by line" first, _PICTURE=png pictures it.
+    // terminal after 7 s and accepts the window that asks.
+    // OPSREMOTE_TEST_PASTE_LINES=1 or 0 sets its "Send line by line" first,
+    // OPSREMOTE_TEST_PASTE_PICTURE=png pictures it.
     if (const auto file = qEnvironmentVariable("OPSREMOTE_TEST_PASTE"); !file.isEmpty()) {
         QTimer::singleShot(7000, &window, [&window, file] {
             QFile source(file);
@@ -1172,6 +1467,85 @@ void installWindowTestHooks(MainWindow &window)
                 });
             });
             terminals.first()->pasteText(QString::fromUtf8(source.readAll()));
+        });
+    }
+    // OPSREMOTE_TEST_TUNNEL_START=1: SSH Tunnels as a person uses it: the
+    // first tunnel, Start, then (once it runs) Run Checks. Prints its state
+    // and the texts of the boxes whenever they change ("tunnel …: …").
+    // OPSREMOTE_TEST_TUNNEL_START_PASSWORD=file: types the password read from
+    // file (never printed) into its field first.
+    // OPSREMOTE_TEST_TUNNEL_START_FORGET=1: presses its "Forget the password"
+    // instead of Start.
+    // OPSREMOTE_TEST_TUNNEL_START_PICTURE=png: the window at the end
+    // (OPSREMOTE_TEST_TUNNEL_START_MS, 9 s).
+    if (qEnvironmentVariableIntValue("OPSREMOTE_TEST_TUNNEL_START") > 0) {
+        QTimer::singleShot(700, &window, [&window] {
+            window.showTunnels();
+            QWidget *tunnels = nullptr;
+            for (auto *widget : QApplication::topLevelWidgets())
+                if (widget->windowTitle() == QStringLiteral("SSH Tunnels"))
+                    tunnels = widget;
+            if (!tunnels)
+                return;
+            const auto field = [tunnels](const QString &name) {
+                QLineEdit *found = nullptr;
+                for (auto *each : tunnels->findChildren<QLineEdit *>())
+                    if (each->accessibleName() == name)
+                        found = each;
+                return found;
+            };
+            const auto button = [tunnels](const QString &text) {
+                QPushButton *found = nullptr;
+                for (auto *each : tunnels->findChildren<QPushButton *>())
+                    if (each->text() == text)
+                        found = each;
+                return found;
+            };
+            auto *password = field(QStringLiteral("Password"));
+            if (password)
+                std::printf("tunnel password field: %s\n", qPrintable(password->placeholderText()));
+            if (const auto file = qEnvironmentVariable("OPSREMOTE_TEST_TUNNEL_START_PASSWORD"); !file.isEmpty() && password) {
+                QFile secret(file);
+                if (secret.open(QIODevice::ReadOnly))
+                    password->insert(QString::fromUtf8(secret.readAll()).trimmed());
+            }
+            if (qEnvironmentVariableIntValue("OPSREMOTE_TEST_TUNNEL_START_FORGET") > 0 && password)
+                for (auto *action : password->actions())
+                    if (action->isVisible())
+                        QTimer::singleShot(0, action, &QAction::trigger);
+            auto *watch = new QTimer(tunnels);
+            QObject::connect(watch, &QTimer::timeout, tunnels, [tunnels, password, button] {
+                QStringList now;
+                if (auto *list = tunnels->findChild<QTreeWidget *>(); list && list->topLevelItemCount())
+                    now << QStringLiteral("state: %1").arg(list->topLevelItem(0)->text(0));
+                for (auto *card : tunnels->findChildren<QFrame *>(QStringLiteral("tunnelCard")))
+                    for (auto *label : card->findChildren<QLabel *>())
+                        if (label->text().startsWith(QStringLiteral("✓")) || label->text().startsWith(QStringLiteral("✕"))
+                            || label->text().startsWith(QStringLiteral("…"))) {
+                            now << QStringLiteral("box: %1").arg(tunnelStatus(label));
+                        }
+                if (password)
+                    now << QStringLiteral("password field: %1").arg(password->placeholderText());
+                const QStringList before = tunnels->property("testSaid").toStringList();
+                for (const auto &line : std::as_const(now))
+                    if (!before.contains(line))
+                        std::printf("tunnel %s\n", qPrintable(line));
+                std::fflush(stdout);
+                tunnels->setProperty("testSaid", now);
+                if (now.contains(QStringLiteral("state: Running")) && !tunnels->property("testChecked").toBool()) {
+                    tunnels->setProperty("testChecked", true);
+                    if (auto *checks = button(QStringLiteral("Run Checks")))
+                        checks->click();
+                }
+            });
+            watch->start(200);
+            if (qEnvironmentVariableIntValue("OPSREMOTE_TEST_TUNNEL_START_FORGET") == 0)
+                if (auto *start = button(QStringLiteral("Start")))
+                    QTimer::singleShot(0, start, &QPushButton::click);
+            if (const auto picture = qEnvironmentVariable("OPSREMOTE_TEST_TUNNEL_START_PICTURE"); !picture.isEmpty()) {
+                const int at = qEnvironmentVariableIntValue("OPSREMOTE_TEST_TUNNEL_START_MS");
+                QTimer::singleShot(at > 0 ? at : 9000, tunnels, [tunnels, picture] { tunnels->grab().save(picture); });
+            }
         });
     }
     // OPSREMOTE_TEST_LOGIN_FILE=file: answers a remote desktop's questions
@@ -1503,8 +1877,8 @@ void installWindowTestHooks(MainWindow &window)
                     if (widget->windowTitle() == QStringLiteral("SSH Tunnels"))
                         widget->show();
                 }
-                // OPSREMOTE_TEST_TUNNEL_PICK=1: choose the last SSH server
-                // ("Other server…") through the open dropdown, as a click would;
+                // OPSREMOTE_TEST_TUNNEL_PICK=1: choose the first SSH server
+                // ("Another server") through the open dropdown, as a click would;
                 // =new: choose "New…", fill in the window that opens (name
                 // OPSREMOTE_TEST_NEW_NAME, host 192.0.2.7) and save it.
                 if (const auto pick = qEnvironmentVariable("OPSREMOTE_TEST_TUNNEL_PICK"); !pick.isEmpty()) {
@@ -1552,7 +1926,7 @@ void installWindowTestHooks(MainWindow &window)
                                     continue;
                                 combo->showPopup();
                                 auto *view = combo->view();
-                                int row = combo->count() - 1;
+                                int row = 0;
                                 if (makeNew)
                                     row = combo->findText(QStringLiteral("New…"));
                                 view->setCurrentIndex(view->model()->index(row, 0));
@@ -1581,7 +1955,59 @@ void installWindowTestHooks(MainWindow &window)
                         }
                     });
                 }
-                // OPSREMOTE_TEST_TUNNEL_GROW=n: + Add (a forward) n times, then
+                // OPSREMOTE_TEST_TUNNEL_HOVER=folder: hover over each cell of the
+                // first tunnel and each info icon; prints what appears
+                // ("tunnel hover <what>: …") and pictures it into folder.
+                if (const auto folder = qEnvironmentVariable("OPSREMOTE_TEST_TUNNEL_HOVER"); !folder.isEmpty()) {
+                    QTimer::singleShot(700, &window, [folder] {
+                        const auto hover = [&folder](QWidget *target, QPoint at, const QString &what) {
+                            // The one before fades for a moment.
+                            QToolTip::hideText();
+                            for (int i = 0; QToolTip::isVisible() && i < 40; ++i) {
+                                QThread::msleep(25);
+                                QCoreApplication::processEvents();
+                            }
+                            QHelpEvent help(QEvent::ToolTip, at, target->mapToGlobal(at));
+                            QApplication::sendEvent(target, &help);
+                            const QString said = QToolTip::isVisible() ? QToolTip::text() : QString();
+                            std::printf("tunnel hover %s: %s\n", qPrintable(what), qPrintable(said.simplified()));
+                            for (auto *top : QApplication::topLevelWidgets())
+                                if (top->inherits("QTipLabel") && top->isVisible() && !said.isEmpty())
+                                    top->grab().save(QStringLiteral("%1/%2.png").arg(folder, what));
+                        };
+                        QDir().mkpath(folder);
+                        for (auto *widget : QApplication::topLevelWidgets()) {
+                            if (widget->windowTitle() != QStringLiteral("SSH Tunnels"))
+                                continue;
+                            if (auto *list = widget->findChild<QTreeWidget *>(); list && list->topLevelItemCount())
+                                for (int column = 0; column < list->columnCount(); ++column)
+                                    hover(list->viewport(),
+                                          list->visualRect(list->model()->index(0, column)).center(),
+                                          QStringLiteral("cell-%1").arg(column));
+                            int icon = 0;
+                            for (auto *button : widget->findChildren<QAbstractButton *>())
+                                if (button->isVisible() && button->accessibleName() == QStringLiteral("Information"))
+                                    hover(button, button->rect().center(), QStringLiteral("info-%1").arg(++icon));
+                        }
+                        std::fflush(stdout);
+                    });
+                }
+                // OPSREMOTE_TEST_TUNNEL_KINDS=1: open the list of kinds;
+                // OPSREMOTE_TEST_TUNNEL_KINDS_PICTURE=png pictures it.
+                if (qEnvironmentVariableIntValue("OPSREMOTE_TEST_TUNNEL_KINDS") > 0) {
+                    QTimer::singleShot(400, &window, [] {
+                        for (auto *widget : QApplication::topLevelWidgets())
+                            if (widget->windowTitle() == QStringLiteral("SSH Tunnels"))
+                                for (auto *box : widget->findChildren<QComboBox *>())
+                                    if (box->accessibleName() == QStringLiteral("Kind")) {
+                                        box->showPopup();
+                                        if (const auto file = qEnvironmentVariable("OPSREMOTE_TEST_TUNNEL_KINDS_PICTURE");
+                                            !file.isEmpty())
+                                            QTimer::singleShot(300, box, [box, file] { box->view()->window()->grab().save(file); });
+                                    }
+                    });
+                }
+                // OPSREMOTE_TEST_TUNNEL_GROW=n: + (a forward) n times, then
                 // + New Tunnel n times, printing the heights after each.
                 if (const int times = qEnvironmentVariableIntValue("OPSREMOTE_TEST_TUNNEL_GROW"); times > 0) {
                     for (int step = 0; step < 2 * times; ++step) {
@@ -1589,12 +2015,11 @@ void installWindowTestHooks(MainWindow &window)
                             for (auto *widget : QApplication::topLevelWidgets()) {
                                 if (widget->windowTitle() != QStringLiteral("SSH Tunnels"))
                                     continue;
-                                for (auto *button : widget->findChildren<QToolButton *>()) {
-                                    if (step < times && button->text() == QStringLiteral("+ Add"))
+                                for (auto *button : widget->findChildren<QAbstractButton *>()) {
+                                    if (step < times && button->accessibleName() == QStringLiteral("Add forward"))
                                         button->click();
-                                    if (step >= times && button->text() == QStringLiteral("+ New Tunnel")
-                                        && button->menu())
-                                        button->menu()->actions().first()->trigger();
+                                    if (step >= times && button->text() == QStringLiteral("+ New Tunnel"))
+                                        button->click();
                                 }
                                 QTimer::singleShot(200, widget, [widget, step] {
                                     QListWidget *forwards = nullptr;
@@ -1619,7 +2044,7 @@ void installWindowTestHooks(MainWindow &window)
                     }
                 }
                 // OPSREMOTE_TEST_TUNNEL_FORWARDS=1: click the second forward,
-                // then + Add, then Remove, printing the list after each.
+                // then +, then −, printing the list after each.
                 if (qEnvironmentVariableIntValue("OPSREMOTE_TEST_TUNNEL_FORWARDS") > 0) {
                     QTimer::singleShot(300, &window, [] {
                         for (auto *widget : QApplication::topLevelWidgets()) {
@@ -1648,17 +2073,17 @@ void installWindowTestHooks(MainWindow &window)
                             };
                             const auto button = [widget](const QString &text) -> QAbstractButton * {
                                 for (auto *candidate : widget->findChildren<QAbstractButton *>())
-                                    if (candidate->text() == text)
+                                    if (candidate->accessibleName() == text)
                                         return candidate;
                                 return nullptr;
                             };
                             print("start");
                             click(list->viewport(), list->visualItemRect(list->item(1)).center());
                             print("clicked row 1");
-                            if (auto *add = button(QStringLiteral("+ Add")))
+                            if (auto *add = button(QStringLiteral("Add forward")))
                                 add->click();
                             print("added");
-                            if (auto *remove = button(QStringLiteral("Remove")))
+                            if (auto *remove = button(QStringLiteral("Remove forward")))
                                 remove->click();
                             print("removed");
                             return;
@@ -1937,8 +2362,8 @@ void installWindowTestHooks(MainWindow &window)
         });
     }
     // OPSREMOTE_TEST_ENDED_TAB=picture: once the current tab's session is over
-    // or could not connect (OPSREMOTE_TEST_OPEN), prints the status bar's text
-    // and whether the strip's buttons show their whole text; pictures and closes the window.
+    // or could not connect (OPSREMOTE_TEST_OPEN), prints the status bar's text, the strip's message,
+    // the terminal's last lines and whether the strip's buttons show their whole text; pictures and closes the window.
     if (const auto picture = qEnvironmentVariable("OPSREMOTE_TEST_ENDED_TAB"); !picture.isEmpty()) {
         auto *poll = new QTimer(&window);
         poll->setInterval(300);
@@ -1949,11 +2374,15 @@ void installWindowTestHooks(MainWindow &window)
             QTimer::singleShot(500, &window, [&window, picture] {
                 const auto *status = window.findChild<StatusIndicator *>(QStringLiteral("connectionIndicator"));
                 std::printf("ended tab: status %s\n", status ? qPrintable(status->stateText()) : "missing");
-                for (auto *strip : window.findChildren<TabMessageStrip *>())
+                for (auto *strip : window.findChildren<TabMessageStrip *>()) {
+                    if (strip->isVisible() && !strip->text().isEmpty())
+                        std::printf("ended tab: message %s\n", qPrintable(strip->text()));
                     for (auto *button : strip->findChildren<QAbstractButton *>())
                         if (button->isVisible() && !button->text().isEmpty())
                             std::printf("ended tab: button %s %s\n", qPrintable(button->text()),
                                         textDrawnWhole(button) ? "whole" : "CUT");
+                }
+                printTerminals(window, QStringLiteral("ended tab: says"));
                 std::fflush(stdout);
                 window.grab().save(picture);
                 window.close(); // as closed by hand, with the ended tab open
@@ -2145,7 +2574,7 @@ void installWindowTestHooks(MainWindow &window)
                 return;
             for (auto *label : top->findChildren<QLabel *>())
                 if (label->isVisible() && (label->text().contains(QStringLiteral("answer")) || label->text().contains(QStringLiteral("scanned"))))
-                    std::printf("tool says: %s\n", qPrintable(label->text().simplified()));
+                    std::printf("tool says: %s\n", qPrintable(tunnelStatus(label)));
             const QPixmap back = window.grab();
             const QPixmap front = top->grab();
             const QPoint offset(back.width() / 5, back.height() / 7);
@@ -2195,21 +2624,7 @@ void installWindowTestHooks(MainWindow &window)
             }
             // A terminal: its last two lines with text, so a test can see
             // that what the shell writes arrives in the tab.
-            for (auto *page : window.findChildren<TerminalPage *>()) {
-                auto *terminal = page->findChild<QTermWidget *>();
-                if (!terminal || !page->isVisible())
-                    continue;
-                QBuffer buffer;
-                buffer.open(QIODevice::WriteOnly);
-                terminal->saveHistory(&buffer);
-                QStringList lines;
-                for (const auto &line : QString::fromUtf8(buffer.data()).split(QLatin1Char('\n')))
-                    if (const auto text = line.trimmed(); !text.isEmpty())
-                        lines << text;
-                std::printf("terminal %d: %s\n", round,
-                            lines.isEmpty() ? "EMPTY"
-                                            : qPrintable(lines.mid(qMax(0, int(lines.size()) - 2)).join(QStringLiteral(" | "))));
-            }
+            printTerminals(window, QStringLiteral("terminal %1").arg(round));
             // A remote desktop: is anything of it drawn on its page, or only
             // one colour? (Its picture alone was once overlooked.)
             for (auto *widget : QApplication::allWidgets()) {

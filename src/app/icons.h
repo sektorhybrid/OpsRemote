@@ -16,6 +16,8 @@ void initializeIconThemes();
 QList<QPair<QString, QString>> availableIconThemes();
 void setIconTheme(const QString &themeName);
 
+// OpsRemote's own icon.
+QIcon programIcon();
 // The current theme's icon, or the built-in fallback if the theme has none.
 QIcon themedIcon(const QString &name, QStyle::StandardPixmap fallback);
 // The icon at size, its drawing moved up or down to the middle: themes leave

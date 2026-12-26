@@ -840,6 +840,7 @@ SettingsPage *PreferencesWindow::buildLooksPage()
     layout->addLayout(buttons);
     card->addWideRow(content, QStringLiteral("look apply save rename delete custom duplicate export import revert"));
     auto *current = new QLabel;
+    current->setTextFormat(Qt::RichText);
     current->setWordWrap(true);
     card->addWideRow(current, QStringLiteral("current look custom"));
 
@@ -1194,6 +1195,7 @@ void PreferencesWindow::buildAppearancePage()
     editor->changed = [mainWindow, editor] {
         mainWindow->setDefaultTerminalAppearance(editor->value());
     };
+    connect(mainWindow, &MainWindow::terminalBehaviourChanged, editor, [editor] { editor->updatePreview(); });
     terminal->addWideRow(editor, QStringLiteral("terminal colour scheme font size preview "
                                                 "import"));
     auto *darkScheme = new QComboBox;
@@ -1259,6 +1261,15 @@ void PreferencesWindow::buildTerminalPage()
     connect(padding, &QSpinBox::valueChanged, this, [update](int value) {
         update([&](TerminalBehaviour &b) { b.padding = value; });
     });
+
+    auto *readable = toggle(current.readableText);
+    display->addRow(QStringLiteral("Readable text"),
+                    QStringLiteral("Text hard to tell from its background, such as PowerShell's yellow on "
+                                   "white, is drawn darker, or lighter on a dark background. Off: colours "
+                                   "exactly as programs send them. Saved sessions can choose for "
+                                   "themselves."),
+                    readable, QStringLiteral("contrast colour color yellow white powershell legible"));
+    connectToggle(readable, &TerminalBehaviour::readableText);
 
     auto *scrollback = page->addCard(QStringLiteral("Scrollback"));
     auto *lines = new QSpinBox;
@@ -3891,8 +3902,8 @@ void PreferencesWindow::buildDataPage()
                  backupsFolder(), QStringLiteral("restore"));
     addFolderRow(QStringLiteral("Program"),
                  QStringLiteral("The running program. In the package it is unpacked from the "
-                                "compressed folder into runtime once per version; older copies "
-                                "are removed automatically."),
+                                "compressed folder into runtime when OpsRemote starts; older "
+                                "copies are removed automatically."),
                  QCoreApplication::applicationDirPath(),
                  QStringLiteral("runtime cache unpacked compressed zstd"));
 
@@ -3993,7 +4004,7 @@ void PreferencesWindow::buildAboutPage()
     identityLayout->setContentsMargins(0, 8, 0, 12);
     identityLayout->setSpacing(16);
     auto *logo = new QLabel(identity);
-    logo->setPixmap(QApplication::windowIcon().pixmap(QSize(64, 64), devicePixelRatioF()));
+    logo->setPixmap(programIcon().pixmap(QSize(64, 64), devicePixelRatioF()));
     logo->setFixedSize(64, 64);
     identityLayout->addWidget(logo, 0, Qt::AlignVCenter);
     auto *identityTexts = new QVBoxLayout;
@@ -4062,7 +4073,7 @@ void PreferencesWindow::buildAboutPage()
                                                       QGuiApplication::platformName()),
             QStringLiteral("libssh: %1").arg(QString::fromLatin1(ssh_version(0))),
             QStringLiteral("libsodium: %1").arg(QString::fromLatin1(sodium_version_string())),
-            QStringLiteral("OS colour scheme: %1").arg(colourScheme()),
+            QStringLiteral("Colour scheme: %1").arg(colourScheme()),
             QStringLiteral("Data folder: %1").arg(QDir::toNativeSeparators(portableHome())),
         }.join(QLatin1Char('\n'));
     };

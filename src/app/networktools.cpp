@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Thanos Athanasopoulos
 
 #include "httprequestpage.h"
+#include "programoutput.h"
 #include "filedialogs.h"
 #include "networktools.h"
 #include "tcpconnected.h"
@@ -743,7 +744,7 @@ void NetworkToolsWindow::runCommand(QPointer<QProcess> &process, QPlainTextEdit 
     child->setProcessChannelMode(QProcess::MergedChannels);
     connect(child, &QProcess::readyRead, output, [child, output] {
         output->moveCursor(QTextCursor::End);
-        output->insertPlainText(QString::fromLocal8Bit(child->readAll()));
+        output->insertPlainText(programOutput(child->readAll()));
         output->verticalScrollBar()->setValue(output->verticalScrollBar()->maximum());
     });
     // Tied to the output, so nothing arrives once the window is gone.

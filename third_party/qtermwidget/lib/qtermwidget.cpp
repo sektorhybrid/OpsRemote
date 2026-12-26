@@ -626,6 +626,12 @@ void QTermWidget::setEditMultilinePaste(bool edit)
 }
 
 // OpsRemote addition.
+void QTermWidget::setReadableText(bool readable)
+{
+    m_impl->m_terminalDisplay->setReadableText(readable);
+}
+
+// OpsRemote addition.
 void QTermWidget::pasteText(const QString &text)
 {
     m_impl->m_terminalDisplay->pasteText(text, false);

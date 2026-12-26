@@ -23,6 +23,9 @@ struct TerminalBehaviour
     bool cursorBlinks = false;
     QString scrollBar = QStringLiteral("right"); // left, right, hidden
     int padding = 2;
+    // Text hardly different from its background (yellow on white) is drawn
+    // darker, or lighter on a dark one. Sessions can choose for themselves.
+    bool readableText = true;
     QString bell = QStringLiteral("visual"); // none, visual, sound
     // Files dropped on a terminal go into the folder of the program in it
     // (asking first); off: their paths are typed, as before.

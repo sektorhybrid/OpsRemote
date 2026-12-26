@@ -39,6 +39,10 @@ bool savePrivateFile(const QString &path, const QByteArray &data, QString *error
 // so files made in it by other code (libssh, copies) are private from the
 // start. False when it could not be created.
 bool makePrivateFolder(const QString &path);
+// Removes files and folders left in the temporary folder by an OpsRemote that
+// could not do it itself (killed, crashed): those of a QTemporaryFile or
+// QTemporaryDir name pattern ("opsremote-kube-XXXXXX.yaml") last written more than seconds ago.
+void removeOldTemporaryFiles(const QString &pattern, int seconds);
 // For tests: who may use path. Linux: its mode ("600"); Windows: whether its
 // access list is protected from the folder's, and how many entries name
 // someone other than this user ("protected 1, others 0").

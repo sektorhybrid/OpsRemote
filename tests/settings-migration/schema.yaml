@@ -45,6 +45,7 @@ behaviour:
   cursor_blinks: false
   scroll_bar: right
   padding: 2
+  readable_text: true
   bell: visual
   upload_dropped_files: true
   mark_activity: true

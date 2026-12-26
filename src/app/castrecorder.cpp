@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Thanos Athanasopoulos
 
 #include "castrecorder.h"
+#include "preferences.h"
 #include "terminalappearance.h"
 
 #include <QComboBox>
@@ -129,6 +130,7 @@ CastPlayer::CastPlayer(QWidget *parent) : QDialog(parent)
     m_terminal = new QTermWidget(0, this);
     registerTerminalResources(m_terminal);
     applyTerminalAppearance(m_terminal, TerminalAppearance());
+    m_terminal->setReadableText(loadTerminalBehaviour().readableText);
     m_terminal->startTerminalTeletype();
     // Typing does nothing: this is a recording.
     m_terminal->setFlowControlEnabled(false);

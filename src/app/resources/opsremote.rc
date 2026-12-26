@@ -2,3 +2,5 @@
 // SPDX-FileCopyrightText: 2026 Thanos Athanasopoulos
 // The icon of opsremote.exe in Explorer, shortcuts, and the taskbar.
 IDI_ICON1 ICON "opsremote.ico"
+// Folders in any alphabet, see the file (1 24: this program's RT_MANIFEST).
+1 24 "opsremote.manifest"

@@ -267,8 +267,10 @@ void VncPage::start()
 void VncPage::startVnc(const QString &targetHost, quint16 port)
 {
     auto connection = m_settings.connection;
-    if (m_tunnel)
+    if (m_tunnel) {
         connection.label = QStringLiteral("%1:%2 through a jump host").arg(connection.host).arg(connection.port);
+        connection.serverName = connection.host;
+    }
     connection.host = targetHost;
     connection.port = port;
     m_session->connectToHost(connection);

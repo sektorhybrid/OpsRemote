@@ -1,6 +1,6 @@
 # Icon themes
 
-Subsets of freedesktop icon themes: only the icons Portable Terminal uses (actions, folders, and SFTP file types). Files are copied unmodified from the pinned upstream releases below, after checking that each is a plain, single SVG drawing. Refresh them with `scripts/internal/update-icon-themes.py`.
+Subsets of freedesktop icon themes: only the icons OpsRemote uses (actions, folders, and SFTP file types). Files are copied unmodified from the pinned upstream releases below, after checking that each is a plain, single SVG drawing. Refresh them with `scripts/internal/update-icon-themes.py`.
 
 | Theme | Release | Icons | License | Source |
 |---|---|---|---|---|

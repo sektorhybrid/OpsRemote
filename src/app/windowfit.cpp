@@ -22,6 +22,18 @@ namespace {
 
 constexpr char FittedProperty[] = "opsremoteWindowFitted";
 
+// The part of the screen windows may use: without a taskbar or Dock.
+// OPSREMOTE_TEST_FREE_AREA=1088x729 stands for a small desktop on a test
+// machine with a larger one (its Dock showing).
+QRect freeArea(const QScreen *screen)
+{
+    QRect area = screen->availableGeometry();
+    static const QStringList test = qEnvironmentVariable("OPSREMOTE_TEST_FREE_AREA").split(QLatin1Char('x'));
+    if (test.size() == 2)
+        area.setSize(QSize(test[0].toInt(), test[1].toInt()).boundedTo(area.size()));
+    return area;
+}
+
 // Space the window manager adds around a window that is not shown yet
 // (a title bar above, thin borders): its real frame once it has one.
 QMargins frameMargins(const QWidget *window)
@@ -41,7 +53,7 @@ void fit(QWidget *window, bool natural)
     QScreen *screen = window->screen();
     if (!screen)
         return;
-    const QRect available = screen->availableGeometry();
+    const QRect available = freeArea(screen);
     const QMargins margins = frameMargins(window);
     const QSize room(available.width() - margins.left() - margins.right(),
                      available.height() - margins.top() - margins.bottom());
@@ -196,7 +208,7 @@ void grow(QWidget *window)
     if (!screen)
         return;
     const QMargins margins = frameMargins(window);
-    const QSize room = screen->availableGeometry().size() - QSize(margins.left() + margins.right(),
+    const QSize room = freeArea(screen).size() - QSize(margins.left() + margins.right(),
                                                                    margins.top() + margins.bottom());
     const QSize wanted = window->size().expandedTo(window->sizeHint()).boundedTo(room);
     if (qEnvironmentVariableIntValue("OPSREMOTE_TEST_WINDOW_FIT") > 0)
@@ -206,6 +218,21 @@ void grow(QWidget *window)
         window->resize(wanted);
         fit(window, false); // moved back onto the screen if it grew past it
     }
+}
+
+int tallest(const QWidget *window)
+{
+    const QScreen *screen = window->screen();
+    if (!screen)
+        return QWIDGETSIZE_MAX;
+    const QMargins margins = frameMargins(window);
+    return freeArea(screen).height() - margins.top() - margins.bottom();
+}
+
+void setHeight(QWidget *window, int height)
+{
+    window->resize(window->width(), qMin(height, tallest(window)));
+    fit(window, false); // moved back onto the screen if it grew past it
 }
 
 QScrollArea *scrollablePage(QWidget *page)

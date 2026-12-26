@@ -65,7 +65,9 @@ Handle connectOne(const QByteArray &address, int milliseconds, QString *error)
         ::close(socket);
         return Invalid;
     };
-    if (!setBlocking(socket, false))
+    // Kept from programs started meanwhile (a local shell): their copy would
+    // hold the connection open after it was closed here.
+    if (fcntl(socket, F_SETFD, FD_CLOEXEC) != 0 || !setBlocking(socket, false))
         return fail(errno);
     if (::connect(socket, reinterpret_cast<const sockaddr *>(&target), socklen_t(address.size())) == 0)
         return socket;

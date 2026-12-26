@@ -16,6 +16,7 @@ OpsRemote puts local terminals, SSH with file transfer, remote desktop (RDP), VN
 - **Everything in tabs.** SSH, SFTP, FTP, RDP, VNC, Telnet, serial, containers and local shells open next to each other and split into panes, with a files panel for the server you are on.
 - **Your passwords stay yours.** An encrypted vault that travels with the folder (Argon2id + XChaCha20-Poly1305), or the system's own store: Windows Credential Manager, the macOS keychain or the Linux keyring.
 - **Native and open.** A fast Qt program, not a web page in a window. Free software under the GPL, and every release ships its complete source.
+- **Tested before every release.** On several operating systems, against real servers, with security reviews: [how OpsRemote is tested and released](docs/quality.md).
 
 ## Download
 
@@ -23,15 +24,15 @@ Download the package from the [releases](https://github.com/sektorhybrid/OpsRemo
 
 | System | Start | Needs |
 |---|---|---|
-| **Linux** | `OpsRemote` | 64-bit, glibc 2.34 or newer (RHEL/Alma/Rocky 9, Ubuntu 22.04+, Debian 12+, current Fedora and Arch), an X11 or Wayland desktop |
+| **Linux** | `OpsRemote` | 64-bit, glibc 2.34 or newer (RHEL/Alma/Rocky 9 and 10, Ubuntu 22.04+, Debian 12+, current Fedora and Arch), an X11 or Wayland desktop |
 | **Windows** | `OpsRemote.exe` | 64-bit Windows 10 (1809) or 11 |
-| **macOS (Intel)** | `OpsRemote.app` | macOS 12 or newer on a Mac with an Intel processor. Tested on macOS 15 (Sequoia); macOS 12, 13 and 14 are expected to work but are untested. Apple silicon (M1 and later) is not supported yet: it may run through Rosetta 2, untested. |
+| **macOS (Intel)** | `OpsRemote.app` | macOS 12 or newer on a Mac with an Intel processor. Tested on macOS 14 (Sonoma) and 15 (Sequoia); macOS 12 and 13 are expected to work but are untested. Apple silicon (M1 and later) is not supported yet: it may run through Rosetta 2, untested. |
 
 **First start on macOS (Intel):** OpsRemote is not signed by an Apple developer account, so macOS says it cannot check it. Control-click `OpsRemote.app`, choose **Open**, then **Open** again (macOS 14 and newer: **System Settings → Privacy & Security → Open Anyway**). Keep the folder somewhere macOS does not ask about, such as `~/Applications/OpsRemote` or a USB stick, rather than Desktop, Documents or Downloads.
 
-On Linux and Windows, the first start of each version unpacks the program, which takes a few seconds. Your sessions, preferences and vault stay in the package's `settings/` folder, shared by all three systems.
+On Linux and Windows, OpsRemote unpacks its program when it starts, which takes a few seconds, and removes the unpacked copy when it closes. For quicker starts, turn off **Preferences → Data & backup → Remove the unpacked program when closing**. Your sessions, preferences and vault stay in the package's `settings/` folder, shared by all three systems.
 
-**Upgrading to 0.7.0 or later:** the first time you unlock the password vault, it is upgraded to a stronger key. Update OpsRemote on every computer that uses the same `settings/` folder: an older version then says **"The credential vault file is invalid."** The vault is not damaged; that version simply cannot read the new format. The previous file is kept as `settings/credentials.v1.vault`, should you need it there (passwords saved after the upgrade are not in it).
+**Upgrading from a version before 0.7.0:** the first time you unlock the password vault, it is upgraded to a stronger key. Update OpsRemote on every computer that uses the same `settings/` folder: an older version then says **"The credential vault file is invalid."** The vault is not damaged; that version simply cannot read the new format. The previous file is kept as `settings/credentials.v1.vault`, should you need it there (passwords saved after the upgrade are not in it).
 
 ## Features
 
@@ -63,14 +64,16 @@ Details are in [docs/features.md](docs/features.md#security).
 
 ## Quality and testing
 
-Testing is part of how OpsRemote is made, not a last step. Every version goes through the same in-depth procedure, on all three systems it ships for, and **a failed check stops the release** until its cause is found and fixed. The aim is a version you can rely on for daily work, without surprises.
+Testing is part of how OpsRemote is made, not a last step. Every version goes through the same in-depth procedure, on several operating systems, and **a failed check stops the release** until its cause is found and fixed. The aim is a version you can rely on for daily work, without surprises.
 
 - **Real servers, not mocks.** Automated tests connect to real SSH, SFTP, FTP/FTPS, RDP, VNC, Telnet and Rlogin servers and check what a user would: file transfers with checksums, clipboard and keyboard handling, reconnecting after a network drop, and how each connection is protected.
-- **Linux, Windows and macOS (Intel).** Each release build is checked on all three systems before it is released, with the same scenarios run on each.
+- **Linux, Windows and macOS (Intel).** Each release build is checked on several operating systems before it is released, with the main scenarios run on each.
 - **Tests that grow with every fix.** When a fault is found, we look for its cause and, wherever it can be checked automatically, add a test so that it does not come back.
 - **Memory and undefined-behaviour checks.** The test suite also runs on a build instrumented with AddressSanitizer and UndefinedBehaviorSanitizer, so memory errors are caught where they happen.
 - **Security reviews every release.** OpsRemote's own code is reviewed for security before each release, and every bundled library is checked against published vulnerabilities, with updates verified against their authors' signing keys before they are used.
 - **Your settings keep working.** Every change to a saved setting comes with tested upgrade steps, and saved sessions, passwords and preferences carry over from earlier versions.
+
+The whole path of a version, the systems it is tested on and the known limits: [How OpsRemote is tested and released](docs/quality.md).
 
 ## Screenshots
 
@@ -89,6 +92,7 @@ Testing is part of how OpsRemote is made, not a last step. Every version goes th
 |---|---|
 | [What's new](docs/changes.md) | The changes of each version |
 | [Features](docs/features.md) | Every feature in detail |
+| [Testing and releases](docs/quality.md) | How each version is tested, checked for security and released |
 | [Portable data](docs/portable-data.md) | Where sessions, preferences, the vault and host keys are kept |
 | [Building](docs/building.md) | How to build OpsRemote from source |
 | [Third-party components](THIRD_PARTY.md) | Bundled components and their licences |

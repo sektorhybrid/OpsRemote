@@ -142,7 +142,6 @@ void MainWindow::showConnectionInfo(QWidget *page)
     // Plain text: banners and certificate fields come from the server, and
     // Qt would otherwise read them as rich text (S9).
     auto *summary = new QLabel(info.isKnown() ? info.summary : QStringLiteral("Not connected yet."));
-    summary->setTextFormat(Qt::PlainText);
     QFont bold = summary->font();
     bold.setBold(true);
     summary->setFont(bold);
@@ -151,9 +150,7 @@ void MainWindow::showConnectionInfo(QWidget *page)
     QStringList lines{summary->text()};
     for (const auto &[label, value] : info.details) {
         auto *field = new QLabel(value);
-        field->setTextFormat(Qt::PlainText);
         auto *name = new QLabel(label);
-        name->setTextFormat(Qt::PlainText);
         field->setTextInteractionFlags(Qt::TextSelectableByMouse);
         field->setWordWrap(true);
         form->addRow(name, field);

@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Thanos Athanasopoulos
 
 #include "localsessions.h"
+#include "programoutput.h"
 #include "appdirs.h"
 #include "capabilities.h"
 #include "filedialogs.h"
@@ -15,7 +16,6 @@
 
 #include <QCheckBox>
 #include <QComboBox>
-#include <QDateTime>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -498,12 +498,7 @@ LocalCommand dockerCommand(const LocalSessionOptions &options, const ContainerPr
 
 void removeLeftoverKubeconfigs()
 {
-    const QDir temp = QDir::temp();
-    const QString pattern = QString(TemporaryKubeconfig).replace(QStringLiteral("XXXXXX"), QStringLiteral("*"));
-    for (const auto &info : temp.entryInfoList({pattern}, QDir::Files)) {
-        if (info.lastModified().secsTo(QDateTime::currentDateTime()) > 120)
-            QFile::remove(info.filePath());
-    }
+    removeOldTemporaryFiles(TemporaryKubeconfig, 120);
 }
 
 LocalCommand kubernetesCommand(const LocalSessionOptions &options, const ContainerPreferences &preferences,
@@ -1193,7 +1188,7 @@ void LocalSessionEditor::fillFrom(QComboBox *target, const QString &program, con
         connect(process, &QProcess::finished, this,
                 [process, show, timeout, name = QFileInfo(program).fileName()](int exitCode, QProcess::ExitStatus status) {
             const auto output = process->readAllStandardOutput();
-            auto error = QString::fromLocal8Bit(process->readAllStandardError()).trimmed();
+            auto error = programOutput(process->readAllStandardError()).trimmed();
             if (status == QProcess::CrashExit)
                 error = QStringLiteral("%1 did not answer within %2 seconds (Preferences → Connections: List "
                                        "timeout).").arg(name).arg(timeout);

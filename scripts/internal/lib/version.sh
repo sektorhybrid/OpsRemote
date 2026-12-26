@@ -26,3 +26,20 @@ opsremote_version_key() {
     esac
     printf '%d %d %d %d %d\n' "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" "${BASH_REMATCH[3]}" "${stage}" "${number}"
 }
+
+# The name (without .tar.gz) of the package of version $1 in dist/, as
+# package-zip made it: OpsRemote-<arch>-<systems>-<version>, the systems it
+# holds in its name (linux-macos-windows, or fewer). The full name when there
+# is none yet; status 1 and a message when there are several.
+opsremote_package() {
+    local candidate found=""
+    for candidate in dist/OpsRemote-*-"$1".tar.gz; do
+        [[ -e "${candidate}" ]] || continue
+        if [[ -n "${found}" ]]; then
+            echo "Several packages of $1 in dist/: ${found}.tar.gz and ${candidate}." >&2
+            return 1
+        fi
+        found="$(basename "${candidate}" .tar.gz)"
+    done
+    echo "${found:-OpsRemote-x86_64-linux-macos-windows-$1}"
+}

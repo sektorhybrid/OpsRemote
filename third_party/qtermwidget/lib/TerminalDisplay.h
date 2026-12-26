@@ -441,6 +441,9 @@ public:
     // OpsRemote addition: several pasted lines go as if typed, not as one
     // block (bracketed paste); the confirmation offers it for each paste.
     void setPasteLineByLine(bool lineByLine) { _pasteLineByLine = lineByLine; }
+    // OpsRemote addition: text hardly different from its background is drawn
+    // darker (or lighter on a dark one); see readableColor().
+    void setReadableText(bool readable);
     void setTrimPastedTrailingNewlines(bool trimPastedTrailingNewlines);
 
     /** Show destination URL tooltips when hovering link hotspots. */
@@ -774,6 +777,8 @@ private:
 
     bool isLineChar(Character c) const;
     bool isLineCharString(const std::wstring& string) const;
+    // OpsRemote addition: the colour a character's text is drawn in.
+    QColor textColor(const Character& character) const;
 
     void hideStaleMouse() const; // conditionally hides the mouse cursor
 
@@ -900,6 +905,7 @@ private:
     bool _confirmMultilinePaste;
     bool _editMultilinePaste = false; // OpsRemote addition
     bool _pasteLineByLine = false; // OpsRemote addition
+    bool _readableText = false; // OpsRemote addition
     bool _trimPastedTrailingNewlines;
     bool _linkTooltipsEnabled;
     QTimer* _linkTooltipTimer;
@@ -952,6 +958,9 @@ Q_OBJECT
 
 public:
     ScrollBar(QWidget* parent = nullptr);
+
+    // OpsRemote addition: always an opaque strip, whatever the style does.
+    void paintEvent(QPaintEvent* event) override;
 protected:
     void enterEvent(QEnterEvent* event) override;
 };

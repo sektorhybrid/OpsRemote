@@ -2,12 +2,35 @@
 
 Back to the [README](../README.md).
 
-All user state (sessions, preferences, the vault, and known hosts) is kept in a `settings/` folder next to the executable (on macOS (Intel), next to `OpsRemote.app`, never inside it: that would break its signature). The bundle's `settings/` survives rebuilds. On its first run the bundle starts from a copy of `build/dev/settings/`, if that exists. Files that older versions kept in `data/` are moved into `settings/` automatically.
+Everything of yours (sessions, preferences, the vault and known hosts) is kept in the `settings/` folder next to the program. On macOS (Intel) it is next to `OpsRemote.app`, never inside it: that would break the app's signature. The three programs share this folder, so it can travel on a USB stick and be used on each system.
 
-The vault, `settings/credentials.vault`, is encrypted with XChaCha20-Poly1305 under a 256-bit key derived from your master password by Argon2id (256 MB of memory by default; see [Security](features.md#security)). Copying the folder copies it still encrypted. Since 0.7.0 the file records its key strength; versions up to 0.7.0-rc.2 cannot open it, and the first upgrade keeps the old file as `settings/credentials.v1.vault`.
+## What is in `settings/`
 
-In the package, the Linux and Windows programs are each a `.tar.zst` archive in the `compressed/` folder, which shrinks the package from about 185 MB to 63 MB. The launcher unpacks it once per version into the `runtime/` folder next to itself (visible, not hidden, so the unpacking is not mistaken for something to conceal; packages before 2026-10-28 used a hidden `.runtime/`, which the launcher removes). By default the unpacked copy is removed when OpsRemote closes, also after a crash or when it was ended by force, unless another OpsRemote window still runs from it, and every start unpacks it again (a few seconds); a copy left behind (a power cut, the launcher itself ended by force) is checked at the next start and repaired or unpacked again. **Preferences → Data & backup → Remove the unpacked program when closing** off keeps it for quicker starts. `settings/` stays outside and is never touched. `OpsRemote.app` (macOS, Intel) is stored as it is, since macOS checks an app's signature where it lies. In the package, start `OpsRemote` on Linux, `OpsRemote.exe` on Windows (the scripts in `legacy/` do the same and are kept as fallbacks) or `OpsRemote.app` on macOS. All three use the same `settings/` (sessions, vault, known hosts, and preferences). When macOS runs a downloaded copy from a temporary place of its own (it does so until the first Open), OpsRemote still finds the folder the app was unpacked in.
+| File or folder | Holds |
+|---|---|
+| `sessions.yaml` | Your sessions and folders. Never contains passwords |
+| `settings.yaml` | Preferences |
+| `credentials.vault` | Saved passwords, encrypted |
+| `known_hosts` | Trusted SSH host keys |
+| `rdp/` | Trusted remote desktop certificates |
+| `keys/` | SSH keys |
+| `scripts/` | Saved scripts, one file each, with `# OpsRemote-…` lines at the top |
+| `kube/` | Kubernetes credentials kept as files, listed in `credentials.yaml` (encrypted ones are in the vault or the system's store) |
+| `tunnels.yaml`, `looks.yaml`, `http-requests.yaml` | SSH tunnels, looks of your own, saved HTTP requests |
+| `quick-connect.yaml`, `recent-sessions.yaml` | Recent targets and sessions |
+| `color-schemes/`, `Kvantum/` | Colour schemes and themes you added |
+| `logs/` | Logs, including problems at start (`launcher.log`) |
 
-Saved scripts are files in `settings/scripts/` (one per script, with `# OpsRemote-…` lines at the top), SSH keys are in `settings/keys/`, and Kubernetes credentials kept as files are in `settings/kube/` (private files, listed in `settings/kube/credentials.yaml`; encrypted ones are in the vault or the system's store). Temporary kubeconfigs for a token or certificate log-on are private files removed once kubectl has read them.
+Some of these appear only once you use the feature. Backups made in **Preferences → Data & backup** go to the `backups/` folder beside `settings/`.
 
-Sessions are stored in `settings/sessions.yaml`, using a compact recursive `folder` / `sessions` YAML structure. UI preferences are stored in `settings/settings.yaml`, encrypted credentials in `settings/credentials.vault`, and trusted SSH host keys in `settings/known_hosts`, next to the running executable. Existing version-1 session YAML and `settings/sessions.json` files are imported into the current format on first launch; JSON files are left in place as a backup. Exported YAML never includes passwords. Portable data-directory selection and Windows packaging will be addressed in later steps.
+**The vault** is encrypted with XChaCha20-Poly1305 under a 256-bit key derived from your master password by Argon2id (256 MB of memory by default; see [Security](features.md#security)). Copying the folder copies it still encrypted. Since 0.7.0 the file records its key strength. Versions before 0.7.0 cannot open it; the first upgrade keeps the old file as `credentials.v1.vault`.
+
+**Files from older versions** are taken over by themselves: `settings/sessions.json` and older session files are imported on the first start (the JSON file stays as a backup). Exported sessions never include passwords. Temporary kubeconfigs for a token or certificate log-on are private files, removed once kubectl has read them.
+
+## How the program starts
+
+On Linux and Windows the program is stored compressed, in the `compressed/` folder, to keep the package small. Start `OpsRemote` (Linux) or `OpsRemote.exe` (Windows): it unpacks the program into the `runtime/` folder next to it, which takes a few seconds. The scripts in `legacy/` do the same and are kept as fallbacks.
+
+When OpsRemote closes, the unpacked copy is removed, also after a crash, unless another OpsRemote window still runs from it. Turn off **Preferences → Data & backup → Remove the unpacked program when closing** to keep it for quicker starts. A copy left behind, after a power cut for example, is checked at the next start and repaired or unpacked again. `settings/` is never touched by any of this.
+
+`OpsRemote.app` (macOS, Intel) is stored as it is, since macOS checks an app's signature where it lies. When macOS runs a downloaded copy from a temporary place of its own (it does so until the first **Open**), OpsRemote still finds the folder the app was unpacked in.

@@ -22,14 +22,15 @@ OUT="${2:-${PROJECT_DIR}/dist/mac/OpsRemote}"
 QT_PREFIX="${QT_PREFIX:-${HOME}/opsremote-qt}"
 DEPS_PREFIX="${DEPS_PREFIX:-${HOME}/opsremote-deps}"
 
-# The Dock and Finder icon, from the program's PNG.
+# The Dock and Finder icon. Every size has its own picture, made from the
+# drawing (packaging/icons): one enlarged from 256 px was blurred.
 make_icon() {
-    local png="$1" icns="$2" set size
+    local icons="$1" icns="$2" set size
     set="$(mktemp -d)/OpsRemote.iconset"
     mkdir -p "${set}"
     for size in 16 32 128 256 512; do
-        sips -z "${size}" "${size}" "${png}" --out "${set}/icon_${size}x${size}.png" >/dev/null
-        sips -z "$((size * 2))" "$((size * 2))" "${png}" --out "${set}/icon_${size}x${size}@2x.png" >/dev/null
+        cp "${icons}/opsremote-${size}.png" "${set}/icon_${size}x${size}.png"
+        cp "${icons}/opsremote-$((size * 2)).png" "${set}/icon_${size}x${size}@2x.png"
     done
     iconutil -c icns "${set}" -o "${icns}"
     rm -rf "${set%/*}"
@@ -43,7 +44,7 @@ main() {
     cp "${BUILD_DIR}/opsremote" "${app}/Contents/MacOS/OpsRemote"
     cp -R "${BUILD_DIR}/data/qtermwidget" "${BUILD_DIR}/data/color-schemes" "${BUILD_DIR}/data/icons" \
         "${BUILD_DIR}/data/Kvantum" "${BUILD_DIR}/data/opsremote.png" "${OUT}/data/"
-    make_icon "${BUILD_DIR}/data/opsremote.png" "${app}/Contents/Resources/OpsRemote.icns"
+    make_icon "${PROJECT_DIR}/packaging/icons/macos" "${app}/Contents/Resources/OpsRemote.icns"
     cat > "${app}/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -71,6 +72,14 @@ EOF
     cp "${QT_PREFIX}/plugins/platforms/libqoffscreen.dylib" "${app}/Contents/PlugIns/platforms/"
     "${QT_PREFIX}/bin/macdeployqt" "${app}" -always-overwrite \
         -libpath="${BUILD_DIR}/third_party/qtermwidget" -libpath="${DEPS_PREFIX}/lib"
+    # OpenSSL's legacy provider: the old algorithms Windows' password log-on
+    # (NTLM, for RDP) and VNC passwords need. OpenSSL loads it by itself, so
+    # macdeployqt does not see it. main() points OPENSSL_MODULES at this folder.
+    local modules="${app}/Contents/MacOS/ossl-modules"
+    mkdir -p "${modules}"
+    cp "${DEPS_PREFIX}/lib/ossl-modules/legacy.dylib" "${modules}/"
+    install_name_tool -change "${DEPS_PREFIX}/lib/libcrypto.3.dylib" \
+        @executable_path/../Frameworks/libcrypto.3.dylib "${modules}/legacy.dylib"
     # With make-signing-cert-macos.sh's certificate, every build keeps one
     # identity; otherwise ad hoc (a new identity for each build).
     local identity=- keychain="${HOME}/Library/Keychains/opsremote-signing.keychain-db"
@@ -79,6 +88,7 @@ EOF
         identity="OpsRemote Local Signing"
     fi
     echo "    signing: ${identity/#-/ad hoc}"
+    codesign --force --sign "${identity}" "${modules}/legacy.dylib"
     codesign --force --deep --sign "${identity}" "${app}"
     codesign --verify --deep --strict "${app}"
     # No symlinks: FAT32 and exFAT sticks cannot store them, Windows does not
@@ -88,7 +98,7 @@ EOF
         return 1
     fi
     # Nothing may still load from this Mac's build folders.
-    if otool -L "${app}/Contents/MacOS/OpsRemote" "${app}"/Contents/Frameworks/*.dylib \
+    if find "${app}" -type f \( -name '*.dylib' -o -path '*/MacOS/*' \) -exec otool -L {} + \
         | grep -E "^[[:space:]]+(${HOME}|/usr/local/|/opt/homebrew/)"; then
         echo "Libraries above still load from outside the bundle." >&2
         return 1

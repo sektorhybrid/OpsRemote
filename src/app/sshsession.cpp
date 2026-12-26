@@ -327,6 +327,7 @@ signals:
     // A password typed at a prompt logged on; replaces: the stored one was
     // tried first and rejected.
     void typedPasswordWorked(const QString &password, bool replaces);
+    void typedPassphraseWorked(const QString &passphrase, bool replaces);
     void connected();
     void connectionInfo(const ConnectionInfo &info);
     void forwardReady(quint16 localPort);
@@ -504,6 +505,10 @@ private:
     // The password typed at the last prompt, until the log-on ends; and
     // whether the keyboard-interactive prompt waiting is one for a password.
     QByteArray m_typedPassword;
+    // The passphrase that opened identityFile, until the log-on ends; and
+    // whether a stored one was tried before it.
+    QByteArray m_typedPassphrase;
+    bool m_storedPassphraseTried = false;
     bool m_kbdintAsksPassword = false;
     // The user answered the keyboard-interactive prompts now being checked.
     bool m_kbdintAnswered = false;
@@ -1010,6 +1015,7 @@ void SshWorker::continueAuthentication()
             auto passphrase = m_settings.keyPassphrase.toUtf8();
             m_settings.keyPassphrase.fill(QChar(0));
             m_settings.keyPassphrase.clear();
+            m_storedPassphraseTried = !passphrase.isEmpty();
             const bool done = tryIdentityFile(passphrase);
             wipe(passphrase);
             if (done || m_pendingInput != PendingInput::None)
@@ -1070,6 +1076,10 @@ bool SshWorker::handleAuthResult(int result)
         if (!m_typedPassword.isEmpty()) {
             emit typedPasswordWorked(QString::fromUtf8(m_typedPassword), m_storedPasswordTried);
             wipe(m_typedPassword);
+        }
+        if (!m_typedPassphrase.isEmpty()) {
+            emit typedPassphraseWorked(QString::fromUtf8(m_typedPassphrase), m_storedPassphraseTried);
+            wipe(m_typedPassphrase);
         }
         openShell();
         return true;
@@ -1174,8 +1184,13 @@ void SshWorker::answerPrompts(QStringList answers)
         auto passphrase = answers.value(0).toUtf8();
         for (auto &answer : answers)
             wipe(answer);
+        // Before the try: a log-on that succeeds reports it at once.
+        m_typedPassphrase = passphrase;
         const bool done = tryIdentityFile(passphrase);
         wipe(passphrase);
+        // Asked again: it did not open the key.
+        if (!done && m_pendingInput == PendingInput::KeyPassphrase)
+            wipe(m_typedPassphrase);
         if (!done && m_pendingInput == PendingInput::None)
             continueAuthentication();
     } else if (pending == PendingInput::Password) {
@@ -2463,6 +2478,7 @@ void SshWorker::closeSession()
     }
     ssh_key_free(std::exchange(m_identityKey, nullptr));
     wipe(m_securityKeyPin);
+    wipe(m_typedPassphrase);
     if (m_session) {
         ssh_disconnect(m_session);
         ssh_free(m_session);
@@ -2799,6 +2815,7 @@ SshSession::SshSession(QObject *parent)
             this, &SshSession::hostKeyVerificationRequired);
     connect(m_worker, &SshWorker::inputRequired, this, &SshSession::inputRequired);
     connect(m_worker, &SshWorker::typedPasswordWorked, this, &SshSession::typedPasswordWorked);
+    connect(m_worker, &SshWorker::typedPassphraseWorked, this, &SshSession::typedPassphraseWorked);
     connect(m_worker, &SshWorker::connected, this, &SshSession::connected);
     connect(m_worker, &SshWorker::connectionInfo, this, [this](const ConnectionInfo &info) {
         m_connectionInfo = info;

@@ -1,16 +1,20 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 Thanos Athanasopoulos
 
+#include "taskbarpin.h"
 #include "appdirs.h"
 #include "commandline.h"
 #include "desktopentry.h"
+#include "icons.h"
 #include "stallwatch.h"
+#include "plaintexts.h"
 #include "windowfit.h"
 #include "workerthreads.h"
 #include "localsessions.h"
 #include "mainwindow.h"
 #include "preferences.h"
 #include "settingsmigrations.h"
+#include "systemtrust.h"
 
 #include "testhooks.h"
 #include "yamlfile.h"
@@ -28,7 +32,6 @@
 #include <QElapsedTimer>
 #include <QFile>
 #include <QHash>
-#include <QIcon>
 #include <QMutex>
 #include <QMutexLocker>
 #include <QLocalServer>
@@ -163,6 +166,7 @@ void watchBusyPointer(QObject *owner)
 // process forever without a window. TerminateProcess skips that code.
 [[noreturn]] void endProcess(int result)
 {
+    SystemTrust::removeAuthoritiesFile();
     std::fflush(nullptr);
 #ifdef Q_OS_WIN
     TerminateProcess(GetCurrentProcess(), static_cast<UINT>(result));
@@ -186,6 +190,18 @@ int main(int argc, char *argv[])
 {
 #ifdef OPSREMOTE_COVERAGE
     std::signal(SIGTERM, dumpCoverageAndExit);
+#endif
+#ifdef Q_OS_LINUX
+    // Set by opsremote.sh when a library was missing on this system; loaded
+    // by now, and not meant for the programs started from here.
+    if (qEnvironmentVariableIsSet("OPSREMOTE_LIBRARY_PATH_BEFORE")) {
+        const QByteArray before = qgetenv("OPSREMOTE_LIBRARY_PATH_BEFORE");
+        if (before.isEmpty())
+            qunsetenv("LD_LIBRARY_PATH");
+        else
+            qputenv("LD_LIBRARY_PATH", before);
+        qunsetenv("OPSREMOTE_LIBRARY_PATH_BEFORE");
+    }
 #endif
     // OpenSSL 3 turns on its default provider, which has the random number
     // generator, by itself only if no provider was loaded before its first
@@ -250,21 +266,27 @@ int main(int argc, char *argv[])
         return status;
     QApplication::setApplicationName("OpsRemote");
     QApplication::setOrganizationName("OpsRemote");
-    QIcon icon;
-    for (const int size : {16, 24, 32, 48, 64, 128, 256})
-        icon.addFile(QStringLiteral(":/icons/opsremote-%1.png").arg(size), QSize(size, size));
-    QApplication::setWindowIcon(icon);
+#ifndef Q_OS_MACOS
+    // Not on macOS: Qt would put one picture of a fixed size in the place of
+    // the app's own icon in the Dock, which the Dock then blurs. Windows show
+    // no icon there.
+    QApplication::setWindowIcon(programIcon());
+#endif
     // Windows open within the screen's free area (small screens, docks).
     WindowFit::install();
+    // Names and messages from servers are never taken for formatted text.
+    PlainTexts::install();
     // Wayland's app id, matching the desktop file of DesktopEntry.
     QGuiApplication::setDesktopFileName(QLatin1String(DesktopEntry::Id));
 
     // A bundled OpenSSL looks for its providers at the path it was built
-    // with; use the bundle's copy of the legacy provider (MD4 for NTLM).
+    // with; use the bundle's copy of the legacy provider (MD4 for NTLM, DES
+    // for VNC passwords). Told to this OpenSSL only: in OPENSSL_MODULES, the
+    // programs started from here would load it into their own.
     for (const auto &folder : {QStringLiteral("lib/ossl-modules"), QStringLiteral("ossl-modules")}) {
         const QDir modules(QDir(QCoreApplication::applicationDirPath()).filePath(folder));
         if (qEnvironmentVariableIsEmpty("OPENSSL_MODULES") && modules.exists())
-            qputenv("OPENSSL_MODULES", QDir::toNativeSeparators(modules.absolutePath()).toLocal8Bit());
+            OSSL_PROVIDER_set_default_search_path(nullptr, QDir::toNativeSeparators(modules.absolutePath()).toUtf8().constData());
     }
 
     // One copy per user: a second start asks the first to come forward.
@@ -328,12 +350,14 @@ int main(int argc, char *argv[])
     // when it is killed or crashes, when it finds the mark.
     markRuntimeForRemoval(loadBackupPreferences().removeRuntimeOnExit);
     removeLeftoverKubeconfigs();
+    SystemTrust::removeLeftoverFiles();
     // Before the first window, so the taskbar finds the entry for it.
     if (const auto entry = DesktopEntry::update(loadStartupPreferences().taskbarIcon); !entry.isEmpty())
         qInfo("Taskbar icon: %s", qUtf8Printable(entry));
 
     int result = 0;
     {
+        pinStartsLauncher();
         MainWindow window;
         window.show();
         if (!commandLine.isEmpty())

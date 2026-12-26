@@ -8,11 +8,13 @@
 #include "appdirs.h"
 #include "localresources.h"
 #include "rdpclipboard.h"
+#include "systemtrust.h"
 
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QMetaObject>
+#include <QSslCertificate>
 #include <QTimer>
 
 #include <freerdp/addin.h>
@@ -289,36 +291,43 @@ struct RdpCallbacks
         return TRUE;
     }
 
-    static DWORD verifyCertificate(freerdp *instance, const char *host, UINT16 port,
-                                   const char *commonName, const char *subject,
-                                   const char *issuer, const char *fingerprint, DWORD)
+    // Asked when FreeRDP itself could not check the certificate: its OpenSSL
+    // does not know this system's authorities (systemtrust.h). pem is the
+    // server's certificate with its chain (CertificateCallbackPreferPEM).
+    static DWORD decide(freerdp *instance, const char *host, UINT16 port, const char *subject,
+                        const char *issuer, const char *pem, bool changed)
     {
-        Q_UNUSED(commonName);
-        ownerOf(instance->context)->m_certificate = {text(subject), text(issuer), text(fingerprint)};
-        if (auto *owner = ownerOf(instance->context); !owner->m_certificateName.isEmpty())
-            return owner->verifyTunnelledCertificate(text(subject), text(issuer), text(fingerprint));
-        const auto decision = ownerOf(instance->context)->askCertificate(
-            QStringLiteral("%1:%2").arg(text(host)).arg(port), text(subject), text(issuer),
-            text(fingerprint), false);
+        auto *owner = ownerOf(instance->context);
+        const QByteArray chain(pem);
+        const QString fingerprint = QString::fromLatin1(
+            QSslCertificate(chain, QSsl::Pem).digest(QCryptographicHash::Sha256).toHex(':'));
+        owner->m_certificate = {text(subject), text(issuer), fingerprint};
+        const bool tunnelled = !owner->m_certificateName.isEmpty();
+        // Through a tunnel FreeRDP only knows 127.0.0.1: "host:port" is the server.
+        const QString name = tunnelled ? owner->m_certificateName.section(QLatin1Char(':'), 0, -2) : text(host);
+        if (SystemTrust::isTrusted(chain, name))
+            return 2; // this time; nothing to remember
+        if (tunnelled)
+            return owner->verifyTunnelledCertificate(text(subject), text(issuer), fingerprint);
+        const auto decision = owner->askCertificate(QStringLiteral("%1:%2").arg(text(host)).arg(port),
+                                                    text(subject), text(issuer), fingerprint, changed);
         return decision == RdpCertificateDecision::AcceptAndSave ? 1
                : decision == RdpCertificateDecision::AcceptOnce  ? 2
                                                                  : 0;
     }
 
+    static DWORD verifyCertificate(freerdp *instance, const char *host, UINT16 port, const char *,
+                                   const char *subject, const char *issuer, const char *pem, DWORD)
+    {
+        return decide(instance, host, port, subject, issuer, pem, false);
+    }
+
     static DWORD verifyChangedCertificate(freerdp *instance, const char *host, UINT16 port,
                                           const char *, const char *subject, const char *issuer,
-                                          const char *fingerprint, const char *, const char *,
+                                          const char *pem, const char *, const char *,
                                           const char *, DWORD)
     {
-        ownerOf(instance->context)->m_certificate = {text(subject), text(issuer), text(fingerprint)};
-        if (auto *owner = ownerOf(instance->context); !owner->m_certificateName.isEmpty())
-            return owner->verifyTunnelledCertificate(text(subject), text(issuer), text(fingerprint));
-        const auto decision = ownerOf(instance->context)->askCertificate(
-            QStringLiteral("%1:%2").arg(text(host)).arg(port), text(subject), text(issuer),
-            text(fingerprint), true);
-        return decision == RdpCertificateDecision::AcceptAndSave ? 1
-               : decision == RdpCertificateDecision::AcceptOnce  ? 2
-                                                                 : 0;
+        return decide(instance, host, port, subject, issuer, pem, true);
     }
 
     static BOOL authenticate(freerdp *instance, char **username, char **password, char **domain,
@@ -590,6 +599,7 @@ void RdpSession::run(RdpConnectionSettings settings)
     freerdp_settings_set_bool(rdp, FreeRDP_FastPathOutput, TRUE);
     freerdp_settings_set_bool(rdp, FreeRDP_IgnoreCertificate, FALSE);
     freerdp_settings_set_bool(rdp, FreeRDP_AutoAcceptCertificate, FALSE);
+    freerdp_settings_set_bool(rdp, FreeRDP_CertificateCallbackPreferPEM, TRUE);
     freerdp_settings_set_uint32(rdp, FreeRDP_KeyboardLayout,
                                 rdpKeyboardLayoutId(options.keyboardLayout));
     setString(FreeRDP_AlternateShell, options.startProgram);

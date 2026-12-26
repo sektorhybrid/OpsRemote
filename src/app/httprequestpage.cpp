@@ -411,6 +411,7 @@ HttpRequestPage::HttpRequestPage(QWidget *parent) : QWidget(parent)
     repeatRow->addWidget(m_repeatRun);
     repeatRow->addStretch();
     m_repeatSummary = new QLabel(repeatPage);
+    m_repeatSummary->setTextFormat(Qt::RichText);
     m_repeatSummary->setWordWrap(true);
     m_repeatSummary->setTextInteractionFlags(Qt::TextSelectableByMouse);
     m_repeatResults = new QTableWidget(0, 4, repeatPage);
@@ -435,6 +436,7 @@ HttpRequestPage::HttpRequestPage(QWidget *parent) : QWidget(parent)
     auto *responseLayout = new QVBoxLayout(responsePage);
     responseLayout->setContentsMargins(0, 0, 0, 0);
     m_status = new QLabel(QStringLiteral("Send a request to see the answer."), responsePage);
+    m_status->setTextFormat(Qt::RichText); // showResponse()
     m_status->setTextInteractionFlags(Qt::TextSelectableByMouse);
     m_status->setWordWrap(true);
     responseLayout->addWidget(m_status);
@@ -675,7 +677,7 @@ void HttpRequestPage::showResponse(const HttpResponse &response)
                    .arg(sizeText(response.body.size()))
                    .arg(response.contentEncoding.isEmpty()
                             ? QString()
-                            : QStringLiteral(" (%1 %2)").arg(sizeText(response.bodyBytesOnWire), response.contentEncoding));
+                            : QStringLiteral(" (%1 %2)").arg(sizeText(response.bodyBytesOnWire), response.contentEncoding.toHtmlEscaped()));
         if (!response.redirects.isEmpty())
             text += QStringLiteral(" · after %1 redirect(s), from %2").arg(response.redirects.size()).arg(response.url.toHtmlEscaped());
         if (response.bodyTruncated)
@@ -854,7 +856,7 @@ void HttpRequestPage::repeatFinished()
             .arg(seconds < 1 ? QStringLiteral("%1 ms").arg(m_repeatClock.elapsed())
                              : QStringLiteral("%1 s").arg(seconds, 0, 'f', 1))
             .arg(m_repeatDone / seconds, 0, 'f', 1)
-            .arg(outcomes.join(QStringLiteral(", ")))
+            .arg(outcomes.join(QStringLiteral(", ")).toHtmlEscaped())
             .arg(sorted.isEmpty() ? QStringLiteral("-") : QStringLiteral("%1 ms").arg(sorted.first()))
             .arg(sorted.isEmpty() ? QStringLiteral("-") : QStringLiteral("%1 ms").arg(sum / sorted.size()))
             .arg(percentile(sorted, 0.5), percentile(sorted, 0.9), percentile(sorted, 0.99))

@@ -45,7 +45,6 @@ RemoteScreenPage::RemoteScreenPage(QWidget *parent)
     auto *layout = new QHBoxLayout(m_fullScreenBar);
     layout->setContentsMargins(12, 2, 4, 4);
     m_fullScreenText = new QLabel(m_fullScreenBar);
-    m_fullScreenText->setTextFormat(Qt::PlainText);
     auto *leave = new QPushButton(m_fullScreenBar); // text in showFullScreenBar()
     m_fullScreenLeave = leave;
     leave->setFocusPolicy(Qt::NoFocus);

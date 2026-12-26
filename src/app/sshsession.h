@@ -185,6 +185,8 @@ signals:
     // A password typed at a log-on prompt worked (to offer saving it);
     // replaces: the stored password was tried first and rejected.
     void typedPasswordWorked(const QString &password, bool replaces);
+    // The same for the passphrase of identityFile.
+    void typedPassphraseWorked(const QString &passphrase, bool replaces);
     void connected();
     // connectionInfo() is filled in (just before connected()).
     void connectionInfoChanged();

@@ -88,24 +88,31 @@ source_package_of() {
 
 # The build images leave out documentation, and some packages declare no
 # licence files; their source package (downloaded from the distribution)
-# has them.
+# has them. What was found is kept in build/licence-texts/, by the source
+# package's full name with its version: downloaded once, not for every build
+# (5 of 9 minutes), and again as soon as the version is another one.
 from_source_package() {
-    local package="$1" source work archive
+    local package="$1" source work archive kept file
     source="$(source_package_of "${package}")"
     [[ -n "${source}" ]] || return 0
-    work="$(mktemp -d)"
-    on_exit_remove "${work}"
-    # The build runs as the calling user, so dnf gets a writable home for its
-    # cache; </dev/null keeps it off the file list this runs inside of.
-    # The download is optional (it needs the network): its failure is
-    # reported, and the package's information is written instead.
-    if (cd "${work}" && HOME="${work}" dnf -q download --source "${source%.src.rpm}" \
-            </dev/null >"${work}/download.log" 2>&1); then
+    kept="${PROJECT_DIR}/build/licence-texts/${source%.src.rpm}"
+    if [[ ! -d "${kept}" ]]; then
+        work="$(mktemp -d)"
+        on_exit_remove "${work}"
+        # The build runs as the calling user, so dnf gets a writable home for
+        # its cache; </dev/null keeps it off the file list this runs inside of.
+        # The download is optional (it needs the network): its failure is
+        # reported, and the package's information is written instead.
+        if ! (cd "${work}" && HOME="${work}" dnf -q download --source "${source%.src.rpm}" \
+                </dev/null >"${work}/download.log" 2>&1); then
+            echo "skipped: the source package of ${package} (dnf download failed: $(tail -n 1 "${work}/download.log"))" >&2
+            return 0
+        fi
         # Through a file, not a pipe: cpio stops reading at the archive's end,
         # and rpm2cpio, still writing, then fails with SIGPIPE (exit 141).
         (cd "${work}" && rpm2cpio ./*.src.rpm > source.cpio && cpio -idm --quiet < source.cpio \
             && rm source.cpio)
-        mkdir -p "${work}/unpacked"
+        mkdir -p "${work}/unpacked" "${work}/found"
         for archive in "${work}"/*; do
             # Source archives only, not their signatures (.asc, .sig).
             if [[ "${archive}" =~ \.(tar\.(gz|xz|bz2|zst)|tgz)$ ]]; then
@@ -113,14 +120,19 @@ from_source_package() {
             fi
         done
         while IFS= read -r -d '' file; do
-            mkdir -p "${OUT}/${package}"
             # The first of several files with one name is kept.
-            [[ -e "${OUT}/${package}/$(basename "${file}")" ]] || cp "${file}" "${OUT}/${package}/"
-        done < <(find "${work}" -maxdepth 3 -type f \( -iname '*licen[cs]e*' -o -iname 'copying*' \
+            [[ -e "${work}/found/$(basename "${file}")" ]] || cp "${file}" "${work}/found/"
+        done < <(find "${work}" -maxdepth 3 -path "${work}/found" -prune -o -type f \( -iname '*licen[cs]e*' -o -iname 'copying*' \
                     -o -iname 'notice*' -o -iname 'copyright*' \) ! -name '*.spec' -print0)
-    else
-        echo "skipped: the source package of ${package} (dnf download failed: $(tail -n 1 "${work}/download.log"))" >&2
+        # In one step, so that a build stopped halfway leaves nothing incomplete.
+        mkdir -p "${kept%/*}"
+        cp -r "${work}/found" "${kept}.$$"
+        mv -T "${kept}.$$" "${kept}"
     fi
+    while IFS= read -r -d '' file; do
+        mkdir -p "${OUT}/${package}"
+        cp "${file}" "${OUT}/${package}/"
+    done < <(find "${kept}" -type f -print0)
 }
 
 # The package (rpm) a bundled file came from, if any. A packaged file our
@@ -209,6 +221,9 @@ fi
 # LibVNCServer carries upstream fixes applied by OpsRemote: its change note.
 mkdir -p "${OUT}/libvncserver"
 cp "${PROJECT_DIR}/packaging/libvncserver/OPSREMOTE-CHANGES.md" "${OUT}/libvncserver/"
+# So does FreeRDP (applied for Windows only, as the note says).
+mkdir -p "${OUT}/FreeRDP"
+cp "${PROJECT_DIR}/packaging/freerdp/OPSREMOTE-CHANGES.md" "${OUT}/FreeRDP/"
 
 # QTermWidget, built from third_party/ with OpsRemote's changes.
 mkdir -p "${OUT}/qtermwidget"

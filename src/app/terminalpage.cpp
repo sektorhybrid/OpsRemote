@@ -136,6 +136,7 @@ void TerminalPage::setAppearance(const TerminalAppearance &appearance)
         return;
     m_appearance = appearance;
     applyTerminalAppearance(m_terminal, m_appearance);
+    applyReadableText();
     applyMouseClipboard();
 }
 
@@ -302,7 +303,15 @@ void TerminalPage::setBehaviour(const TerminalBehaviour &behaviour)
         : behaviour.scrollBar == QStringLiteral("hidden") ? QTermWidget::NoScrollBar
                                                           : QTermWidget::ScrollBarRight);
     m_terminal->setMargin(behaviour.padding);
+    applyReadableText();
     applyMouseClipboard();
+}
+
+// Preferences → Terminals → Behaviour → Readable text, or the session's own choice.
+void TerminalPage::applyReadableText()
+{
+    m_terminal->setReadableText(m_appearance.readableText < 0 ? m_behaviour.readableText
+                                                              : m_appearance.readableText == 1);
 }
 
 // Preferences → Workspace → Mouse and clipboard, with the session's own
@@ -1034,7 +1043,6 @@ QMessageBox *TerminalPage::openLinkQuestion(const QUrl &url, QWidget *parent)
                                 QStringLiteral("Open this %1: link with its program on this computer?")
                                     .arg(url.scheme().toLower()),
                                 QMessageBox::NoButton, parent);
-    box->setTextFormat(Qt::PlainText);
     box->setInformativeText(url.toDisplayString());
     box->addButton(QStringLiteral("Open"), QMessageBox::AcceptRole);
     box->setDefaultButton(box->addButton(QMessageBox::Cancel));

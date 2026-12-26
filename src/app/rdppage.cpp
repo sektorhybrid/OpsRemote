@@ -118,7 +118,6 @@ RdpPage::RdpPage(const RdpConnectionSettings &settings, QWidget *parent)
     auto *barLayout = new QHBoxLayout(m_bar);
     barLayout->setContentsMargins(10, 4, 6, 4);
     m_barText = new QLabel(m_bar);
-    m_barText->setTextFormat(Qt::PlainText);
     m_barAction = new QPushButton(m_bar);
     m_barClose = new QPushButton(QStringLiteral("✕"), m_bar);
     m_barClose->setFlat(true);

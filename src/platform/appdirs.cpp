@@ -4,6 +4,7 @@
 #include "appdirs.h"
 
 #include <QCoreApplication>
+#include <QDateTime>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -25,6 +26,11 @@ QString portableHomeFor(const QString &executableFolder)
     if (directory.exists(QStringLiteral("data")))
         return directory.absolutePath();
     if (directory.cdUp() && directory.exists(QStringLiteral("data")))
+        return directory.absolutePath();
+    // The unpacked program, runtime/<system>-<version>/, started without the
+    // launcher: from a taskbar pin, for example.
+    if (directory.dirName() == QStringLiteral("runtime") && directory.cdUp()
+        && directory.exists(QStringLiteral("data")))
         return directory.absolutePath();
     return executableFolder;
 }
@@ -71,4 +77,18 @@ bool savePrivateFile(const QString &path, const QByteArray &data, QString *error
     }
     restrictToOwner(path);
     return true;
+}
+
+void removeOldTemporaryFiles(const QString &pattern, int seconds)
+{
+    const QString names = QString(pattern).replace(QStringLiteral("XXXXXX"), QStringLiteral("*"));
+    const auto found = QDir::temp().entryInfoList({names}, QDir::Files | QDir::Dirs | QDir::NoSymLinks | QDir::NoDotAndDotDot);
+    for (const auto &info : found) {
+        if (info.lastModified().secsTo(QDateTime::currentDateTime()) <= seconds)
+            continue;
+        if (info.isDir())
+            QDir(info.filePath()).removeRecursively();
+        else
+            QFile::remove(info.filePath());
+    }
 }

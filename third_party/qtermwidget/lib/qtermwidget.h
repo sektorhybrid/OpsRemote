@@ -361,6 +361,9 @@ public slots:
     // OpsRemote addition: several pasted lines go as if typed instead of as
     // one block (bracketed paste); the confirmation starts with this choice.
     void setPasteLineByLine(bool lineByLine);
+    // OpsRemote addition: text hardly different from its background is drawn
+    // darker (or lighter on a dark one). Off by default.
+    void setReadableText(bool readable);
 
     // True while the program in the terminal has asked for mouse events.
     bool terminalUsesMouse() const;

@@ -9,7 +9,7 @@ FROM fedora:45
 # this layer until REFRESHED changes, so the date is raised on purpose (at
 # least monthly) with the base image pulled again; every step below is then
 # built again.
-ARG REFRESHED=2026-12-08
+ARG REFRESHED=2026-12-26
 RUN echo "distribution updates of ${REFRESHED}" && dnf -y upgrade --refresh && dnf clean all
 
 RUN dnf -y install \
@@ -115,12 +115,18 @@ RUN curl -fsSLo /tmp/utf8proc.tar.gz \
 # use __thread for its thread-local storage instead. FreeRDP 3.32.2 passes
 # DWORD* for UINT32* in deprecated keyboard code; both are 32-bit on Windows,
 # but GCC 14 rejects it unless that check is only a warning.
+# One upstream fix from a later release (a remote desktop that stayed white);
+# see freerdp/OPSREMOTE-CHANGES.md. A patch that no longer applies stops the
+# build.
+COPY freerdp/patches/ /tmp/freerdp-patches/
 ARG FREERDP_VERSION=3.34.2
 ARG FREERDP_SHA256=190007b45a08cccc9a46cd1f792e7e67680a2c545398a3a9a3e99b142e64ba94
-RUN curl -fsSLo /tmp/freerdp.tar.gz \
+RUN dnf -y install patch && dnf clean all \
+    && curl -fsSLo /tmp/freerdp.tar.gz \
         "https://github.com/FreeRDP/FreeRDP/releases/download/${FREERDP_VERSION}/freerdp-${FREERDP_VERSION}.tar.gz" \
     && echo "${FREERDP_SHA256}  /tmp/freerdp.tar.gz" | sha256sum -c - \
     && mkdir /tmp/freerdp && tar -C /tmp/freerdp --strip-components=1 -xf /tmp/freerdp.tar.gz \
+    && for patch in /tmp/freerdp-patches/*.patch; do patch -d /tmp/freerdp -p1 --forward --batch --fuzz=0 < "${patch}" || exit 1; done \
     && mingw64-cmake -S /tmp/freerdp -B /tmp/freerdp/build -G Ninja \
         -DCMAKE_C_FLAGS="-D__STDC_NO_THREADS__ -Wno-error=incompatible-pointer-types" \
         -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DWITH_MANPAGES=OFF \
@@ -137,7 +143,7 @@ RUN curl -fsSLo /tmp/freerdp.tar.gz \
         -DWITH_GSM=OFF -DWITH_OPUS=OFF -DWITH_MEDIA_FOUNDATION=ON \
     && cmake --build /tmp/freerdp/build \
     && cmake --install /tmp/freerdp/build \
-    && rm -rf /tmp/freerdp /tmp/freerdp.tar.gz
+    && rm -rf /tmp/freerdp /tmp/freerdp.tar.gz /tmp/freerdp-patches
 
 # zstd (BSD) decompresses the packaged program at startup, so hosts need no
 # zstd of their own. Built from the release tarball, verified against the
@@ -168,15 +174,16 @@ ARG LIBVNC_SHA256=62352c7795e231dfce044beb96156065a05a05c974e5de9e023d688d8ff675
 # CMAKE_POLICY_VERSION_MINIMUM: LibVNC 0.9.15 asks for a CMake older than
 # 3.5, which CMake 4 (Fedora 45) refuses without it.
 # Three upstream security fixes no LibVNCServer release has yet (Tight and
-# UltraZip decoding; see libvncserver/OPSREMOTE-CHANGES.md). A patch that no
-# longer applies stops the build.
+# UltraZip decoding), and our own for certificates checked by IP address; see
+# libvncserver/OPSREMOTE-CHANGES.md. A patch that no longer applies stops the
+# build.
 COPY libvncserver/patches/ /tmp/libvnc-patches/
 RUN dnf -y install mingw64-libjpeg-turbo patch && dnf clean all \
     && curl -fsSLo /tmp/libvnc.tar.gz \
         "https://github.com/LibVNC/libvncserver/archive/refs/tags/LibVNCServer-${LIBVNC_VERSION}.tar.gz" \
     && echo "${LIBVNC_SHA256}  /tmp/libvnc.tar.gz" | sha256sum -c - \
     && mkdir /tmp/libvnc && tar -C /tmp/libvnc --strip-components=1 -xf /tmp/libvnc.tar.gz \
-    && for patch in /tmp/libvnc-patches/*.patch; do patch -d /tmp/libvnc -p1 --forward --batch --fuzz=0 < "${patch}"; done \
+    && for patch in /tmp/libvnc-patches/*.patch; do patch -d /tmp/libvnc -p1 --forward --batch --fuzz=0 < "${patch}" || exit 1; done \
     && mingw64-cmake -S /tmp/libvnc -B /tmp/libvnc/build -G Ninja \
         -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON \
         -DWITH_ZLIB=ON -DWITH_JPEG=ON -DWITH_OPENSSL=ON -DWITH_GNUTLS=OFF -DWITH_GCRYPT=OFF \
@@ -214,8 +221,9 @@ RUN set -e; \
     take "https://github.com/LibVNC/libvncserver/archive/refs/tags/LibVNCServer-${LIBVNC_VERSION}.tar.gz" "${LIBVNC_SHA256}" libvncserver
 
 # Qt Serial Port for serial console sessions (a separate step, so the
-# layers above stay cached).
-RUN dnf -y install mingw64-qt6-qtserialport && dnf clean all
+# layers above stay cached). The same version as the image's Qt: a newer one
+# needs functions that Qt does not have, and OpsRemote would not start.
+RUN dnf -y install "mingw64-qt6-qtserialport-$(rpm -q --qf '%{VERSION}' mingw64-qt6-qtbase)" && dnf clean all
 
 # Our OpenSSL is still the one installed (a later package could have put
 # Fedora's back over it).

@@ -6,8 +6,10 @@
 #include "appdirs.h"
 #include "jumphost.h"
 #include "tcpconnected.h"
+#include "statusindicators.h"
 #include "tunneleditor.h"
 #include "yamlfile.h"
+#include "windowfit.h"
 
 #include <QApplication>
 #include <QCheckBox>
@@ -17,8 +19,10 @@
 #include <QDir>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QGridLayout>
 #include <QHBoxLayout>
 #include <QHeaderView>
+#include <QHelpEvent>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
@@ -31,13 +35,18 @@
 #include <QScreen>
 #include <QScrollArea>
 #include <QSplitter>
+#include <QStyleOptionButton>
+#include <QStylePainter>
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QTimer>
-#include <QToolButton>
 #include <QTreeWidget>
 #include <QUuid>
+#include <QToolTip>
 #include <QVBoxLayout>
+
+#include <algorithm>
+#include <utility>
 
 namespace {
 
@@ -49,17 +58,6 @@ constexpr int TabForwardBase = 100000;
 QString tunnelsFilePath()
 {
     return QDir(portableFilePath(QStringLiteral("settings"))).filePath(QStringLiteral("tunnels.yaml"));
-}
-
-QString amount(qint64 bytes)
-{
-    if (bytes < 1024)
-        return QStringLiteral("%1 B").arg(bytes);
-    if (bytes < 1024 * 1024)
-        return QStringLiteral("%1 KB").arg(bytes / 1024);
-    if (bytes < 1024LL * 1024 * 1024)
-        return QStringLiteral("%1 MB").arg(double(bytes) / (1024 * 1024), 0, 'f', 1);
-    return QStringLiteral("%1 GB").arg(double(bytes) / (1024.0 * 1024 * 1024), 0, 'f', 2);
 }
 
 QString duration(qint64 seconds)
@@ -77,12 +75,17 @@ QString duration(qint64 seconds)
 
 // The state as a shape and a colour: filled dot running, triangle working
 // or retrying, cross failed, ring stopped.
-QIcon stateIcon(TunnelRunner::State state)
+QPixmap statePixmap(TunnelRunner::State state, const QColor &disc = QColor())
 {
     QPixmap pixmap(32, 32);
     pixmap.fill(Qt::transparent);
     QPainter painter(&pixmap);
     painter.setRenderHint(QPainter::Antialiasing);
+    if (disc.isValid()) {
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(disc);
+        painter.drawEllipse(QRectF(0, 0, 32, 32));
+    }
     switch (state) {
     case TunnelRunner::State::Running:
         painter.setPen(Qt::NoPen);
@@ -109,7 +112,16 @@ QIcon stateIcon(TunnelRunner::State state)
         painter.drawEllipse(QRectF(8, 8, 16, 16));
         break;
     }
-    return QIcon(pixmap);
+    return pixmap;
+}
+
+// In the selected row on a disc of the list's background: seen on blue, and
+// on the pale rows of other styles.
+QIcon stateIcon(TunnelRunner::State state, const QColor &background)
+{
+    QIcon icon(statePixmap(state));
+    icon.addPixmap(statePixmap(state, background), QIcon::Selected);
+    return icon;
 }
 
 QString stateText(const TunnelRunner *runner)
@@ -129,6 +141,110 @@ QString stateText(const TunnelRunner *runner)
         break;
     }
     return QStringLiteral("Stopped");
+}
+
+enum class Symbol { Start, Stop, Delete };
+
+// Drawn, not letters of a font: all of one size and centred alike.
+QPixmap symbolPixmap(Symbol symbol, const QColor &color, qreal ratio)
+{
+    QPixmap pixmap(QSize(14, 14) * ratio);
+    pixmap.setDevicePixelRatio(ratio);
+    pixmap.fill(Qt::transparent);
+    QPainter painter(&pixmap);
+    painter.setRenderHint(QPainter::Antialiasing);
+    painter.setPen(Qt::NoPen);
+    painter.setBrush(color);
+    switch (symbol) {
+    case Symbol::Start: {
+        const QPointF points[] = {{3, 2}, {12, 7}, {3, 12}};
+        painter.drawPolygon(points, 3);
+        break;
+    }
+    case Symbol::Stop:
+        painter.drawRect(QRectF(2.5, 2.5, 9, 9));
+        break;
+    case Symbol::Delete: // a bin
+        painter.drawRect(QRectF(5, 1.5, 4, 1.5));
+        painter.drawRect(QRectF(2, 3, 10, 1.5));
+        painter.drawRect(QRectF(3, 5.5, 8, 7));
+        break;
+    }
+    return pixmap;
+}
+
+// A button with a symbol, for buttons above each other: symbol and text of
+// all of them start at the same place, with the longest text centred.
+class SymbolButton final : public QPushButton
+{
+public:
+    SymbolButton(Symbol symbol, const QString &text, const QString &longest, QWidget *parent)
+        : QPushButton(text, parent), m_symbol(symbol), m_longest(longest)
+    {
+    }
+
+    void set(Symbol symbol, const QString &text)
+    {
+        if (m_symbol == symbol && text == this->text())
+            return;
+        m_symbol = symbol;
+        setText(text);
+        update();
+    }
+
+    QSize sizeHint() const override
+    {
+        const int room = fontMetrics().horizontalAdvance(m_longest) - fontMetrics().horizontalAdvance(text());
+        return QPushButton::sizeHint() + QSize(20 + qMax(0, room), 0);
+    }
+
+protected:
+    void paintEvent(QPaintEvent *) override
+    {
+        QStylePainter painter(this);
+        QStyleOptionButton option;
+        initStyleOption(&option);
+        const QString label = std::exchange(option.text, QString());
+        painter.drawControl(QStyle::CE_PushButton, option);
+        const QColor color = palette().color(isEnabled() ? QPalette::Active : QPalette::Disabled, QPalette::ButtonText);
+        const int content = 14 + 6 + fontMetrics().horizontalAdvance(m_longest);
+        const int left = (width() - content) / 2;
+        painter.drawPixmap(left, (height() - 14) / 2, symbolPixmap(m_symbol, color, devicePixelRatioF()));
+        painter.setPen(color);
+        painter.drawText(QRect(left + 20, 0, width() - left - 20, height()), Qt::AlignLeft | Qt::AlignVCenter, label);
+    }
+
+private:
+    Symbol m_symbol;
+    QString m_longest;
+};
+
+// What is missing for a forward to work, or empty.
+QString forwardProblem(const PortForward &forward)
+{
+    if (forward.listenPort == 0)
+        return QStringLiteral("Choose a port.");
+    if (forward.hasTarget() && forward.targetHost.isEmpty())
+        return forward.type == PortForward::Type::Socket ? QStringLiteral("Enter the socket's path.")
+                                                         : QStringLiteral("Enter the destination.");
+    if (forward.type == PortForward::Type::Socket && !forward.targetHost.startsWith(QLatin1Char('/')))
+        return QStringLiteral("The socket's path starts with /.");
+    if (forward.hasTarget() && forward.type != PortForward::Type::Socket && forward.targetPort == 0)
+        return QStringLiteral("Choose the destination's port.");
+    return {};
+}
+
+}
+
+QString tunnelAmount(qint64 bytes)
+{
+    if (bytes < 1024)
+        return QStringLiteral("%1 B").arg(bytes);
+    if (bytes < 1024 * 1024)
+        return QStringLiteral("%1 KB").arg(bytes / 1024);
+    if (bytes < 1024LL * 1024 * 1024)
+        return QStringLiteral("%1 MB").arg(double(bytes) / (1024 * 1024), 0, 'f', 1);
+    return QStringLiteral("%1 GB").arg(double(bytes) / (1024.0 * 1024 * 1024), 0, 'f', 2);
 }
 
 // What a new tunnel of a kind starts with.
@@ -162,23 +278,6 @@ PortForward defaultForward(PortForward::Type type)
     return forward;
 }
 
-// What is missing for a forward to work, or empty.
-QString forwardProblem(const PortForward &forward)
-{
-    if (forward.listenPort == 0)
-        return QStringLiteral("Choose a port.");
-    if (forward.hasTarget() && forward.targetHost.isEmpty())
-        return forward.type == PortForward::Type::Socket ? QStringLiteral("Enter the socket's path.")
-                                                         : QStringLiteral("Enter the destination.");
-    if (forward.type == PortForward::Type::Socket && !forward.targetHost.startsWith(QLatin1Char('/')))
-        return QStringLiteral("The socket's path starts with /.");
-    if (forward.hasTarget() && forward.type != PortForward::Type::Socket && forward.targetPort == 0)
-        return QStringLiteral("Choose the destination's port.");
-    return {};
-}
-
-}
-
 QList<SavedTunnel> loadTunnels()
 {
     QList<SavedTunnel> tunnels;
@@ -202,6 +301,12 @@ QList<SavedTunnel> loadTunnels()
             tunnel.autoStart = node["auto_start"].as<bool>(false);
             tunnel.reconnect = node["reconnect"].as<bool>(true);
             tunnel.reuseTab = node["reuse_tab"].as<bool>(true);
+            const auto logOn = node["log_on"].as<std::string>("");
+            tunnel.logOn = logOn == "key"        ? SavedTunnel::LogOn::Key
+                           : logOn == "password" ? SavedTunnel::LogOn::Password
+                                                 : SavedTunnel::LogOn::Automatic;
+            tunnel.identityFile = QString::fromStdString(node["identity_file"].as<std::string>(""));
+            tunnel.savedSecret = node["saved_secret"].as<bool>(false);
             tunnel.wake = wakeOnLanFromYaml(node["wake_on_lan"]);
             tunnel.waitSeconds = qBound(0, node["wait_seconds"].as<int>(0), 600);
             tunnels.append(tunnel);
@@ -236,6 +341,12 @@ void saveTunnels(const QList<SavedTunnel> &tunnels)
             node["reconnect"] = false;
         if (!tunnel.reuseTab)
             node["reuse_tab"] = false;
+        if (tunnel.logOn != SavedTunnel::LogOn::Automatic)
+            node["log_on"] = tunnel.logOn == SavedTunnel::LogOn::Key ? "key" : "password";
+        if (!tunnel.identityFile.isEmpty())
+            node["identity_file"] = tunnel.identityFile.toStdString();
+        if (tunnel.savedSecret)
+            node["saved_secret"] = true;
         if (!tunnel.wake.isEmpty())
             node["wake_on_lan"] = wakeOnLanToYaml(tunnel.wake);
         if (tunnel.waitSeconds > 0)
@@ -260,9 +371,29 @@ void saveTunnels(const QList<SavedTunnel> &tunnels)
     file.commit();
 }
 
+QString tunnelPasswordKey(const QString &server)
+{
+    if (server.startsWith(JumpHost::SessionPrefix))
+        return server.mid(JumpHost::SessionPrefix.size());
+    QString user, host;
+    quint16 port = 0;
+    if (!JumpHost::parseAddress(server, &user, &host, &port))
+        return {};
+    return QStringLiteral("tunnel:%1@%2:%3").arg(user, host.toLower()).arg(port ? port : 22);
+}
+
 QString tunnelCommand(const SavedTunnel &tunnel, const TunnelServerInfo &server)
 {
     QStringList parts{QStringLiteral("ssh"), QStringLiteral("-N")};
+    QString key = server.fromSession                          ? server.identityFile
+                  : tunnel.logOn == SavedTunnel::LogOn::Key ? tunnel.identityFile
+                                                              : QString();
+    if (!key.isEmpty()) {
+        const bool plain = !key.contains(QRegularExpression(QStringLiteral("[^A-Za-z0-9_./:\\\\+-]")));
+        if (plain && key.startsWith(QDir::homePath() + QLatin1Char('/')))
+            key = QLatin1Char('~') + key.mid(QDir::homePath().size());
+        parts << QStringLiteral("-i") << (plain ? key : QStringLiteral("\"%1\"").arg(key));
+    }
     if (!server.jumps.isEmpty())
         parts << QStringLiteral("-J") << server.jumps.join(QLatin1Char(','));
     if (server.port != 22 && server.port != 0)
@@ -553,6 +684,8 @@ void TunnelRunner::stop()
 {
     m_wanted = false;
     m_retry->stop();
+    m_server.password.fill(QChar(0));
+    m_server.keyPassphrase.fill(QChar(0));
     closeConnections();
     setState(State::Stopped, QString());
 }
@@ -597,6 +730,15 @@ void TunnelRunner::connectServer(quint16 viaLocalPort)
                            const QList<bool> &echo) {
                 askSshLogOn(m_dialogParent, m_ssh, server, instruction, prompts, echo);
             });
+    // Kept for the reconnects of this tunnel, which then ask nothing.
+    connect(m_ssh, &SshSession::typedPasswordWorked, this, [this](const QString &password, bool replaces) {
+        m_server.password = password;
+        emit passwordWorked(password, replaces);
+    });
+    connect(m_ssh, &SshSession::typedPassphraseWorked, this, [this](const QString &passphrase, bool replaces) {
+        m_server.keyPassphrase = passphrase;
+        emit passphraseWorked(passphrase, replaces);
+    });
     attach(m_ssh, 0);
     m_ssh->connectToHost(settings);
     settings.password.fill(QChar(0));
@@ -694,6 +836,10 @@ void TunnelRunner::ended(const QString &reason, bool error)
 
 void TunnelRunner::setState(State state, const QString &message)
 {
+    if (state == State::Stopped || state == State::Failed)
+        m_active.reset();
+    else if (!m_active)
+        m_active = std::make_unique<StayActive>();
     m_state = state;
     m_message = message;
     emit changed();
@@ -737,62 +883,51 @@ int TunnelRunner::totalConnections() const
 
 TunnelsWindow::TunnelsWindow(ServerResolver resolver, SessionChoices sessions,
                              NewEntry::SessionMaker makeSession, ServerDescriber describer,
-                             TabFinder tabs, PortScanner scanner, QWidget *parent)
-    : QWidget(parent, Qt::Window), m_resolver(std::move(resolver)), m_sessions(std::move(sessions)),
+                             TabFinder tabs, PortScanner scanner, SecretKeeper keep, SecretForgetter forget,
+                             QWidget *parent)
+    : QWidget(parent, Qt::Window), m_keep(std::move(keep)), m_forget(std::move(forget)), m_resolver(std::move(resolver)), m_sessions(std::move(sessions)),
       m_makeSession(std::move(makeSession)), m_describer(std::move(describer)), m_tabs(std::move(tabs)), m_scanner(std::move(scanner))
 {
     setWindowTitle(QStringLiteral("SSH Tunnels"));
     resize(1240, 820);
     auto *layout = new QVBoxLayout(this);
 
-    auto *toolbar = new QHBoxLayout;
-    auto *add = new QToolButton(this);
-    add->setText(QStringLiteral("+ New Tunnel"));
-    add->setPopupMode(QToolButton::InstantPopup);
-    auto *kinds = new QMenu(add);
-    for (const auto &[type, label] : QList<QPair<PortForward::Type, QString>>{
-             {PortForward::Type::Local, QStringLiteral("Local: a port here reaches a host behind the server")},
-             {PortForward::Type::Remote, QStringLiteral("Remote: a port on the server reaches a host here")},
-             {PortForward::Type::Dynamic, QStringLiteral("SOCKS proxy through the server")},
-             {PortForward::Type::ReverseDynamic, QStringLiteral("Reverse SOCKS: a proxy on the server through here")},
-             {PortForward::Type::Socket, QStringLiteral("Socket: a port here reaches a Unix socket on the server")},
-             {PortForward::Type::HttpProxy, QStringLiteral("HTTP proxy through the server")}})
-        kinds->addAction(label, this, [this, type] { newTunnel(type); });
-    add->setMenu(kinds);
-    auto *import = new QPushButton(QStringLiteral("Import from ~/.ssh/config…"), this);
-    auto *startAll = new QPushButton(QStringLiteral("▶ Start All"), this);
-    auto *stopAll = new QPushButton(QStringLiteral("■ Stop All"), this);
-    m_filter = new QLineEdit(this);
-    m_filter->setPlaceholderText(QStringLiteral("Filter: name, host, port"));
-    m_filter->setClearButtonEnabled(true);
-    m_filter->setMaximumWidth(260);
-    toolbar->addWidget(add);
-    toolbar->addWidget(import);
-    toolbar->addSpacing(12);
-    toolbar->addWidget(startAll);
-    toolbar->addWidget(stopAll);
-    toolbar->addStretch();
-    toolbar->addWidget(m_filter);
-    layout->addLayout(toolbar);
-
     auto *splitter = new QSplitter(Qt::Vertical, this);
     m_splitter = splitter;
-    m_list = new QTreeWidget(splitter);
+    // The list, and at its right what makes, starts and deletes tunnels.
+    auto *upper = new QWidget(splitter);
+    auto *upperLayout = new QHBoxLayout(upper);
+    upperLayout->setContentsMargins(0, 0, 0, 4);
+    upperLayout->setSpacing(12);
+    m_list = new QTreeWidget(upper);
+    m_side = new QWidget(upper);
+    buildSide(m_side);
+    upperLayout->addWidget(m_list, 1);
+    upperLayout->addWidget(m_side);
     m_list->setRootIsDecorated(false);
     m_list->setUniformRowHeights(true);
     m_list->setContextMenuPolicy(Qt::CustomContextMenu);
     m_list->setHeaderLabels({QStringLiteral("State"), QStringLiteral("Name"), QStringLiteral("Kind"),
-                             QStringLiteral("Listens on"), QStringLiteral("Reaches"), QStringLiteral("Through"),
-                             QStringLiteral("Conn."), QStringLiteral("Traffic ↓ / ↑"), QStringLiteral("Up for")});
-    m_list->header()->setSectionResizeMode(QHeaderView::ResizeToContents);
-    m_list->header()->setStretchLastSection(false);
+                             QStringLiteral("Listens on"), QStringLiteral("Reaches"), QStringLiteral("Through")});
+    // The server takes the room left; what is cut shows whole on hover.
+    m_list->header()->setStretchLastSection(true);
+    m_list->header()->setMinimumSectionSize(40);
+    m_list->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    m_list->viewport()->installEventFilter(this);
+    connect(m_list->header(), &QHeaderView::sectionResized, this, [this] {
+        if (QApplication::mouseButtons() != Qt::NoButton)
+            m_columnsMoved = true;
+    });
     auto *scroll = new QScrollArea(splitter);
     scroll->setWidgetResizable(true);
     scroll->setFrameShape(QFrame::NoFrame);
+    // Everything in it is seen at once; the layout check reports it if not.
+    scroll->setProperty("mustFit", true);
     auto *bottom = new QWidget(scroll);
     m_bottom = bottom;
     bottom->installEventFilter(this);
     auto *bottomLayout = new QVBoxLayout(bottom);
+    bottomLayout->setContentsMargins(0, 6, 0, 0);
     m_editor = new TunnelEditor(m_sessions, m_makeSession, m_describer, bottom);
     m_empty = new QLabel(QStringLiteral("Choose a tunnel to see and edit it, or make one with + New Tunnel."), bottom);
     m_empty->setAlignment(Qt::AlignCenter);
@@ -801,7 +936,7 @@ TunnelsWindow::TunnelsWindow(ServerResolver resolver, SessionChoices sessions,
     bottomLayout->addWidget(m_empty);
     bottomLayout->addStretch();
     scroll->setWidget(bottom);
-    splitter->addWidget(m_list);
+    splitter->addWidget(upper);
     splitter->addWidget(scroll);
     // A taller window gives the list more rows; the editor keeps its height.
     splitter->setStretchFactor(0, 1);
@@ -810,18 +945,6 @@ TunnelsWindow::TunnelsWindow(ServerResolver resolver, SessionChoices sessions,
     splitter->setCollapsible(1, false);
     layout->addWidget(splitter, 1);
 
-    connect(import, &QPushButton::clicked, this, &TunnelsWindow::importSshConfig);
-    connect(startAll, &QPushButton::clicked, this, [this] {
-        for (int index = 0; index < m_tunnels.size(); ++index) {
-            const auto state = m_runners[index]->state();
-            if (state == TunnelRunner::State::Stopped || state == TunnelRunner::State::Failed)
-                startTunnel(index);
-        }
-    });
-    connect(stopAll, &QPushButton::clicked, this, [this] {
-        for (int index = 0; index < m_tunnels.size(); ++index)
-            stopTunnel(index);
-    });
     connect(m_filter, &QLineEdit::textChanged, this, &TunnelsWindow::refresh);
     connect(m_list, &QTreeWidget::currentItemChanged, this, &TunnelsWindow::refreshEditor);
     connect(m_list, &QTreeWidget::customContextMenuRequested, this, &TunnelsWindow::showMenu);
@@ -829,11 +952,21 @@ TunnelsWindow::TunnelsWindow(ServerResolver resolver, SessionChoices sessions,
         const int index = currentIndex();
         if (index < 0 || m_tunnels[index].id != tunnel.id)
             return;
+        // Another server or key: what is stored was for the old one.
+        const bool moved = m_tunnels[index].server != tunnel.server || m_tunnels[index].identityFile != tunnel.identityFile
+                           || m_tunnels[index].logOn != tunnel.logOn;
         m_tunnels[index] = tunnel;
+        if (moved) {
+            m_tunnels[index].savedSecret = std::any_of(
+                m_tunnels.cbegin(), m_tunnels.cend(), [&tunnel](const SavedTunnel &other) {
+                    return other.id != tunnel.id && other.savedSecret && other.server == tunnel.server;
+                });
+            showPasswordState();
+        }
         save();
         refresh();
     });
-    connect(m_editor, &TunnelEditor::startStopRequested, this, [this] {
+    connect(m_startStop, &QPushButton::clicked, this, [this] {
         const int index = currentIndex();
         if (index < 0)
             return;
@@ -843,7 +976,18 @@ TunnelsWindow::TunnelsWindow(ServerResolver resolver, SessionChoices sessions,
         else
             stopTunnel(index);
     });
-    connect(m_editor, &TunnelEditor::deleteRequested, this, [this] { removeTunnel(currentIndex()); });
+    connect(m_delete, &QPushButton::clicked, this, [this] { removeTunnel(currentIndex()); });
+    connect(m_editor, &TunnelEditor::restartNeeded, m_restartNote, &QWidget::setVisible);
+    connect(m_editor, &TunnelEditor::passwordTyped, this, [this](const QString &password) {
+        const QString key = tunnelPasswordKey(m_editor->tunnel().server);
+        if (key.isEmpty())
+            return;
+        if (password.isEmpty())
+            m_passwords.remove(key);
+        else
+            m_passwords[key] = {password, true};
+    });
+    connect(m_editor, &TunnelEditor::forgetPasswordRequested, this, &TunnelsWindow::forgetPassword);
     connect(m_editor, &TunnelEditor::checksRequested, this, [this] { runChecks(currentIndex()); });
     connect(m_editor, &TunnelEditor::scanRequested, this, [this](const QString &host) {
         if (m_scanner)
@@ -862,6 +1006,150 @@ TunnelsWindow::TunnelsWindow(ServerResolver resolver, SessionChoices sessions,
     select(m_tunnels.isEmpty() ? -1 : 0);
 }
 
+// Filter, New Tunnel and Import; at the bottom what acts on the selected
+// tunnel, and on all.
+void TunnelsWindow::buildSide(QWidget *side)
+{
+    auto *layout = new QVBoxLayout(side);
+    layout->setContentsMargins(0, 0, 0, 0);
+    m_filter = new QLineEdit(side);
+    m_filter->setPlaceholderText(QStringLiteral("Filter: name, host, port"));
+    m_filter->setClearButtonEnabled(true);
+    auto *add = new QPushButton(QStringLiteral("+ New Tunnel"), side);
+    auto *import = new QPushButton(QStringLiteral("Import from ~/.ssh/config…"), side);
+    m_import = import;
+    m_restartNote = new QLabel(QStringLiteral("Changes apply after Stop and Start"), side);
+    m_restartNote->setForegroundRole(QPalette::PlaceholderText);
+    m_restartNote->setAlignment(Qt::AlignCenter);
+    m_restartNote->setProperty("sometimes", true); // the layout check shows it
+    m_restartNote->hide();
+    side->installEventFilter(this);
+    const QString startAllText = QStringLiteral("Start All"), stopAllText = QStringLiteral("Stop All");
+    m_startStop = new SymbolButton(Symbol::Start, QStringLiteral("Start"), startAllText, side);
+    m_startStop->setToolTip(QStringLiteral("Start or stop the selected tunnel"));
+    m_delete = new SymbolButton(Symbol::Delete, QStringLiteral("Delete"), stopAllText, side);
+    m_delete->setToolTip(QStringLiteral("Delete the selected tunnel"));
+    auto *startAll = new SymbolButton(Symbol::Start, startAllText, startAllText, side);
+    auto *stopAll = new SymbolButton(Symbol::Stop, stopAllText, stopAllText, side);
+    auto *actions = new QGridLayout;
+    m_actions = actions;
+    actions->setHorizontalSpacing(8);
+    actions->setColumnStretch(0, 1);
+    actions->setColumnStretch(1, 1);
+    actions->addWidget(m_startStop, 0, 0);
+    actions->addWidget(m_delete, 0, 1);
+    actions->addWidget(startAll, 1, 0);
+    actions->addWidget(stopAll, 1, 1);
+    layout->addWidget(m_filter);
+    layout->addWidget(add);
+    layout->addWidget(import);
+    // The note stands in the free room here, outside the layout: placeNote().
+    m_noteRoom = new QSpacerItem(0, 0, QSizePolicy::Minimum, QSizePolicy::Expanding);
+    layout->addItem(m_noteRoom);
+    layout->addLayout(actions);
+    spaceSide();
+    connect(add, &QPushButton::clicked, this, &TunnelsWindow::newTunnel);
+    connect(import, &QPushButton::clicked, this, &TunnelsWindow::importSshConfig);
+    connect(startAll, &QPushButton::clicked, this, [this] {
+        for (int index = 0; index < m_tunnels.size(); ++index) {
+            const auto state = m_runners[index]->state();
+            if (state == TunnelRunner::State::Stopped || state == TunnelRunner::State::Failed)
+                startTunnel(index);
+        }
+    });
+    connect(stopAll, &QPushButton::clicked, this, [this] {
+        for (int index = 0; index < m_tunnels.size(); ++index)
+            stopTunnel(index);
+    });
+}
+
+// The same gaps between the rows in every style: macOS's own buttons have
+// empty room above and below already, and with more the window became too
+// tall for a small desktop.
+void TunnelsWindow::spaceSide()
+{
+    const int gap = usesMacStyle() ? 0 : 8;
+    m_side->layout()->setSpacing(gap);
+    m_actions->setVerticalSpacing(gap);
+    QFont small = font();
+    small.setPointSizeF(small.pointSizeF() * 0.85);
+    m_restartNote->setFont(small);
+    // macOS's own buttons have empty room at their edges: the text may use it.
+    const int height = m_restartNote->sizeHint().height() - (usesMacStyle() ? 6 : 0);
+    m_noteRoom->changeSize(0, height, QSizePolicy::Minimum, QSizePolicy::Expanding);
+    m_side->layout()->invalidate();
+}
+
+// In the middle between Import and the buttons below, small, so that it
+// neither moves anything nor makes the window taller.
+void TunnelsWindow::placeNote()
+{
+    const int top = m_import->geometry().bottom() + 1, bottom = m_startStop->geometry().top();
+    const int height = m_restartNote->sizeHint().height();
+    m_restartNote->setGeometry(0, top + (bottom - top - height) / 2, m_side->width(), height);
+}
+
+void TunnelsWindow::changeEvent(QEvent *event)
+{
+    QWidget::changeEvent(event);
+    if ((event->type() == QEvent::StyleChange || event->type() == QEvent::FontChange) && m_noteRoom)
+        spaceSide();
+}
+
+// As wide as the last box of the route below, so that their edges meet.
+void TunnelsWindow::alignSide()
+{
+    const auto *upper = m_side->parentWidget();
+    int width = m_side->minimumSizeHint().width();
+    if (m_editor->isVisibleTo(this))
+        width = qMax(width, upper->mapTo(this, QPoint(upper->width(), 0)).x() - m_editor->lastBoxLeft(this));
+    else
+        width = qMax(width, 248);
+    if (m_side->minimumWidth() != width || m_side->maximumWidth() != width)
+        m_side->setFixedWidth(width);
+}
+
+// Columns as wide as their texts, unless the user moved them; a long name or
+// address leaves room for the server.
+void TunnelsWindow::fitColumns()
+{
+    if (m_columnsMoved)
+        return;
+    const QFontMetrics metrics(m_list->font());
+    QStringList texts;
+    for (int row = 0; row < m_list->topLevelItemCount(); ++row)
+        for (int column = 1; column < 5; ++column)
+            texts << m_list->topLevelItem(row)->text(column);
+    const QString now = texts.join(QLatin1Char('\n')) + QString::number(metrics.averageCharWidth());
+    if (now == m_fittedColumns)
+        return;
+    m_fittedColumns = now;
+    // The state counts up: room for its longest text from the start.
+    m_list->header()->resizeSection(0, metrics.horizontalAdvance(QStringLiteral("Running 88 h 88 m")) + 40);
+    const int longest = metrics.averageCharWidth() * 24;
+    for (int column = 1; column < 5; ++column) {
+        int width = metrics.horizontalAdvance(m_list->headerItem()->text(column));
+        for (int row = 0; row < m_list->topLevelItemCount(); ++row)
+            width = qMax(width, metrics.horizontalAdvance(m_list->topLevelItem(row)->text(column)));
+        m_list->header()->resizeSection(column, qMin(width, longest) + 16);
+    }
+}
+
+// Every forward on a line of its own.
+QString TunnelsWindow::forwardsText(const SavedTunnel &tunnel) const
+{
+    QStringList lines;
+    for (const auto &forward : tunnel.forwards)
+        lines << QStringLiteral("%1 %2%3 → %4")
+                     .arg(PortForward::typeName(forward.type),
+                          forward.listensOnServer() ? QStringLiteral("server:") : QString())
+                     .arg(forward.listenPort)
+                     .arg(forward.type == PortForward::Type::Socket ? forward.targetHost
+                          : forward.hasTarget() ? QStringLiteral("%1:%2").arg(forward.targetHost).arg(forward.targetPort)
+                                                : QStringLiteral("any address"));
+    return lines.join(QLatin1Char('\n'));
+}
+
 void TunnelsWindow::addRunner()
 {
     auto *runner = new TunnelRunner(this);
@@ -870,6 +1158,19 @@ void TunnelsWindow::addRunner()
         const int index = currentIndex();
         if (index >= 0 && m_runners[index] == runner)
             m_editor->setRunner(runner);
+        // A password from the field is offered for keeping once it worked.
+        const auto at = m_runners.indexOf(runner);
+        if (at < 0 || runner->state() != TunnelRunner::State::Running || runner->usesTab())
+            return;
+        const auto typed = m_passwords.find(tunnelPasswordKey(m_tunnels[at].server));
+        if (typed != m_passwords.end() && std::exchange(typed->offer, false))
+            keepSecret(runner, false, typed->text, m_tunnels[at].savedSecret, true);
+    });
+    connect(runner, &TunnelRunner::passwordWorked, this, [this, runner](const QString &password, bool replaces) {
+        keepSecret(runner, false, password, replaces, true);
+    });
+    connect(runner, &TunnelRunner::passphraseWorked, this, [this, runner](const QString &passphrase, bool replaces) {
+        keepSecret(runner, true, passphrase, replaces, true);
     });
     connect(runner, &TunnelRunner::probeFinished, this,
             [this, runner](int forward, bool reachable, const QString &message, int milliseconds) {
@@ -878,8 +1179,9 @@ void TunnelsWindow::addRunner()
                     return;
                 m_editor->setCheck(TunnelEditor::Target,
                                    reachable ? TunnelCard::Level::Ok : TunnelCard::Level::Problem,
-                                   reachable ? QStringLiteral("The server reaches it (%1 ms)").arg(milliseconds)
-                                             : QStringLiteral("The server cannot reach it: %1").arg(message));
+                                   reachable ? QStringLiteral("The server reaches it")
+                                             : QStringLiteral("The server cannot reach it"),
+                                   reachable ? QStringLiteral("in %1 ms").arg(milliseconds) : message);
             });
     m_runners.append(runner);
 }
@@ -946,28 +1248,55 @@ void TunnelsWindow::refresh()
                         : forward.hasTarget() ? QStringLiteral("%1:%2").arg(forward.targetHost).arg(forward.targetPort)
                                               : QStringLiteral("any address"));
         }
-        kinds.removeDuplicates();
         QString through = server.valid ? server.label : tunnel.server;
         if (!server.jumps.isEmpty())
             through = QStringLiteral("%1 → %2").arg(server.jumps.join(QStringLiteral(" → ")), through);
         const bool active = runner->state() == TunnelRunner::State::Running;
-        item->setIcon(0, stateIcon(runner->state()));
-        item->setText(0, stateText(runner));
-        item->setToolTip(0, runner->message());
-        item->setText(1, tunnel.name.isEmpty() ? QStringLiteral("(no name)") : tunnel.name);
-        item->setText(2, kinds.join(QStringLiteral(", ")));
-        item->setText(3, listens.join(QStringLiteral(", ")));
-        item->setText(4, reaches.join(QStringLiteral(", ")));
-        item->setText(5, through);
-        item->setText(6, active ? QString::number(runner->totalConnections()) : QString());
-        item->setText(7, active ? QStringLiteral("%1 / %2").arg(amount(runner->totalReceived()), amount(runner->totalSent()))
-                                : QString());
-        item->setText(8, duration(runner->uptime()));
-        const QString haystack = QStringList{item->text(1), item->text(3), item->text(4), item->text(5)}.join(QLatin1Char(' '));
-        item->setHidden(!filter.isEmpty() && !haystack.contains(filter, Qt::CaseInsensitive));
+        const auto several = tunnel.forwards.size();
+        kinds.removeDuplicates();
+        const auto set = [item](int column, const QString &text) {
+            if (item->text(column) != text)
+                item->setText(column, text);
+        };
+        item->setIcon(0, stateIcon(runner->state(), m_list->palette().color(QPalette::Base)));
+        set(0, active && runner->uptime() >= 60 ? QStringLiteral("Running %1").arg(duration(runner->uptime()))
+                                                : stateText(runner));
+        set(1, tunnel.name.isEmpty() ? QStringLiteral("(no name)") : tunnel.name);
+        set(2, kinds.size() > 1 ? QStringLiteral("Mixed") : kinds.value(0));
+        set(3, several > 1 ? QStringLiteral("%1 ports").arg(several) : listens.value(0));
+        set(4, several > 1 ? QStringLiteral("%1 places").arg(several) : reaches.value(0));
+        set(5, through);
+        // On hover: always more about the state and about several forwards;
+        // otherwise a text that is cut (eventFilter()).
+        const int connections = runner->totalConnections();
+        item->setToolTip(0, active
+                                ? QStringLiteral("%1\nRunning for %2\n%3 connection%4\n%5 received, %6 sent")
+                                      .arg(item->text(1), duration(runner->uptime())).arg(connections)
+                                      .arg(connections == 1 ? QString() : QStringLiteral("s"),
+                                           tunnelAmount(runner->totalReceived()), tunnelAmount(runner->totalSent()))
+                                : runner->message());
+        const QString each = forwardsText(tunnel);
+        for (const int column : {2, 3, 4})
+            item->setToolTip(column, several > 1 ? each : QString());
+        QStringList route = server.jumps;
+        route << (server.valid ? server.label : tunnel.server);
+        if (route.size() > 1)
+            for (qsizetype step = 0; step < route.size(); ++step)
+                route[step].prepend(QStringLiteral("%1. ").arg(step + 1));
+        item->setData(5, Qt::UserRole, route.join(QLatin1Char('\n')));
+        const QString search = QStringList{tunnel.name, each, through}.join(QLatin1Char(' '));
+        item->setHidden(!filter.isEmpty() && !search.contains(filter, Qt::CaseInsensitive));
     }
     if (current >= 0 && current < m_list->topLevelItemCount())
         m_list->setCurrentItem(m_list->topLevelItem(current));
+    const bool chosen = current >= 0 && current < m_runners.size();
+    const auto state = chosen ? m_runners[current]->state() : TunnelRunner::State::Stopped;
+    const bool stopped = state == TunnelRunner::State::Stopped || state == TunnelRunner::State::Failed;
+    static_cast<SymbolButton *>(m_startStop)->set(stopped ? Symbol::Start : Symbol::Stop,
+                                                 stopped ? QStringLiteral("Start") : QStringLiteral("Stop"));
+    m_startStop->setEnabled(chosen);
+    m_delete->setEnabled(chosen);
+    fitColumns();
 }
 
 namespace {
@@ -977,8 +1306,24 @@ constexpr int MaximumTunnelRows = 10;
 
 bool TunnelsWindow::eventFilter(QObject *watched, QEvent *event)
 {
-    // The editor's content changed size (another tunnel, kind, jump host,
-    // More Options): fit once things settle.
+    // A cell whose text is cut shows it whole.
+    if (watched == m_list->viewport() && event->type() == QEvent::ToolTip) {
+        const auto *help = static_cast<QHelpEvent *>(event);
+        const auto *item = m_list->itemAt(help->pos());
+        const int column = m_list->columnAt(help->pos().x());
+        if (item && column >= 0 && item->toolTip(column).isEmpty()) {
+            const int room = m_list->columnWidth(column) - 8;
+            const bool cut = m_list->fontMetrics().horizontalAdvance(item->text(column)) > room;
+            const QString whole = item->data(column, Qt::UserRole).toString();
+            QToolTip::showText(help->globalPos(), cut ? (whole.isEmpty() ? item->text(column) : whole) : QString(), m_list);
+            return true;
+        }
+    }
+    if (watched == m_side && (event->type() == QEvent::Resize || event->type() == QEvent::LayoutRequest))
+        QTimer::singleShot(0, this, &TunnelsWindow::placeNote);
+    if (watched == m_bottom && event->type() == QEvent::Resize)
+        QTimer::singleShot(0, this, &TunnelsWindow::alignSide);
+    // The editor's content changed size: fit once things settle.
     if (watched == m_bottom && event->type() == QEvent::LayoutRequest && !m_fitPending) {
         m_fitPending = true;
         QTimer::singleShot(0, this, [this] {
@@ -997,26 +1342,41 @@ void TunnelsWindow::showEvent(QShowEvent *event)
     m_sized = true;
     // The first time: as tall as ten rows of the list and the editor need,
     // within the screen.
-    const int rows = MaximumTunnelRows;
-    const int wanted = height() - m_splitter->height() + listHeightFor(rows) + m_splitter->handleWidth()
-                       + m_bottom->sizeHint().height();
-    int limit = wanted;
-    if (const auto *screen = this->screen())
-        limit = int(screen->availableGeometry().height() * 0.9);
-    resize(width(), qMin(wanted, limit));
+    WindowFit::setHeight(this, heightFor(listHeightFor(MaximumTunnelRows), m_bottom->sizeHint().height()));
     fitEditor();
+}
+
+int TunnelsWindow::heightFor(int list, int editor)
+{
+    if (m_edges.isNull())
+        m_edges = layout()->contentsMargins();
+    const auto with = [&](const QMargins &edges, int rows) {
+        return edges.top() + rows + m_splitter->handleWidth() + editor + edges.bottom();
+    };
+    // A small screen (a laptop's, with a Dock or a tall taskbar): the edges
+    // give way before anything has to scroll.
+    constexpr int Narrow = 6;
+    const bool roomy = with(m_edges, listHeightFor(3)) <= WindowFit::tallest(this);
+    const QMargins edges = roomy ? m_edges
+                                 : QMargins(m_edges.left(), qMin(m_edges.top(), Narrow), m_edges.right(),
+                                            qMin(m_edges.bottom(), Narrow));
+    if (layout()->contentsMargins() != edges)
+        layout()->setContentsMargins(edges);
+    return with(edges, list);
 }
 
 int TunnelsWindow::listHeightFor(int rows) const
 {
     const int row = m_list->sizeHintForRow(0) > 0 ? m_list->sizeHintForRow(0) : fontMetrics().height() + 6;
-    return m_list->header()->sizeHint().height() + rows * row + 2 * m_list->frameWidth() + 2;
+    // Never less than the buttons beside it need.
+    const int margin = m_list->parentWidget()->layout()->contentsMargins().bottom();
+    return qMax(m_list->header()->sizeHint().height() + rows * row + 2 * m_list->frameWidth() + 2,
+                m_side->minimumSizeHint().height()) + margin;
 }
 
 void TunnelsWindow::fitEditor(bool mayGrow)
 {
-    const int total = m_splitter->height() - m_splitter->handleWidth();
-    if (total <= 0)
+    if (m_splitter->height() <= m_splitter->handleWidth())
         return;
     // The list ten rows tall (more scroll), the editor as tall as its
     // content. Short of room: a taller window, within the screen, but only
@@ -1024,15 +1384,16 @@ void TunnelsWindow::fitEditor(bool mayGrow)
     // then); only then does the list give up rows, down to three.
     const int needed = m_bottom->sizeHint().height();
     const int wanted = listHeightFor(MaximumTunnelRows) + needed;
+    const int whole = heightFor(listHeightFor(MaximumTunnelRows), needed);
+    layout()->activate(); // the splitter's height with the edges as they are now
+    const int total = m_splitter->height() - m_splitter->handleWidth();
     const bool grew = wanted > m_fittedFor;
     m_fittedFor = wanted;
     if (wanted > total && grew && mayGrow && m_sized
         && !(windowState() & (Qt::WindowMaximized | Qt::WindowFullScreen))) {
-        int limit = height() + wanted - total;
-        if (const auto *screen = this->screen())
-            limit = qMin(limit, screen->availableGeometry().height() * 9 / 10);
-        if (limit > height()) {
-            resize(width(), limit);
+        const int taller = qMin(whole, WindowFit::tallest(this));
+        if (taller > height()) {
+            WindowFit::setHeight(this, taller);
             // Fitted again once the new height is in place.
             QTimer::singleShot(50, this, [this] { fitEditor(false); });
             return;
@@ -1047,25 +1408,96 @@ void TunnelsWindow::refreshEditor()
     const int index = currentIndex();
     m_editor->setVisible(index >= 0);
     m_empty->setVisible(index < 0);
+    refresh(); // Start or Stop, for the one chosen
+    QTimer::singleShot(0, this, &TunnelsWindow::alignSide);
     if (index < 0)
         return;
     m_editor->setTunnel(m_tunnels[index]);
     m_editor->setRunner(m_runners[index]);
+    showPasswordState();
 }
 
-void TunnelsWindow::newTunnel(PortForward::Type type)
+void TunnelsWindow::showPasswordState()
+{
+    const auto &tunnel = m_editor->tunnel();
+    const int index = currentIndex();
+    const bool saved = index >= 0 && m_tunnels[index].id == tunnel.id && m_tunnels[index].savedSecret;
+    m_editor->setPasswordState(saved ? TunnelEditor::PasswordState::Saved
+                               : m_passwords.contains(tunnelPasswordKey(tunnel.server))
+                                   ? TunnelEditor::PasswordState::Kept
+                                   : TunnelEditor::PasswordState::None);
+}
+
+// A password or passphrase that worked: remembered while OpsRemote runs, and
+// offered for keeping.
+void TunnelsWindow::keepSecret(TunnelRunner *runner, bool passphrase, const QString &secret, bool replaces, bool offer)
+{
+    const auto at = m_runners.indexOf(runner);
+    if (at < 0 || secret.isEmpty())
+        return;
+    const SavedTunnel tunnel = m_tunnels[at];
+    const QString key = tunnelPasswordKey(tunnel.server);
+    if (passphrase)
+        m_passphrases[tunnel.identityFile + QLatin1Char('|') + key] = secret;
+    else
+        m_passwords[key] = {secret, false};
+    showPasswordState();
+    if (!offer || !m_keep)
+        return;
+    const QPointer<TunnelsWindow> guard(this);
+    m_keep(tunnel, passphrase, secret, replaces, [guard, server = tunnel.server] {
+        if (!guard)
+            return;
+        // Every tunnel to that server finds it from now on.
+        for (auto &each : guard->m_tunnels)
+            if (each.server == server)
+                each.savedSecret = true;
+        guard->save();
+        guard->refreshEditor();
+    });
+}
+
+void TunnelsWindow::forgetPassword()
+{
+    const int index = currentIndex();
+    if (index < 0)
+        return;
+    const QString server = m_tunnels[index].server;
+    const QString key = tunnelPasswordKey(server);
+    if (m_tunnels[index].savedSecret && m_forget && !m_forget(key, true))
+        return;
+    m_passwords.remove(key);
+    for (auto &each : m_tunnels)
+        if (each.server == server)
+            each.savedSecret = false;
+    save();
+    refreshEditor();
+}
+
+TunnelsWindow::~TunnelsWindow()
+{
+    for (auto &secret : m_passwords)
+        secret.text.fill(QChar(0));
+    for (auto &secret : m_passphrases)
+        secret.fill(QChar(0));
+}
+
+// A Local tunnel to another server; its kind is chosen in the window.
+void TunnelsWindow::newTunnel()
 {
     SavedTunnel tunnel;
     tunnel.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
-    tunnel.name = QStringLiteral("New %1 tunnel").arg(PortForward::typeName(type));
-    const auto sessions = m_sessions();
-    tunnel.server = sessions.isEmpty() ? QString() : JumpHost::SessionPrefix + sessions.first().first;
-    tunnel.forwards << defaultForward(type);
+    tunnel.name = QStringLiteral("New tunnel");
+    // On its own: a connection of its own.
+    tunnel.reuseTab = false;
+    tunnel.forwards << defaultForward(PortForward::Type::Local);
+    m_filter->clear(); // it would hide the new one
     m_tunnels.append(tunnel);
     addRunner();
     save();
     refresh();
     select(int(m_tunnels.size()) - 1);
+    m_editor->editName();
 }
 
 void TunnelsWindow::importSshConfig()
@@ -1114,6 +1546,7 @@ void TunnelsWindow::importSshConfig()
         if (list->item(row)->checkState() != Qt::Checked)
             continue;
         m_tunnels.append(found[row]);
+        m_tunnels.last().reuseTab = false;
         addRunner();
     }
     save();
@@ -1127,6 +1560,13 @@ void TunnelsWindow::startTunnel(int index)
         return;
     const auto &tunnel = m_tunnels[index];
     QString problem = tunnel.server.isEmpty() ? QStringLiteral("Choose the SSH server.") : QString();
+    const bool ownServer = !tunnel.server.startsWith(JumpHost::SessionPrefix);
+    if (problem.isEmpty() && ownServer && tunnel.logOn == SavedTunnel::LogOn::Key) {
+        if (tunnel.identityFile.isEmpty())
+            problem = QStringLiteral("Choose the private key file.");
+        else if (!QFileInfo(tunnel.identityFile).isFile())
+            problem = QStringLiteral("The private key file %1 does not exist.").arg(tunnel.identityFile);
+    }
     for (const auto &forward : tunnel.forwards) {
         if (problem.isEmpty())
             problem = forwardProblem(forward);
@@ -1144,6 +1584,13 @@ void TunnelsWindow::startTunnel(int index)
     SshSession *tab = nullptr;
     if (tunnel.reuseTab && tunnel.server.startsWith(JumpHost::SessionPrefix) && m_tabs)
         tab = m_tabs(tunnel.server.mid(JumpHost::SessionPrefix.size()));
+    // What was typed since is newer than what is stored.
+    const QString key = tunnelPasswordKey(tunnel.server);
+    if (const auto typed = m_passwords.constFind(key); typed != m_passwords.constEnd())
+        server.password = typed->text;
+    if (const auto typed = m_passphrases.constFind(tunnel.identityFile + QLatin1Char('|') + key);
+        typed != m_passphrases.constEnd())
+        server.keyPassphrase = *typed;
     m_runners[index]->start(std::move(server), tunnel, tab);
 }
 
@@ -1163,7 +1610,16 @@ void TunnelsWindow::removeTunnel(int index)
         return;
     m_runners[index]->stop();
     delete m_runners.takeAt(index);
-    m_tunnels.removeAt(index);
+    const SavedTunnel gone = m_tunnels.takeAt(index);
+    // Its server's password goes with the last tunnel to it (a session's
+    // stays with the session). A locked vault is not asked for just for this.
+    const bool shared = std::any_of(m_tunnels.cbegin(), m_tunnels.cend(),
+                                    [&gone](const SavedTunnel &other) { return other.server == gone.server; });
+    if (!shared && !gone.server.startsWith(JumpHost::SessionPrefix)) {
+        m_passwords.remove(tunnelPasswordKey(gone.server));
+        if (gone.savedSecret && m_forget)
+            m_forget(tunnelPasswordKey(gone.server), false);
+    }
     save();
     refresh();
     select(qMin(index, int(m_tunnels.size()) - 1));
@@ -1230,10 +1686,14 @@ void TunnelsWindow::runChecks(int index)
         QTcpServer probe;
         const bool free = probe.listen(forward.allowLan ? QHostAddress::Any : QHostAddress::LocalHost,
                                        forward.listenPort);
+        const bool used = probe.serverError() == QAbstractSocket::AddressInUseError;
         m_editor->setCheck(TunnelEditor::Here, free ? TunnelCard::Level::Ok : TunnelCard::Level::Problem,
-                           free ? QStringLiteral("Port %1 is free").arg(forward.listenPort)
-                                : QStringLiteral("Port %1 is in use here: %2").arg(forward.listenPort)
-                                      .arg(probe.errorString()));
+                           (free   ? QStringLiteral("Port %1 is free")
+                            : used ? QStringLiteral("Port %1 is in use")
+                                   : QStringLiteral("Port %1 cannot be used")).arg(forward.listenPort),
+                           free   ? QString()
+                           : used ? QStringLiteral("by another program on this computer")
+                                  : probe.errorString());
     }
 
     // 2. The server answers (directly reachable servers).
@@ -1244,10 +1704,10 @@ void TunnelsWindow::runChecks(int index)
         m_editor->setCheck(TunnelEditor::Server, TunnelCard::Level::Problem, QStringLiteral("Choose the SSH server"));
     } else if (!server.jumps.isEmpty()) {
         m_editor->setCheck(TunnelEditor::Server, TunnelCard::Level::None,
-                           QStringLiteral("Behind jump hosts: checked when the tunnel starts"));
+                           QStringLiteral("Not checked yet"), QStringLiteral("Behind jump hosts: start the tunnel"));
     } else {
         m_editor->setCheck(TunnelEditor::Server, TunnelCard::Level::Working,
-                           QStringLiteral("Checking port %1…").arg(server.port));
+                           QStringLiteral("Checking"), QStringLiteral("port %1").arg(server.port));
         auto *socket = new QTcpSocket(this);
         auto *timeout = new QTimer(socket);
         timeout->setSingleShot(true);
@@ -1255,8 +1715,8 @@ void TunnelsWindow::runChecks(int index)
             socket->disconnect(this);
             socket->deleteLater();
             m_editor->setCheck(TunnelEditor::Server, ok ? TunnelCard::Level::Ok : TunnelCard::Level::Problem,
-                               ok ? QStringLiteral("Answers on port %1").arg(port)
-                                  : QStringLiteral("Does not answer on port %1: %2").arg(port).arg(why));
+                               ok ? QStringLiteral("Answers") : QStringLiteral("Does not answer"),
+                               ok ? QStringLiteral("port %1").arg(port) : QStringLiteral("port %1: %2").arg(port).arg(why));
         };
         onTcpConnected(socket, this, [done] { done(true, {}); });
         connect(socket, &QTcpSocket::errorOccurred, this, [done, socket] { done(false, socket->errorString()); });
@@ -1276,8 +1736,8 @@ void TunnelsWindow::runChecks(int index)
             socket->disconnect(this);
             socket->deleteLater();
             m_editor->setCheck(TunnelEditor::Here, ok ? TunnelCard::Level::Ok : TunnelCard::Level::Problem,
-                               ok ? QStringLiteral("%1 answers").arg(target)
-                                  : QStringLiteral("%1 does not answer: %2").arg(target, why));
+                               ok ? QStringLiteral("Answers") : QStringLiteral("Does not answer"),
+                               ok ? target : QStringLiteral("%1: %2").arg(target, why));
         };
         onTcpConnected(socket, this, [done] { done(true, {}); });
         connect(socket, &QTcpSocket::errorOccurred, this, [done, socket] { done(false, socket->errorString()); });
@@ -1286,11 +1746,11 @@ void TunnelsWindow::runChecks(int index)
         socket->connectToHost(forward.targetHost, forward.targetPort);
     } else if (forward.type == PortForward::Type::Local || forward.type == PortForward::Type::Socket) {
         if (running) {
-            m_editor->setCheck(TunnelEditor::Target, TunnelCard::Level::Working, QStringLiteral("Asking the server…"));
+            m_editor->setCheck(TunnelEditor::Target, TunnelCard::Level::Working, QStringLiteral("Asking the server"));
             runner->probe(shown);
         } else {
             m_editor->setCheck(TunnelEditor::Target, TunnelCard::Level::None,
-                               QStringLiteral("Start the tunnel to check what the server reaches"));
+                               QStringLiteral("Not checked yet"), QStringLiteral("Start the tunnel to check it"));
         }
     }
 }

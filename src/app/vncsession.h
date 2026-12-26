@@ -31,6 +31,9 @@ struct VncConnectionSettings
     // How the server is named in messages (host:port when empty), for
     // example when host is a local tunnel port.
     QString label;
+    // The server's own name or address, which its certificate must be made out
+    // to, when host is not the server itself (a local tunnel port).
+    QString serverName;
 };
 
 // GUI-thread handle for one VNC connection. libvncclient runs on a worker
@@ -125,6 +128,7 @@ private:
     // Worker thread only.
     QString m_password;
     QString m_username;
+    QString m_serverName;
     QByteArray m_frameBuffer; // libvncclient draws here
     int m_depth = 32;
 };

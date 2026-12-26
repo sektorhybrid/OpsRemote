@@ -780,6 +780,7 @@ TerminalBehaviour loadTerminalBehaviour()
                {QStringLiteral("left"), QStringLiteral("right"), QStringLiteral("hidden")});
     read(node, "padding", value.padding);
     value.padding = qBound(0, value.padding, 32);
+    read(node, "readable_text", value.readableText);
     readChoice(node, "bell", value.bell,
                {QStringLiteral("none"), QStringLiteral("visual"), QStringLiteral("sound")});
     read(node, "upload_dropped_files", value.uploadDroppedFiles);
@@ -803,6 +804,7 @@ void saveTerminalBehaviour(const TerminalBehaviour &value)
     node["cursor_blinks"] = value.cursorBlinks;
     node["scroll_bar"] = value.scrollBar.toStdString();
     node["padding"] = value.padding;
+    node["readable_text"] = value.readableText;
     node["bell"] = value.bell.toStdString();
     node["upload_dropped_files"] = value.uploadDroppedFiles;
     node["mark_activity"] = value.markActivity;

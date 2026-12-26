@@ -355,6 +355,7 @@ XdmcpPage::XdmcpPage(const QString &name, const QString &host, quint16 port, con
     auto *layout = new QVBoxLayout(this);
     layout->setContentsMargins(24, 24, 24, 24);
     auto *title = new QLabel(QStringLiteral("<b>XDMCP: %1</b>").arg(name.toHtmlEscaped()), this);
+    title->setTextFormat(Qt::RichText);
     m_state = new QLabel(this);
     m_state->setWordWrap(true);
     m_state->setTextInteractionFlags(Qt::TextSelectableByMouse);

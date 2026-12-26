@@ -338,6 +338,15 @@ private:
     // connections); replaces: the saved one had been rejected.
     void offerToSavePassword(QWidget *page, const QString &key, const QString &label, const QString &password,
                              bool replaces);
+    // The same for a saved tunnel's server or its key, asked over SSH Tunnels;
+    // saved() is called once it is stored.
+    void offerToSaveTunnelSecret(const SavedTunnel &tunnel, bool passphrase, const QString &secret, bool replaces,
+                                 const std::function<void()> &saved);
+    // The private key file a tunnel logs on with, as its settings have it.
+    QString tunnelKeyFile(const SavedTunnel &tunnel) const;
+    // Asks with a question of its own (not blocking) whether to keep a secret.
+    void askToSaveSecret(QWidget *over, const QString &question, bool replaces, std::function<void()> save,
+                         std::function<void()> forget);
     bool appendSessionYaml(const YAML::Node &roots, QTreeWidgetItem *parent, QString *error);
     YAML::Node sessionsDocument(const QTreeWidgetItem *root) const;
     bool appendCompactSessionYaml(const YAML::Node &folders, QTreeWidgetItem *parent,

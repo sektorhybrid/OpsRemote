@@ -56,8 +56,12 @@ source scripts/internal/lib/macos-target.sh
 ./scripts/internal/build-deps-macos.sh
 # A cache from another set-up (Homebrew, or another oldest macOS) would keep
 # its libraries: configured afresh then.
+# Homebrew's libraries, in /usr/local or /opt/homebrew. Not the folders to
+# install to: CMake's own default is /usr/local, and counting it compiled
+# everything again for every build.
 if [[ -f build/mac/CMakeCache.txt ]] \
-    && { grep -q -E '=(/usr/local|/opt/homebrew)/' build/mac/CMakeCache.txt \
+    && { grep -v -E '^(CMAKE_INSTALL_PREFIX|LXQT_DATA_DIR|_GNUInstallDirs_LAST_CMAKE_INSTALL_PREFIX):' build/mac/CMakeCache.txt \
+            | grep -E '=(/usr/local|/opt/homebrew)/' > /dev/null \
         || ! grep -q "^CMAKE_OSX_DEPLOYMENT_TARGET:.*=${MACOSX_DEPLOYMENT_TARGET}$" build/mac/CMakeCache.txt; }; then
     echo "==> build/mac was made with another set-up: configured afresh"
     rm -rf build/mac
@@ -67,7 +71,7 @@ PKG_CONFIG_PATH="${HOME}/opsremote-deps/lib/pkgconfig" \
     -DCMAKE_PREFIX_PATH="${HOME}/opsremote-qt;${HOME}/opsremote-deps" \
     -DCMAKE_CXX_FLAGS="-I${HOME}/opsremote-deps/include" -DCMAKE_C_FLAGS="-I${HOME}/opsremote-deps/include" > /dev/null
 ninja -C build/mac
-ninja -C build/mac settings-migration-test credential-vault-test tcp-socket-test
+ninja -C build/mac settings-migration-test credential-vault-test tcp-socket-test system-trust-test plain-texts-test
 (cd build/mac && ctest --output-on-failure < /dev/null)
 ./scripts/internal/make-bundle-macos.sh build/mac dist/mac/OpsRemote
 MAC

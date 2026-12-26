@@ -3,21 +3,28 @@
 
 #include "tunneleditor.h"
 
-#include "elidedcombobox.h"
+#include "plaintexts.h"
 
-#include <QEvent>
+#include "elidedcombobox.h"
+#include "filedialogs.h"
 #include "icons.h"
 #include "jumphost.h"
 
+#include <QAbstractItemView>
 #include <QAction>
 #include <QApplication>
-#include <QButtonGroup>
 #include <QCheckBox>
 #include <QClipboard>
 #include <QComboBox>
 #include <QDesktopServices>
+#include <QDir>
+#include <QEvent>
 #include <QFontDatabase>
+#include <QGraphicsDropShadowEffect>
+#include <QGridLayout>
 #include <QHBoxLayout>
+#include <QIntValidator>
+#include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
@@ -26,9 +33,16 @@
 #include <QPainterPath>
 #include <QPushButton>
 #include <QSpinBox>
+#include <QStackedWidget>
+#include <QStyledItemDelegate>
+#include <QTextDocument>
+#include <QTextDocumentFragment>
 #include <QToolButton>
+#include <QToolTip>
 #include <QUrl>
 #include <QVBoxLayout>
+
+#include <algorithm>
 
 namespace {
 
@@ -105,89 +119,388 @@ QString forwardLabel(const PortForward &forward)
     return listens;
 }
 
-// Rows the list of forwards always shows; more scroll.
-constexpr int MaximumForwardRows = 5;
-
-QSpinBox *portBox(quint16 value, QWidget *parent)
+QIcon downArrow(const QColor &color)
 {
-    auto *box = new QSpinBox(parent);
-    box->setRange(1, 65535);
-    box->setValue(value > 0 ? value : 8080);
-    box->setAccessibleName(QStringLiteral("Port"));
-    return box;
+    QPixmap pixmap(60, 40); // with a gap before it
+    pixmap.fill(Qt::transparent);
+    QPainter painter(&pixmap);
+    painter.setRenderHint(QPainter::Antialiasing);
+    painter.setPen(Qt::NoPen);
+    painter.setBrush(color);
+    const QPointF points[] = {{24, 12}, {56, 12}, {40, 30}};
+    painter.drawPolygon(points, 3);
+    return QIcon(pixmap);
+}
+
+// The kinds, with what each one does.
+const QList<QPair<PortForward::Type, QString>> &kinds()
+{
+    static const QList<QPair<PortForward::Type, QString>> all{
+        {PortForward::Type::Local, QStringLiteral("A port on this computer reaches a host behind the server")},
+        {PortForward::Type::Remote, QStringLiteral("A port on the server reaches a host here")},
+        {PortForward::Type::Dynamic, QStringLiteral("A SOCKS proxy here; connections leave from the server")},
+        {PortForward::Type::ReverseDynamic, QStringLiteral("A SOCKS proxy on the server; connections leave from here")},
+        {PortForward::Type::Socket, QStringLiteral("A port here reaches a Unix socket on the server, such as Docker's")},
+        {PortForward::Type::HttpProxy, QStringLiteral("An HTTP proxy here, for programs without SOCKS")}};
+    return all;
+}
+
+// The open list of kinds: the name, and beside it what it does.
+class KindDelegate final : public QStyledItemDelegate
+{
+public:
+    using QStyledItemDelegate::QStyledItemDelegate;
+
+    QSize sizeHint(const QStyleOptionViewItem &option, const QModelIndex &index) const override
+    {
+        return {nameWidth(option) + option.fontMetrics.horizontalAdvance(index.data(Qt::UserRole + 1).toString()) + 24,
+                option.fontMetrics.height() + 10};
+    }
+
+    void paint(QPainter *painter, const QStyleOptionViewItem &option, const QModelIndex &index) const override
+    {
+        const bool chosen = option.state & (QStyle::State_Selected | QStyle::State_MouseOver);
+        painter->save();
+        painter->fillRect(option.rect, option.palette.color(chosen ? QPalette::Highlight : QPalette::Base));
+        painter->setFont(option.font);
+        painter->setPen(option.palette.color(chosen ? QPalette::HighlightedText : QPalette::Text));
+        const QRect row = option.rect.adjusted(8, 0, -8, 0);
+        painter->drawText(row, Qt::AlignLeft | Qt::AlignVCenter, index.data().toString());
+        if (!chosen)
+            painter->setPen(option.palette.color(QPalette::PlaceholderText));
+        painter->drawText(row.adjusted(nameWidth(option), 0, 0, 0), Qt::AlignLeft | Qt::AlignVCenter,
+                          index.data(Qt::UserRole + 1).toString());
+        painter->restore();
+    }
+
+private:
+    static int nameWidth(const QStyleOptionViewItem &option)
+    {
+        int widest = 0;
+        for (const auto &[type, what] : kinds())
+            widest = qMax(widest, option.fontMetrics.horizontalAdvance(PortForward::typeName(type)));
+        return widest + 20;
+    }
+};
+
+QLabel *caption(const QString &text, QWidget *parent)
+{
+    auto *label = new QLabel(text, parent);
+    label->setForegroundRole(QPalette::PlaceholderText);
+    return label;
+}
+
+// "Example (admin@host)" → "Example": the address has a field of its own.
+// Sessions sharing a name keep it.
+QString sessionName(const QString &label, const QList<QPair<QString, QString>> &all)
+{
+    const auto name = [](const QString &text) {
+        const auto at = text.lastIndexOf(QStringLiteral(" ("));
+        return at > 0 ? text.left(at) : text;
+    };
+    const auto same = std::count_if(all.cbegin(), all.cend(),
+                                    [&](const auto &each) { return name(each.second) == name(label); });
+    return same > 1 ? label : name(label);
+}
+
+// Two captioned fields beside each other: a wide one and a port.
+QGridLayout *fieldAndPort(QLabel *label, QWidget *field, QLabel *portLabel, QWidget *port)
+{
+    auto *grid = new QGridLayout;
+    grid->setHorizontalSpacing(8);
+    grid->setVerticalSpacing(3);
+    grid->setColumnStretch(0, 1);
+    grid->addWidget(label, 0, 0);
+    grid->addWidget(portLabel, 0, 1);
+    grid->addWidget(field, 1, 0);
+    grid->addWidget(port, 1, 1);
+    return grid;
 }
 
 }
 
-// ---- Cards and links ----
+// ---- The boxes and the lines between them ----
 
-TunnelCard::TunnelCard(const QString &icon, const QString &title, bool optional, QWidget *parent)
-    : QFrame(parent)
+PortField::PortField(const QString &name, QWidget *parent) : QLineEdit(parent)
+{
+    setAccessibleName(name);
+    setValidator(new QIntValidator(0, 65535, this));
+    setMaxLength(5);
+    connect(this, &QLineEdit::textEdited, this, [this](const QString &text) {
+        const int typed = text.toInt();
+        if (typed < 1 || typed > 65535 || typed == m_value)
+            return;
+        m_value = typed;
+        emit valueChanged(typed);
+    });
+    // Left empty: back to the last port.
+    connect(this, &QLineEdit::editingFinished, this, [this] {
+        if (isEnabled() && text().toInt() != m_value)
+            setText(QString::number(m_value));
+    });
+}
+
+void PortField::setValue(int value)
+{
+    setEnabled(true);
+    m_value = value > 0 ? value : 8080;
+    if (text().toInt() != m_value)
+        setText(QString::number(m_value));
+}
+
+void PortField::setUnused(const QString &instead)
+{
+    setText(instead);
+    setEnabled(false);
+}
+
+InfoIcon::InfoIcon(QWidget *parent) : QAbstractButton(parent)
+{
+    setFocusPolicy(Qt::TabFocus);
+    setCursor(Qt::WhatsThisCursor);
+    setAccessibleName(QStringLiteral("Information"));
+    PlainTexts::allowFormattedTips(this); // setInfo()
+    setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+    // For touch screens and the keyboard, where nothing hovers.
+    connect(this, &QAbstractButton::clicked, this, [this] {
+        PlainTexts::showFormattedTip(mapToGlobal(QPoint(width() / 2, height())), toolTip(), this, 20000);
+    });
+}
+
+void InfoIcon::setInfo(const QString &html)
+{
+    // Rich text wraps by itself, at a width that reads well.
+    setToolTip(QStringLiteral("<div style='white-space: normal; width: 300px'>%1</div>").arg(html));
+    setAccessibleDescription(QTextDocumentFragment::fromHtml(html).toPlainText());
+}
+
+QSize InfoIcon::sizeHint() const
+{
+    const int side = fontMetrics().height() + 2;
+    return {side, side};
+}
+
+void InfoIcon::enterEvent(QEnterEvent *event)
+{
+    QAbstractButton::enterEvent(event);
+    update();
+}
+
+void InfoIcon::leaveEvent(QEvent *event)
+{
+    QAbstractButton::leaveEvent(event);
+    update();
+}
+
+void InfoIcon::paintEvent(QPaintEvent *)
+{
+    QPainter painter(this);
+    painter.setRenderHint(QPainter::Antialiasing);
+    const bool lit = underMouse() || hasFocus();
+    const QColor color = palette().color(lit ? QPalette::Highlight : QPalette::PlaceholderText);
+    const qreal side = qMin(width(), height()) - 2.5;
+    const QRectF circle((width() - side) / 2, (height() - side) / 2, side, side);
+    painter.setPen(QPen(color, 1.3));
+    painter.setBrush(lit ? QBrush(color) : QBrush(Qt::NoBrush));
+    painter.drawEllipse(circle);
+    // The letter as shapes: sharp and centred with every font.
+    const QColor letter = lit ? palette().color(QPalette::HighlightedText) : color;
+    const QPointF centre = circle.center();
+    painter.setPen(Qt::NoPen);
+    painter.setBrush(letter);
+    painter.drawEllipse(centre - QPointF(0, side * 0.23), side * 0.075, side * 0.075);
+    painter.drawRoundedRect(QRectF(centre.x() - side * 0.06, centre.y() - side * 0.08, side * 0.12, side * 0.36), 0.6, 0.6);
+}
+
+TunnelCard::TunnelCard(QWidget *parent) : QFrame(parent)
 {
     setObjectName(QStringLiteral("tunnelCard"));
-    setStyleSheet(QStringLiteral("#tunnelCard { border: 1px %1 palette(mid); border-radius: 8px; "
-                                 "background: palette(base); }")
-                      .arg(optional ? QStringLiteral("dashed") : QStringLiteral("solid")));
-    setMinimumWidth(170);
-    setMaximumWidth(280);
+    setStyleSheet(QStringLiteral("#tunnelCard { border: 1px solid palette(mid); border-radius: 8px; "
+                                 "background: palette(base); }"
+                                 "#tunnelStatus { border: 0; border-top: 1px solid rgba(128, 128, 128, 90); "
+                                 "border-bottom-left-radius: 7px; border-bottom-right-radius: 7px; "
+                                 "background: palette(alternate-base); }"));
     auto *layout = new QVBoxLayout(this);
-    layout->setContentsMargins(10, 8, 10, 8);
-    layout->setSpacing(6);
+    layout->setContentsMargins(1, 1, 1, 1);
+    layout->setSpacing(0);
+    auto *upper = new QVBoxLayout;
+    upper->setContentsMargins(12, 7, 12, 8);
+    upper->setSpacing(4);
     auto *header = new QHBoxLayout;
-    auto *iconLabel = new QLabel(this);
-    iconLabel->setPixmap(themedIcon(icon, QStyle::SP_ComputerIcon).pixmap(18, 18));
-    m_title = new QLabel(title, this);
-    applyTitleFont();
-    header->addWidget(iconLabel);
+    m_icon = new QLabel(this);
+    m_title = new QLabel(this);
+    m_info = new InfoIcon(this);
+    header->addWidget(m_icon);
     header->addWidget(m_title, 1);
-    layout->addLayout(header);
+    header->addWidget(m_info);
+    upper->addLayout(header);
     m_body = new QVBoxLayout;
-    m_body->setSpacing(6);
-    layout->addLayout(m_body);
-    m_status = new QLabel(this);
-    m_status->setWordWrap(true);
-    m_status->setVisible(false);
-    layout->addWidget(m_status);
+    m_body->setSpacing(3);
+    upper->addLayout(m_body, 1);
+    layout->addLayout(upper, 1);
+    m_strip = new QFrame(this);
+    m_strip->setObjectName(QStringLiteral("tunnelStatus"));
+    auto *lines = new QVBoxLayout(m_strip);
+    lines->setContentsMargins(12, 5, 12, 5);
+    lines->setSpacing(0);
+    m_status = new QLabel(m_strip);
+    m_more = new QLabel(m_strip);
+    for (auto *line : {m_status, m_more}) {
+        line->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+        lines->addWidget(line);
+    }
+    m_more->setForegroundRole(QPalette::PlaceholderText);
+    layout->addWidget(m_strip);
+    applyFonts();
 }
 
-void TunnelCard::addFields(QWidget *fields)
+void TunnelCard::setHead(const QString &icon, const QString &title)
 {
-    m_body->addWidget(fields);
-    // With Windows' own controls the listening fields need more than the
-    // usual limit ("this computer only" was cut, 2026-12-24).
-    const auto margins = layout()->contentsMargins();
-    setMaximumWidth(qMax(maximumWidth(), fields->sizeHint().width() + margins.left() + margins.right() + 2 * frameWidth() + 2));
+    m_icon->setPixmap(themedIcon(icon, QStyle::SP_ComputerIcon).pixmap(18, 18));
+    m_title->setText(title);
 }
 
 void TunnelCard::changeEvent(QEvent *event)
 {
     if (event->type() == QEvent::FontChange || event->type() == QEvent::ApplicationFontChange)
-        applyTitleFont();
+        applyFonts();
     QFrame::changeEvent(event);
 }
 
-void TunnelCard::applyTitleFont()
+void TunnelCard::resizeEvent(QResizeEvent *event)
+{
+    QFrame::resizeEvent(event);
+    showStatus();
+}
+
+void TunnelCard::applyFonts()
 {
     QFont bold = font();
     bold.setBold(true);
     m_title->setFont(bold);
+    for (auto *line : {m_status, m_more})
+        line->setFixedHeight(line->fontMetrics().lineSpacing() + 1);
+    // Under the text of the status, not under its mark.
+    m_more->setIndent(m_status->fontMetrics().horizontalAdvance(levelMark(Level::Ok)));
 }
 
-void TunnelCard::setStatus(Level level, const QString &text)
+void TunnelCard::setStatus(Level level, const QString &text, const QString &more)
 {
-    m_status->setVisible(!text.isEmpty());
-    m_status->setText(levelMark(level) + text);
+    m_level = level;
+    m_statusText = text;
+    m_moreText = more;
+    showStatus();
+}
+
+void TunnelCard::showStatus()
+{
+    const int room = width() - 26;
+    const auto show = [room](QLabel *line, const QString &whole, int indent) {
+        const QString shown = line->fontMetrics().elidedText(whole, Qt::ElideRight, qMax(0, room - indent));
+        line->setText(shown);
+        line->setToolTip(shown == whole ? QString() : whole);
+    };
+    const QString mark = m_level == Level::None ? QStringLiteral("○ ") : levelMark(m_level);
+    show(m_status, m_statusText.isEmpty() ? QString() : mark + m_statusText, 0);
+    show(m_more, m_moreText, m_more->indent());
     QPalette palette = m_status->palette();
-    palette.setColor(QPalette::WindowText, levelColor(this, level));
+    palette.setColor(QPalette::WindowText, levelColor(this, m_level));
     m_status->setPalette(palette);
 }
 
-TunnelLink::TunnelLink(const QString &above, const QString &below, bool encrypted, bool leftward,
-                       QWidget *parent)
-    : QWidget(parent), m_above(above), m_below(below), m_encrypted(encrypted), m_leftward(leftward)
+TunnelEndCard::TunnelEndCard(QWidget *parent) : TunnelCard(parent)
 {
-    setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+    topLabel = caption(QString(), this);
+    openTo = new QComboBox(this);
+    openTo->setAccessibleName(QStringLiteral("Who may connect"));
+    reaches = new QLineEdit(this);
+    reaches->setEnabled(false);
+    reaches->setAccessibleName(QStringLiteral("Reaches"));
+    addressLabel = caption(QString(), this);
+    address = new QLineEdit(this);
+    port = new PortField(QStringLiteral("Port"), this);
+    m_warning = new QLabel(this);
+    m_warning->setWordWrap(true);
+    m_warning->setAlignment(Qt::AlignLeft | Qt::AlignTop);
+    // It uses the room the box has and never asks for more.
+    m_warning->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Ignored);
+    body()->addWidget(topLabel);
+    body()->addWidget(openTo);
+    body()->addWidget(reaches);
+    body()->addLayout(fieldAndPort(addressLabel, address, caption(QStringLiteral("Port"), this), port));
+    body()->addSpacing(3);
+    body()->addWidget(m_warning, 1);
+}
+
+void TunnelEndCard::setFields(bool listening, const QString &label, const QString &text, bool editable)
+{
+    topLabel->setText(listening ? QStringLiteral("Open to") : QStringLiteral("Reaches"));
+    openTo->setVisible(listening);
+    reaches->setVisible(!listening);
+    addressLabel->setText(label);
+    if (address->text() != text) // keeps the cursor while typing
+        address->setText(text);
+    address->setCursorPosition(address->hasFocus() ? address->cursorPosition() : 0);
+    address->setEnabled(editable);
+}
+
+void TunnelEndCard::showListening(const PortForward &forward, bool onServer)
+{
+    openTo->clear();
+    openTo->addItem(onServer ? QStringLiteral("the server only") : QStringLiteral("this computer only"), false);
+    openTo->addItem(onServer ? QStringLiteral("its whole network") : QStringLiteral("all interfaces (LAN)"), true);
+    openTo->setCurrentIndex(forward.allowLan ? 1 : 0);
+    openTo->setToolTip(onServer ? QStringLiteral("Its whole network needs GatewayPorts on the server.")
+                                : QStringLiteral("All interfaces lets other computers on your network use it."));
+    setFields(true, QStringLiteral("Address"),
+              !forward.allowLan ? QStringLiteral("localhost")
+              : onServer        ? QStringLiteral("the server's")
+                                : ownAddresses().value(0, QStringLiteral("this computer's")),
+              false);
+    port->setValue(forward.listenPort);
+}
+
+void TunnelEndCard::showTarget(const PortForward &forward)
+{
+    const bool socket = forward.type == PortForward::Type::Socket;
+    reaches->setText(socket ? QStringLiteral("A Unix socket") : QStringLiteral("One host and port"));
+    address->setPlaceholderText(socket ? QStringLiteral("/var/run/docker.sock") : QStringLiteral("localhost"));
+    address->setAccessibleName(socket ? QStringLiteral("Socket path") : QStringLiteral("Destination host"));
+    setFields(false, socket ? QStringLiteral("Path") : QStringLiteral("Host"), forward.targetHost, true);
+    if (socket)
+        port->setUnused(QStringLiteral("–"));
+    else
+        port->setValue(forward.targetPort);
+}
+
+void TunnelEndCard::showAnything()
+{
+    reaches->setText(QStringLiteral("Any host and port"));
+    setFields(false, QStringLiteral("Host"), QStringLiteral("any"), false);
+    port->setUnused(QStringLiteral("any"));
+}
+
+void TunnelEndCard::setWarning(const QString &text)
+{
+    m_warning->setText(text);
+    QPalette palette = m_warning->palette();
+    palette.setColor(QPalette::WindowText, levelColor(this, Level::Working));
+    m_warning->setPalette(palette);
+}
+
+TunnelLink::TunnelLink(bool encrypted, QWidget *parent) : QWidget(parent), m_encrypted(encrypted)
+{
+    setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Preferred);
+}
+
+void TunnelLink::setTexts(const QString &above, const QString &below, bool leftward)
+{
+    m_above = above;
+    m_below = below;
+    m_leftward = leftward;
     setAccessibleName(QStringLiteral("%1 %2").arg(above, below));
+    updateGeometry();
+    update();
 }
 
 void TunnelLink::setLevel(TunnelCard::Level level)
@@ -196,11 +509,21 @@ void TunnelLink::setLevel(TunnelCard::Level level)
     update();
 }
 
+QFont TunnelLink::smallFont() const
+{
+    QFont small = font();
+    small.setPointSizeF(small.pointSizeF() * 0.85);
+    return small;
+}
+
 QSize TunnelLink::minimumSizeHint() const
 {
-    const QFontMetrics metrics(font());
-    return {qMax(60, qMax(metrics.horizontalAdvance(m_above), metrics.horizontalAdvance(m_below)) / 2),
-            metrics.height() * 3};
+    // The same width for every kind: the boxes must not move.
+    const QFontMetrics metrics(smallFont());
+    int text = metrics.horizontalAdvance(QStringLiteral("its network"));
+    for (const auto &line : {m_above, m_below})
+        text = qMax(text, metrics.horizontalAdvance(line));
+    return {text + 4, metrics.height() * 3};
 }
 
 void TunnelLink::paintEvent(QPaintEvent *)
@@ -208,276 +531,543 @@ void TunnelLink::paintEvent(QPaintEvent *)
     QPainter painter(this);
     painter.setRenderHint(QPainter::Antialiasing);
     const int middle = height() / 2;
-    const QColor color = m_level == TunnelCard::Level::None ? palette().color(QPalette::Mid)
-                                                            : levelColor(this, m_level);
-    QPen pen(color, m_encrypted ? 4 : 3);
+    const QColor color = levelColor(this, m_level);
+    QPen pen(color, 3);
+    pen.setCapStyle(Qt::FlatCap);
     // A problem is dotted, plain TCP dashed: told apart without colour.
     if (m_level == TunnelCard::Level::Problem)
         pen.setStyle(Qt::DotLine);
     else if (!m_encrypted)
         pen.setStyle(Qt::DashLine);
     painter.setPen(pen);
-    const int start = 4;
-    const int end = width() - 4;
-    painter.drawLine(start, middle, end, middle);
+    const int start = 3;
+    const int end = width() - 3;
+    painter.drawLine(m_leftward ? start + 8 : start, middle, m_leftward ? end : end - 8, middle);
     // The arrow points the way connections are opened.
     QPainterPath arrow;
     const int tip = m_leftward ? start : end;
     const int back = m_leftward ? tip + 10 : tip - 10;
     arrow.moveTo(tip, middle);
-    arrow.lineTo(back, middle - 6);
-    arrow.lineTo(back, middle + 6);
+    arrow.lineTo(back, middle - 5);
+    arrow.lineTo(back, middle + 5);
     arrow.closeSubpath();
     painter.setPen(Qt::NoPen);
     painter.setBrush(color);
     painter.drawPath(arrow);
     painter.setPen(palette().color(QPalette::PlaceholderText));
-    QFont small = font();
-    small.setPointSizeF(small.pointSizeF() * 0.85);
-    painter.setFont(small);
-    const QRect top(0, 0, width(), middle - 6);
-    const QRect bottom(0, middle + 6, width(), height() - middle - 6);
-    painter.drawText(top, Qt::AlignHCenter | Qt::AlignBottom | Qt::TextWordWrap, m_above);
-    painter.drawText(bottom, Qt::AlignHCenter | Qt::AlignTop | Qt::TextWordWrap, m_below);
+    painter.setFont(smallFont());
+    painter.drawText(QRect(0, 0, width(), middle - 6), Qt::AlignHCenter | Qt::AlignBottom, m_above);
+    painter.drawText(QRect(0, middle + 6, width(), height() - middle - 6), Qt::AlignHCenter | Qt::AlignTop, m_below);
 }
 
 // ---- The editor ----
 
+// One grid holds everything, so that every edge is shared: captions, first
+// box, line, server box, line, last box.
 TunnelEditor::TunnelEditor(TunnelsWindow::SessionChoices sessions, NewEntry::SessionMaker makeSession,
                            TunnelsWindow::ServerDescriber describer, QWidget *parent)
     : QWidget(parent), m_sessions(std::move(sessions)), m_makeSession(std::move(makeSession)),
       m_describer(std::move(describer))
 {
-    auto *layout = new QVBoxLayout(this);
-    layout->setSpacing(10);
+    auto *grid = new QGridLayout(this);
+    grid->setContentsMargins(0, 0, 0, 0);
+    grid->setHorizontalSpacing(4);
+    grid->setVerticalSpacing(8);
+    grid->setColumnStretch(1, 5);
+    grid->setColumnStretch(3, 6);
+    grid->setColumnStretch(5, 5);
+    const auto rowCaption = [this, grid](const QString &text, int row) {
+        auto *label = caption(text, this);
+        label->setContentsMargins(0, 5, 12, 0);
+        grid->addWidget(label, row, 0, Qt::AlignLeft | Qt::AlignTop);
+    };
+    rowCaption(QStringLiteral("Name"), 0);
+    rowCaption(QStringLiteral("Kind"), 1);
+    rowCaption(QStringLiteral("Route"), 2);
+    rowCaption(QStringLiteral("Result"), 3);
+    buildTop(grid);
 
-    auto *top = new QHBoxLayout;
+    m_here = new TunnelEndCard(this);
+    m_toServer = new TunnelLink(true, this);
+    m_serverCard = new TunnelCard(this);
+    m_beyond = new TunnelLink(false, this);
+    m_there = new TunnelEndCard(this);
+    buildServerCard();
+    grid->addWidget(m_here, 2, 1);
+    grid->addWidget(m_toServer, 2, 2);
+    grid->addWidget(m_serverCard, 2, 3);
+    grid->addWidget(m_beyond, 2, 4);
+    grid->addWidget(m_there, 2, 5);
+
+    auto *result = new QFrame(this);
+    result->setObjectName(QStringLiteral("tunnelSummary"));
+    result->setStyleSheet(QStringLiteral("#tunnelSummary { border: 1px solid palette(midlight); "
+                                         "border-radius: 8px; background: palette(alternate-base); }"));
+    auto *resultLayout = new QVBoxLayout(result);
+    resultLayout->setContentsMargins(12, 8, 12, 8);
+    m_summary = new QLabel(result);
+    m_summary->setTextFormat(Qt::RichText); // updateSummary()
+    PlainTexts::allowFormattedTips(m_summary);
+    m_summary->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    m_summary->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed); // see updateSummary()
+    auto *commandRow = new QHBoxLayout;
+    m_command = new QLineEdit(result);
+    m_command->setReadOnly(true);
+    m_command->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
+    m_command->setAccessibleName(QStringLiteral("Equivalent ssh command"));
+    auto *copy = new QPushButton(QStringLiteral("Copy"), result);
+    copy->setToolTip(QStringLiteral("Copy the ssh command that makes the same tunnel"));
+    m_open = new QPushButton(QStringLiteral("Open in Browser"), result);
+    auto *checks = new QPushButton(QStringLiteral("Run Checks"), result);
+    checks->setObjectName(QStringLiteral("tunnelChecks"));
+    checks->setToolTip(QStringLiteral("Is the port here free? Does the server answer? Does it reach "
+                                      "the destination?"));
+    auto *more = new QPushButton(QStringLiteral("More Options"), result);
+    m_moreButton = more;
+    // The arrow behind the text, drawn: a font's is too small in some.
+    more->setLayoutDirection(Qt::RightToLeft);
+    more->setIconSize(QSize(15, 10));
+    more->setIcon(downArrow(more->palette().color(QPalette::ButtonText)));
+    more->setToolTip(QStringLiteral("Jump hosts, an open tab's connection, waking the server"));
+    more->setCheckable(true);
+    commandRow->addWidget(m_command, 1);
+    for (QWidget *button : std::initializer_list<QWidget *>{copy, m_open, checks, more})
+        commandRow->addWidget(button);
+    resultLayout->addWidget(m_summary);
+    resultLayout->addLayout(commandRow);
+    buildMore();
+    grid->addWidget(result, 3, 1, 1, 5);
+    grid->setRowStretch(4, 1);
+
+    connect(more, &QPushButton::toggled, this, &TunnelEditor::showMore);
+    connect(checks, &QPushButton::clicked, this, [this] { emit checksRequested(m_forward); });
+    connect(copy, &QPushButton::clicked, this, [this] { QApplication::clipboard()->setText(m_command->text()); });
+    connect(m_open, &QPushButton::clicked, this,
+            [this] { QDesktopServices::openUrl(QUrl(m_open->property("url").toString())); });
+    connectFields();
+    evenHeights();
+}
+
+// Name and its two choices, the forwards, and the kind of the one shown.
+void TunnelEditor::buildTop(QGridLayout *grid)
+{
+    auto *left = new QVBoxLayout;
+    left->setSpacing(4);
     m_name = new QLineEdit(this);
     m_name->setPlaceholderText(QStringLiteral("Name, e.g. Grafana at work"));
     m_name->setAccessibleName(QStringLiteral("Tunnel name"));
-    m_name->setMaximumWidth(260);
-    top->addWidget(m_name);
-    // The kind of the forward shown, as a row of choices.
-    auto *kinds = new QButtonGroup(this);
-    const QList<QPair<PortForward::Type, QString>> kindTips{
-        {PortForward::Type::Local, QStringLiteral("A port on this computer reaches a host behind the server (ssh -L).")},
-        {PortForward::Type::Remote, QStringLiteral("A port on the server reaches a host here (ssh -R).")},
-        {PortForward::Type::Dynamic, QStringLiteral("A SOCKS proxy here; connections leave from the server (ssh -D).")},
-        {PortForward::Type::ReverseDynamic, QStringLiteral("A SOCKS proxy on the server; connections leave from this computer (ssh -R port).")},
-        {PortForward::Type::Socket, QStringLiteral("A port here reaches a Unix socket on the server, e.g. Docker's (ssh -L port:/path).")},
-        {PortForward::Type::HttpProxy, QStringLiteral("An HTTP proxy here for programs without SOCKS; connections leave from the server.")}};
-    auto *kindRow = new QHBoxLayout;
-    kindRow->setSpacing(0);
-    // The chosen kind stands out in the accent colour.
-    const QString kindStyle = QStringLiteral("QToolButton { padding: 4px 10px; } "
-                                             "QToolButton:checked { background: palette(highlight); "
-                                             "color: palette(highlighted-text); border-radius: 4px; }");
-    for (const auto &[type, tip] : kindTips) {
-        auto *button = new QToolButton(this);
-        button->setText(PortForward::typeName(type));
-        button->setToolTip(tip);
-        button->setCheckable(true);
-        button->setAutoRaise(false);
-        button->setStyleSheet(kindStyle);
-        button->setProperty("kind", int(type));
-        kinds->addButton(button);
-        kindRow->addWidget(button);
-        m_kinds << button;
-        connect(button, &QToolButton::clicked, this, [this, type] {
-            if (m_tunnel.forwards.isEmpty() || forward().type == type)
-                return;
-            forward().type = type;
-            if (forward().type == PortForward::Type::Socket && !forward().targetHost.startsWith(QLatin1Char('/')))
-                forward().targetHost = QStringLiteral("/var/run/docker.sock");
-            if (forward().hasTarget() && forward().type != PortForward::Type::Socket
-                && (forward().targetHost.isEmpty() || forward().targetHost.startsWith(QLatin1Char('/'))))
-                forward().targetHost = QStringLiteral("localhost");
-            if (forward().hasTarget() && forward().type != PortForward::Type::Socket && forward().targetPort == 0)
-                forward().targetPort = 80;
-            changed(true);
-        });
-    }
-    top->addLayout(kindRow);
-    top->addStretch();
     m_autoStart = new QCheckBox(QStringLiteral("Start with OpsRemote"), this);
     m_reconnect = new QCheckBox(QStringLiteral("Reconnect if it drops"), this);
-    m_startStop = new QPushButton(this);
-    auto *remove = new QToolButton(this);
-    remove->setIcon(themedIcon(QStringLiteral("edit-delete"), QStyle::SP_TrashIcon));
-    remove->setToolTip(QStringLiteral("Delete this tunnel"));
-    remove->setAccessibleName(QStringLiteral("Delete tunnel"));
-    top->addWidget(m_autoStart);
-    top->addWidget(m_reconnect);
-    top->addWidget(m_startStop);
-    top->addWidget(remove);
-    layout->addLayout(top);
+    left->addWidget(m_name);
+    left->addWidget(m_autoStart);
+    left->addWidget(m_reconnect);
+    left->addStretch();
+    grid->addLayout(left, 0, 1);
 
-    // The forwards of this tunnel, all in view; the diagram shows the
-    // selected one.
-    auto *middle = new QHBoxLayout;
-    auto *forwardColumn = new QVBoxLayout;
-    auto *forwardsTitle = new QLabel(QStringLiteral("Forwards"), this);
-    forwardsTitle->setForegroundRole(QPalette::PlaceholderText);
-    m_forwardList = new QListWidget(this);
+    auto *title = caption(QStringLiteral("Forwards"), this);
+    title->setContentsMargins(0, 5, 4, 0);
+    grid->addWidget(title, 0, 2, Qt::AlignRight | Qt::AlignTop);
+    // One box: the list, and + and − in a strip at its right.
+    m_forwardBox = new QFrame(this);
+    m_forwardBox->setObjectName(QStringLiteral("forwardBox"));
+    m_forwardBox->setStyleSheet(QStringLiteral(
+        "#forwardBox { border: 1px solid palette(mid); border-radius: 6px; background: palette(base); }"
+        "#forwardButtons { border: 0; border-left: 1px solid rgba(128, 128, 128, 90); border-top-right-radius: 5px; "
+        "border-bottom-right-radius: 5px; background: palette(alternate-base); }"
+        "#forwardButtons QToolButton { border: 0; background: transparent; font-size: 17px; }"
+        "#forwardButtons QToolButton:hover:enabled { background: palette(midlight); }"
+        "#forwardButtons QToolButton:disabled { color: rgba(128, 128, 128, 150); }"
+        "#forwardButtons #addForward { border-bottom: 1px solid rgba(128, 128, 128, 90); }"));
+    auto *box = new QHBoxLayout(m_forwardBox);
+    box->setContentsMargins(1, 1, 1, 1);
+    box->setSpacing(0);
+    m_forwardList = new QListWidget(m_forwardBox);
+    m_forwardList->setFrameShape(QFrame::NoFrame);
     m_forwardList->setAccessibleName(QStringLiteral("Forwards"));
-    m_forwardList->setToolTip(QStringLiteral("The forwards over this SSH connection; the diagram shows the selected one"));
-    m_forwardList->setFixedWidth(fontMetrics().horizontalAdvance(QLatin1Char('x')) * 34);
-    // Five rows high (see rebuild()).
-    m_forwardList->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
-    m_forwardList->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
     m_forwardList->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     m_forwardList->setTextElideMode(Qt::ElideMiddle);
     m_forwardList->setContextMenuPolicy(Qt::ActionsContextMenu);
-    auto *addForwardButton = new QToolButton(this);
-    addForwardButton->setText(QStringLiteral("+ Add"));
-    addForwardButton->setToolTip(QStringLiteral("Another forward over the same SSH connection"));
-    m_removeForward = new QToolButton(this);
-    m_removeForward->setText(QStringLiteral("Remove"));
+    // As tall as what is beside it, never more.
+    m_forwardList->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Ignored);
+    m_forwardList->setMinimumHeight(0);
+    auto *strip = new QFrame(m_forwardBox);
+    strip->setObjectName(QStringLiteral("forwardButtons"));
+    auto *buttons = new QVBoxLayout(strip);
+    buttons->setContentsMargins(0, 0, 0, 0);
+    buttons->setSpacing(0);
+    m_addForward = new QToolButton(strip);
+    m_addForward->setObjectName(QStringLiteral("addForward"));
+    m_addForward->setText(QStringLiteral("+"));
+    m_addForward->setAccessibleName(QStringLiteral("Add forward"));
+    m_addForward->setToolTip(QStringLiteral("Another forward over the same SSH connection"));
+    m_removeForward = new QToolButton(strip);
+    m_removeForward->setText(QStringLiteral("−"));
+    m_removeForward->setAccessibleName(QStringLiteral("Remove forward"));
     m_removeForward->setToolTip(QStringLiteral("Remove the selected forward (Delete)"));
+    for (auto *button : {m_addForward, m_removeForward}) {
+        button->setFixedWidth(34);
+        button->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Ignored);
+        buttons->addWidget(button, 1);
+    }
+    box->addWidget(m_forwardList, 1);
+    box->addWidget(strip);
     auto *removeAction = new QAction(QStringLiteral("Remove"), m_forwardList);
     removeAction->setShortcut(QKeySequence::Delete);
     removeAction->setShortcutContext(Qt::WidgetShortcut);
     m_forwardList->addAction(removeAction);
-    auto *forwardButtons = new QHBoxLayout;
-    forwardButtons->addWidget(addForwardButton);
-    forwardButtons->addWidget(m_removeForward);
-    forwardButtons->addStretch();
-    forwardColumn->addWidget(forwardsTitle);
-    forwardColumn->addWidget(m_forwardList, 1);
-    forwardColumn->addLayout(forwardButtons);
-    forwardColumn->addStretch();
-    middle->addLayout(forwardColumn);
+    connect(removeAction, &QAction::triggered, this, [this] { removeForward(m_forward); });
+    // Down to the lower edge of Kind.
+    grid->addWidget(m_forwardBox, 0, 3, 2, 3);
 
-    m_diagram = new QWidget(this);
-    m_diagramLayout = new QHBoxLayout(m_diagram);
-    m_diagramLayout->setContentsMargins(0, 4, 0, 4);
-    m_diagramLayout->setSpacing(0);
-    middle->addWidget(m_diagram, 1);
-    layout->addLayout(middle);
+    m_kind = new QComboBox(this);
+    m_kind->setAccessibleName(QStringLiteral("Kind"));
+    for (const auto &[type, what] : kinds()) {
+        m_kind->addItem(PortForward::typeName(type), int(type));
+        m_kind->setItemData(m_kind->count() - 1, what, Qt::UserRole + 1);
+        m_kind->setItemData(m_kind->count() - 1, what, Qt::AccessibleDescriptionRole);
+    }
+    auto *delegate = new KindDelegate(m_kind);
+    m_kind->setItemDelegate(delegate);
+    m_kind->setMaxVisibleItems(int(kinds().size()));
+    fitKinds();
+    connect(m_kind, &QComboBox::activated, this,
+            [this](int index) { kindChosen(PortForward::Type(m_kind->itemData(index).toInt())); });
+    m_kindInfo = new InfoIcon(this);
+    grid->addWidget(m_kind, 1, 1);
+    grid->addWidget(m_kindInfo, 1, 2, Qt::AlignLeft | Qt::AlignVCenter);
+}
 
-    auto *summaryBox = new QFrame(this);
-    summaryBox->setObjectName(QStringLiteral("tunnelSummary"));
-    summaryBox->setStyleSheet(QStringLiteral("#tunnelSummary { border: 1px solid palette(midlight); "
-                                             "border-radius: 8px; background: palette(alternate-base); }"));
-    auto *summaryLayout = new QVBoxLayout(summaryBox);
-    m_summary = new QLabel(summaryBox);
-    m_summary->setWordWrap(true);
-    m_summary->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    m_share = new QLabel(summaryBox);
-    m_share->setWordWrap(true);
-    m_share->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    m_share->setForegroundRole(QPalette::PlaceholderText);
-    auto *commandRow = new QHBoxLayout;
-    m_command = new QLineEdit(summaryBox);
-    m_command->setReadOnly(true);
-    m_command->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
-    m_command->setAccessibleName(QStringLiteral("Equivalent ssh command"));
-    auto *copy = new QPushButton(QStringLiteral("Copy Command"), summaryBox);
-    m_open = new QPushButton(summaryBox);
-    auto *checks = new QPushButton(QStringLiteral("Run Checks"), summaryBox);
-    checks->setToolTip(QStringLiteral("Is the port here free? Does the server answer? Does it reach "
-                                      "the destination?"));
-    auto *moreButton = new QToolButton(summaryBox);
-    moreButton->setText(QStringLiteral("More Options"));
-    moreButton->setCheckable(true);
-    commandRow->addWidget(m_command, 1);
-    commandRow->addWidget(copy);
-    commandRow->addWidget(m_open);
-    commandRow->addWidget(checks);
-    commandRow->addWidget(moreButton);
-    summaryLayout->addWidget(m_summary);
-    summaryLayout->addWidget(m_share);
-    summaryLayout->addLayout(commandRow);
-    layout->addWidget(summaryBox);
+// The open list is as wide as its explanations, wider than the box.
+void TunnelEditor::fitKinds()
+{
+    QStyleOptionViewItem option;
+    option.initFrom(m_kind->view());
+    option.font = m_kind->view()->font();
+    option.fontMetrics = QFontMetrics(option.font);
+    int widest = 0;
+    for (int row = 0; row < m_kind->count(); ++row)
+        widest = qMax(widest, m_kind->itemDelegate()->sizeHint(option, m_kind->model()->index(row, 0)).width());
+    m_kind->view()->setMinimumWidth(widest + 8);
+}
 
-    m_restartNote = new QLabel(QStringLiteral("Changes apply when the tunnel starts again (Stop, then "
-                                              "Start)."), this);
-    m_restartNote->setForegroundRole(QPalette::PlaceholderText);
-    m_restartNote->setVisible(false);
-    layout->addWidget(m_restartNote);
+// Another kind: ports that are still the usual ones of the old kind become
+// the usual ones of the new; a port of the user's own stays.
+void TunnelEditor::kindChosen(PortForward::Type type)
+{
+    if (m_tunnel.forwards.isEmpty() || forward().type == type)
+        return;
+    const PortForward before = defaultForward(forward().type);
+    const PortForward usual = defaultForward(type);
+    auto &now = forward();
+    now.type = type;
+    if (now.listenPort == before.listenPort)
+        now.listenPort = usual.listenPort;
+    if (now.hasTarget()) {
+        const bool path = now.targetHost.startsWith(QLatin1Char('/'));
+        const bool socket = type == PortForward::Type::Socket;
+        if (now.targetHost.isEmpty() || path != socket)
+            now.targetHost = usual.targetHost;
+        if (!socket && (now.targetPort == 0 || now.targetPort == before.targetPort))
+            now.targetPort = usual.targetPort;
+    }
+    changed(true);
+}
 
-    m_more = new QWidget(this);
-    auto *moreLayout = new QHBoxLayout(m_more);
-    moreLayout->setContentsMargins(0, 0, 0, 0);
-    m_reuseTab = new QCheckBox(QStringLiteral("Use an open tab's connection to the server"), m_more);
-    m_reuseTab->setToolTip(QStringLiteral("When a tab of this SSH session is open, the tunnel rides "
-                                          "on its connection: no second log-on."));
+void TunnelEditor::buildServerCard()
+{
+    m_serverCard->setHead(QStringLiteral("network-server"), QStringLiteral("SSH server"));
+    auto *body = m_serverCard->body();
+    body->addWidget(caption(QStringLiteral("Server"), m_serverCard));
+    m_serverRow = new QVBoxLayout; // the list goes in with showServers()
+    body->addLayout(m_serverRow);
+    m_address = new QLineEdit(m_serverCard);
+    m_address->setPlaceholderText(QStringLiteral("user@host"));
+    m_address->setAccessibleName(QStringLiteral("User and address"));
+    m_sshPort = new PortField(QStringLiteral("SSH port"), m_serverCard);
+    body->addLayout(fieldAndPort(caption(QStringLiteral("User and address"), m_serverCard), m_address,
+                                 caption(QStringLiteral("SSH port"), m_serverCard), m_sshPort));
+    body->addWidget(caption(QStringLiteral("Log-on"), m_serverCard));
+    // In the order of SavedTunnel::LogOn, as the fields below it.
+    m_logOn = new QComboBox(m_serverCard);
+    m_logOn->setAccessibleName(QStringLiteral("Log-on"));
+    m_logOn->addItems({QStringLiteral("Automatic"), QStringLiteral("SSH key"), QStringLiteral("Password")});
+    body->addWidget(m_logOn);
+    m_logOnFields = new QStackedWidget(m_serverCard);
+    m_logOnFields->addWidget(new QWidget(m_logOnFields)); // Automatic needs nothing
+    auto *keyPage = new QWidget(m_logOnFields);
+    auto *keyRow = new QHBoxLayout(keyPage);
+    keyRow->setContentsMargins(0, 2, 0, 0);
+    m_key = new QLineEdit(keyPage);
+    m_key->setPlaceholderText(QStringLiteral("private key file"));
+    m_key->setAccessibleName(QStringLiteral("Private key file"));
+    m_browse = new QPushButton(QStringLiteral("Browse…"), keyPage);
+    keyRow->addWidget(m_key, 1);
+    keyRow->addWidget(m_browse);
+    m_logOnFields->addWidget(keyPage);
+    auto *passwordPage = new QWidget(m_logOnFields);
+    auto *passwordRow = new QHBoxLayout(passwordPage);
+    passwordRow->setContentsMargins(0, 2, 0, 0);
+    m_password = new QLineEdit(passwordPage);
+    m_password->setEchoMode(QLineEdit::Password);
+    m_password->setAccessibleName(QStringLiteral("Password"));
+    m_forget = m_password->addAction(themedIcon(QStringLiteral("edit-clear"), QStyle::SP_LineEditClearButton),
+                                     QLineEdit::TrailingPosition);
+    m_forget->setToolTip(QStringLiteral("Forget the password"));
+    passwordRow->addWidget(m_password);
+    m_logOnFields->addWidget(passwordPage);
+    body->addWidget(m_logOnFields);
+    body->addStretch();
+    setPasswordState(PasswordState::None);
+}
+
+// More Options, a panel over the window: inside the window it would need
+// height that a small screen does not have.
+void TunnelEditor::buildMore()
+{
+    m_more = new QFrame(this);
+    m_more->setObjectName(QStringLiteral("tunnelMore"));
+    m_more->setStyleSheet(QStringLiteral("#tunnelMore { border: 1px solid palette(mid); border-radius: 8px; "
+                                         "background: palette(base); }"));
+    auto *shadow = new QGraphicsDropShadowEffect(m_more);
+    shadow->setBlurRadius(18);
+    shadow->setOffset(0, 3);
+    shadow->setColor(QColor(0, 0, 0, 90));
+    m_more->setGraphicsEffect(shadow);
+    auto *form = new QGridLayout(m_more);
+    form->setContentsMargins(14, 12, 14, 12);
+    form->setHorizontalSpacing(16);
+    form->setVerticalSpacing(8);
+    form->setColumnStretch(1, 1);
+    const auto row = [this, form](const QString &name, QWidget *field, bool wide = false) {
+        const int at = form->rowCount();
+        form->addWidget(new QLabel(name, m_more), at, 0);
+        if (wide)
+            form->addWidget(field, at, 1);
+        else
+            form->addWidget(field, at, 1, Qt::AlignLeft);
+    };
+    m_jumps = new QLineEdit(m_more);
+    m_jumps->setPlaceholderText(QStringLiteral("none; or user@host[:port], nearest first, with commas between"));
+    m_jumps->setAccessibleName(QStringLiteral("Jump hosts"));
     m_wakeMac = new QLineEdit(m_more);
     m_wakeMac->setPlaceholderText(QStringLiteral("none"));
     m_wakeMac->setToolTip(QStringLiteral("Wake the server with Wake-on-LAN before connecting "
                                          "(its MAC address, aa:bb:cc:dd:ee:ff)."));
-    m_wakeMac->setMaximumWidth(170);
+    m_wakeMac->setFixedWidth(180);
     m_wait = new QSpinBox(m_more);
     m_wait->setRange(0, 600);
     m_wait->setSuffix(QStringLiteral(" s"));
     m_wait->setSpecialValueText(QStringLiteral("do not wait"));
     m_wait->setToolTip(QStringLiteral("Before connecting, wait until the server answers on its SSH "
                                       "port, up to this long."));
-    moreLayout->addWidget(m_reuseTab);
-    moreLayout->addSpacing(16);
-    moreLayout->addWidget(new QLabel(QStringLiteral("Wake-on-LAN MAC:"), m_more));
-    moreLayout->addWidget(m_wakeMac);
-    moreLayout->addSpacing(16);
-    moreLayout->addWidget(new QLabel(QStringLiteral("Wait for the server:"), m_more));
-    moreLayout->addWidget(m_wait);
-    moreLayout->addStretch();
-    m_more->setVisible(false);
-    layout->addWidget(m_more);
-    layout->addStretch();
+    m_wait->setFixedWidth(180);
+    m_reuseTab = new QCheckBox(QStringLiteral("Use its connection (saved sessions only)"), m_more);
+    m_reuseTab->setToolTip(QStringLiteral("When a tab of the chosen SSH session is open, the tunnel rides "
+                                          "on its connection: no second log-on. It ends with the tab."));
+    auto *scan = new QPushButton(QStringLiteral("Scan Its Ports…"), m_more);
+    row(QStringLiteral("Jump hosts"), m_jumps, true);
+    row(QStringLiteral("Wake-on-LAN MAC"), m_wakeMac);
+    row(QStringLiteral("Wait for the server"), m_wait);
+    row(QStringLiteral("Open tab"), m_reuseTab);
+    row(QStringLiteral("Server"), scan);
+    m_more->hide();
+    connect(scan, &QPushButton::clicked, this, [this] {
+        const auto info = m_describer(m_tunnel.server, m_tunnel.via);
+        m_moreButton->setChecked(false);
+        if (info.valid)
+            emit scanRequested(info.host);
+    });
+}
 
-    connect(moreButton, &QToolButton::toggled, m_more, &QWidget::setVisible);
+void TunnelEditor::showMore(bool on)
+{
+    if (!on) {
+        qApp->removeEventFilter(this);
+        m_more->hide();
+        return;
+    }
+    // Over the whole window, its lower right corner at the button.
+    m_more->setParent(window());
+    const QSize size = m_more->sizeHint().expandedTo(QSize(570, 0)).boundedTo(window()->size() - QSize(8, 8));
+    m_more->resize(size);
+    const QPoint corner = m_moreButton->mapTo(window(), QPoint(m_moreButton->width(), -5));
+    m_more->move(qMax(4, corner.x() - size.width()), qMax(4, corner.y() - size.height()));
+    m_more->show();
+    m_more->raise();
+    if (m_jumps->isEnabled())
+        m_jumps->setFocus();
+    qApp->installEventFilter(this);
+}
+
+bool TunnelEditor::eventFilter(QObject *watched, QEvent *event)
+{
+    if (m_more->isVisible()) {
+        if (event->type() == QEvent::MouseButtonPress) {
+            const auto *pressed = qobject_cast<QWidget *>(watched);
+            if (pressed && pressed != m_more && !m_more->isAncestorOf(pressed) && pressed != m_moreButton)
+                m_moreButton->setChecked(false);
+        } else if (event->type() == QEvent::KeyPress
+                   && static_cast<QKeyEvent *>(event)->key() == Qt::Key_Escape) {
+            m_moreButton->setChecked(false);
+            m_moreButton->setFocus();
+            return true;
+        }
+    }
+    return QWidget::eventFilter(watched, event);
+}
+
+void TunnelEditor::hideEvent(QHideEvent *event)
+{
+    QWidget::hideEvent(event);
+    m_moreButton->setChecked(false);
+}
+
+int TunnelEditor::lastBoxLeft(const QWidget *in) const
+{
+    return m_there->mapTo(in, QPoint(0, 0)).x();
+}
+
+void TunnelEditor::editName()
+{
+    m_name->setFocus();
+    m_name->selectAll();
+}
+
+void TunnelEditor::connectFields()
+{
     connect(m_name, &QLineEdit::textEdited, this, [this](const QString &text) {
         m_tunnel.name = text.trimmed();
-        changed(false);
+        changed(false, false);
     });
-    connect(m_autoStart, &QCheckBox::toggled, this, [this](bool on) {
-        if (!m_updating) {
-            m_tunnel.autoStart = on;
-            changed(false);
-        }
-    });
-    connect(m_reconnect, &QCheckBox::toggled, this, [this](bool on) {
-        if (!m_updating) {
-            m_tunnel.reconnect = on;
-            changed(false);
-        }
-    });
-    connect(m_reuseTab, &QCheckBox::toggled, this, [this](bool on) {
-        if (!m_updating) {
-            m_tunnel.reuseTab = on;
-            changed(false);
-        }
-    });
+    const auto option = [this](QCheckBox *box, bool SavedTunnel::*value) {
+        connect(box, &QCheckBox::toggled, this, [this, value](bool on) {
+            if (m_updating)
+                return;
+            m_tunnel.*value = on;
+            changed(false, false);
+        });
+    };
+    option(m_autoStart, &SavedTunnel::autoStart);
+    option(m_reconnect, &SavedTunnel::reconnect);
+    option(m_reuseTab, &SavedTunnel::reuseTab);
     connect(m_wakeMac, &QLineEdit::textEdited, this, [this](const QString &text) {
         m_tunnel.wake.mac = text.trimmed();
-        changed(false);
+        changed(false, false);
     });
     connect(m_wait, &QSpinBox::valueChanged, this, [this](int value) {
-        if (!m_updating) {
-            m_tunnel.waitSeconds = value;
-            changed(false);
-        }
-    });
-    connect(m_startStop, &QPushButton::clicked, this, &TunnelEditor::startStopRequested);
-    connect(remove, &QToolButton::clicked, this, &TunnelEditor::deleteRequested);
-    checks->setObjectName(QStringLiteral("tunnelChecks"));
-    connect(checks, &QPushButton::clicked, this, [this] { emit checksRequested(m_forward); });
-    connect(copy, &QPushButton::clicked, this, [this] {
-        QApplication::clipboard()->setText(m_command->text());
-    });
-    connect(m_open, &QPushButton::clicked, this, [this] {
-        if (!m_tunnel.forwards.isEmpty())
-            QDesktopServices::openUrl(QUrl(m_open->property("url").toString()));
+        if (m_updating)
+            return;
+        m_tunnel.waitSeconds = value;
+        changed(false, false);
     });
     connect(m_forwardList, &QListWidget::currentRowChanged, this, [this](int row) {
         if (m_updating || row < 0 || row == m_forward)
             return;
         m_forward = row;
+        // These were about the other forward; the server is the same.
+        m_checks[Here] = {};
+        m_checks[Target] = {};
         rebuild();
     });
-    connect(addForwardButton, &QToolButton::clicked, this, &TunnelEditor::addForward);
+    connect(m_addForward, &QToolButton::clicked, this, &TunnelEditor::addForward);
     connect(m_removeForward, &QToolButton::clicked, this, [this] { removeForward(m_forward); });
-    connect(removeAction, &QAction::triggered, this, [this] { removeForward(m_forward); });
+
+    // Either end listens or is reached, by the kind (showRoute()).
+    for (auto *card : {m_here, m_there}) {
+        connect(card->openTo, &QComboBox::activated, this, [this, card] {
+            forward().allowLan = card->openTo->currentData().toBool();
+            changed(true);
+        });
+        connect(card->address, &QLineEdit::textEdited, this, [this](const QString &text) {
+            forward().targetHost = text.trimmed();
+            changed(false);
+        });
+        connect(card->port, &PortField::valueChanged, this, [this, card](int value) {
+            if (m_updating)
+                return;
+            const bool listens = (card == m_there) == forward().listensOnServer();
+            (listens ? forward().listenPort : forward().targetPort) = quint16(value);
+            changed(false);
+        });
+    }
+
+    connect(m_address, &QLineEdit::textEdited, this, &TunnelEditor::addressEdited);
+    connect(m_sshPort, &PortField::valueChanged, this, [this] {
+        if (!m_updating)
+            addressEdited();
+    });
+    connect(m_logOn, &QComboBox::activated, this, [this](int index) {
+        m_tunnel.logOn = SavedTunnel::LogOn(index);
+        changed(true);
+    });
+    connect(m_key, &QLineEdit::textEdited, this, [this](const QString &text) {
+        m_tunnel.identityFile = text.trimmed();
+        changed(false);
+    });
+    connect(m_browse, &QPushButton::clicked, this, [this] {
+        const QString start = m_tunnel.identityFile.isEmpty() ? QDir::home().filePath(QStringLiteral(".ssh"))
+                                                              : m_tunnel.identityFile;
+        const QString file = FileDialogs::openFileName(this, QStringLiteral("Private Key"), start);
+        if (file.isEmpty())
+            return;
+        m_tunnel.identityFile = QDir::toNativeSeparators(file);
+        changed(true);
+    });
+    connect(m_password, &QLineEdit::textEdited, this, &TunnelEditor::passwordTyped);
+    connect(m_forget, &QAction::triggered, this, &TunnelEditor::forgetPasswordRequested);
+    connect(m_jumps, &QLineEdit::textEdited, this, [this](const QString &text) {
+        m_tunnel.via.clear();
+        for (const auto &hop : text.split(QLatin1Char(','), Qt::SkipEmptyParts))
+            if (!hop.trimmed().isEmpty())
+                m_tunnel.via << hop.trimmed();
+        changed(false);
+    });
+}
+
+// Every style gives drop-downs, fields and buttons its own heights: one
+// height for all keeps the rows of the three boxes level.
+void TunnelEditor::evenHeights()
+{
+    QList<QWidget *> fields{m_name, m_kind, m_command, m_jumps, m_wakeMac, m_wait, m_address, m_sshPort, m_logOn, m_key, m_browse, m_password};
+    if (m_server)
+        fields << m_server;
+    for (auto *card : {m_here, m_there})
+        fields << card->openTo << card->reaches << card->address << card->port;
+    int height = 0;
+    for (auto *field : std::as_const(fields))
+        height = qMax(height, field->sizeHint().height());
+    for (auto *field : std::as_const(fields))
+        field->setFixedHeight(height);
+    // Room for five digits, whatever is shown.
+    const int port = fontMetrics().horizontalAdvance(QStringLiteral("65535")) + 28;
+    for (auto *box : {m_here->port, m_there->port})
+        box->setFixedWidth(port);
+    m_sshPort->setFixedWidth(qMax(port, fontMetrics().horizontalAdvance(QStringLiteral("SSH port")) + 8));
+}
+
+void TunnelEditor::changeEvent(QEvent *event)
+{
+    QWidget::changeEvent(event);
+    if ((event->type() == QEvent::StyleChange || event->type() == QEvent::FontChange) && m_command) {
+        evenHeights();
+        fitKinds();
+        if (!m_tunnel.forwards.isEmpty())
+            rebuild();
+    }
+    if (event->type() == QEvent::PaletteChange && m_moreButton)
+        m_moreButton->setIcon(downArrow(palette().color(QPalette::ButtonText)));
+}
+
+void TunnelEditor::resizeEvent(QResizeEvent *event)
+{
+    QWidget::resizeEvent(event);
+    if (!m_tunnel.forwards.isEmpty())
+        updateTexts();
+}
+
+bool TunnelEditor::ownServer() const
+{
+    return !m_tunnel.server.startsWith(JumpHost::SessionPrefix);
 }
 
 void TunnelEditor::addForward()
@@ -486,7 +1076,7 @@ void TunnelEditor::addForward()
     next.type = PortForward::Type::Local;
     next.listenPort = 8080;
     for (const auto &existing : std::as_const(m_tunnel.forwards))
-        next.listenPort = qMax<quint16>(next.listenPort, quint16(existing.listenPort + 1));
+        next.listenPort = qMax<quint16>(next.listenPort, quint16(qMin(65535, existing.listenPort + 1)));
     next.targetHost = QStringLiteral("localhost");
     next.targetPort = 80;
     m_tunnel.forwards.append(next);
@@ -504,6 +1094,52 @@ void TunnelEditor::removeForward(int index)
     changed(true);
 }
 
+void TunnelEditor::serverChosen(int index)
+{
+    if (NewEntry::isNew(m_server, index))
+        return;
+    const QString value = m_server->itemData(index).toString();
+    if (value.isEmpty() == ownServer() && (value.isEmpty() || value == m_tunnel.server))
+        return;
+    if (ownServer())
+        m_ownAddress = m_tunnel.server;
+    m_tunnel.server = value.isEmpty() ? m_ownAddress : value;
+    if (!value.isEmpty())
+        m_tunnel.via.clear(); // a session has its own
+    changed(true);
+}
+
+// The address and the port are kept as one "user@host:port". One pasted with
+// its port fills both fields.
+void TunnelEditor::addressEdited()
+{
+    const QString text = m_address->text().trimmed();
+    QString user, host;
+    quint16 port = 0;
+    const bool readable = JumpHost::parseAddress(text, &user, &host, &port);
+    const int before = QString(m_address->property("before").toString()).size();
+    if (readable && port > 0 && text.size() > before + 1) {
+        const QSignalBlocker blocker(m_sshPort);
+        m_sshPort->setValue(port);
+        m_address->setText(text.left(text.lastIndexOf(QLatin1Char(':'))));
+        port = 0;
+    }
+    m_address->setProperty("before", m_address->text());
+    const QString address = m_address->text().trimmed();
+    const bool bareIpv6 = address.count(QLatin1Char(':')) > 1 && !address.contains(QLatin1Char(']'));
+    if (address.isEmpty() || port > 0 || m_sshPort->value() == 22)
+        m_tunnel.server = address;
+    else if (bareIpv6)
+        m_tunnel.server = QStringLiteral("%1[%2]:%3")
+                              .arg(address.left(address.lastIndexOf(QLatin1Char('@')) + 1),
+                                   address.mid(address.lastIndexOf(QLatin1Char('@')) + 1))
+                              .arg(m_sshPort->value());
+    else
+        m_tunnel.server = QStringLiteral("%1:%2").arg(address).arg(m_sshPort->value());
+    m_ownAddress = m_tunnel.server;
+    changed(false);
+}
+
 void TunnelEditor::setTunnel(const SavedTunnel &tunnel)
 {
     const bool same = tunnel.id == m_tunnel.id;
@@ -512,35 +1148,42 @@ void TunnelEditor::setTunnel(const SavedTunnel &tunnel)
         m_tunnel.forwards.append(PortForward());
     if (!same) {
         m_forward = 0;
-        for (auto &text : m_checked)
-            text.clear();
+        m_ownAddress = ownServer() ? m_tunnel.server : QString();
+        m_password->clear();
+        for (auto &check : m_checks)
+            check = {};
+        emit restartNeeded(false);
     }
     m_forward = qBound(0, m_forward, int(m_tunnel.forwards.size()) - 1);
     rebuild();
 }
 
-void TunnelEditor::changed(bool structure)
+void TunnelEditor::changed(bool structure, bool stale)
 {
     if (m_updating)
         return;
+    if (stale)
+        for (auto &check : m_checks)
+            check = {};
     if (m_runner && m_runner->state() != TunnelRunner::State::Stopped
         && m_runner->state() != TunnelRunner::State::Failed)
-        m_restartNote->setVisible(true);
+        emit restartNeeded(true);
     emit edited(m_tunnel);
-    if (structure)
+    if (structure) {
         rebuild();
-    else
+    } else {
         updateTexts();
+        setRunner(m_runner);
+    }
 }
 
 void TunnelEditor::rebuild()
 {
     m_updating = true;
-    m_name->setText(m_tunnel.name);
+    if (m_name->text().trimmed() != m_tunnel.name)
+        m_name->setText(m_tunnel.name);
     m_autoStart->setChecked(m_tunnel.autoStart);
     m_reconnect->setChecked(m_tunnel.reconnect);
-    m_reuseTab->setChecked(m_tunnel.reuseTab);
-    m_reuseTab->setEnabled(m_tunnel.server.startsWith(JumpHost::SessionPrefix));
     m_wakeMac->setText(m_tunnel.wake.mac);
     m_wait->setValue(m_tunnel.waitSeconds);
     // Rows are updated in place: this may run while the list is still
@@ -552,295 +1195,149 @@ void TunnelEditor::rebuild()
     for (int i = 0; i < m_tunnel.forwards.size(); ++i) {
         auto *item = m_forwardList->item(i);
         item->setText(forwardLabel(m_tunnel.forwards[i]));
-        item->setToolTip(item->text());
     }
     m_forwardList->setCurrentRow(m_forward);
     m_removeForward->setEnabled(m_tunnel.forwards.size() > 1);
-    const int row = m_forwardList->sizeHintForRow(0) > 0 ? m_forwardList->sizeHintForRow(0)
-                                                         : fontMetrics().height() + 4;
-    // Always five rows, empty ones too (a steady layout); more scroll.
-    m_forwardList->setFixedHeight(MaximumForwardRows * row
-                                  + 2 * m_forwardList->frameWidth());
-    for (auto *button : std::as_const(m_kinds))
-        button->setChecked(button->property("kind").toInt() == int(forward().type));
-    buildDiagram();
+    m_kind->setCurrentIndex(m_kind->findData(int(forward().type)));
+    showServers();
+    showServer();
+    showRoute();
     m_updating = false;
     updateTexts();
     setRunner(m_runner);
 }
 
-QWidget *TunnelEditor::listenFields(bool onServer)
+// The list of servers, made anew only when the saved sessions changed (this
+// may run inside one of its own signals).
+void TunnelEditor::showServers()
 {
-    auto *row = new QWidget(this);
-    auto *layout = new QHBoxLayout(row);
-    layout->setContentsMargins(0, 0, 0, 0);
-    auto *where = new QComboBox(row);
-    where->addItem(onServer ? QStringLiteral("the server only") : QStringLiteral("this computer only"), false);
-    where->addItem(onServer ? QStringLiteral("its whole network") : QStringLiteral("all interfaces (LAN)"), true);
-    where->setCurrentIndex(forward().allowLan ? 1 : 0);
-    where->setToolTip(onServer ? QStringLiteral("Its whole network needs GatewayPorts on the server.")
-                               : QStringLiteral("All interfaces lets other computers on your network use it."));
-    where->setAccessibleName(QStringLiteral("Who may connect"));
-    auto *port = portBox(forward().listenPort, row);
-    layout->addWidget(where, 1);
-    layout->addWidget(new QLabel(QStringLiteral(":"), row));
-    layout->addWidget(port);
-    connect(where, &QComboBox::activated, this, [this, where] {
-        forward().allowLan = where->currentData().toBool();
-        changed(false);
-    });
-    connect(port, &QSpinBox::valueChanged, this, [this](int value) {
-        if (m_updating)
-            return;
-        forward().listenPort = quint16(value);
-        changed(false);
-    });
-    return row;
+    const auto sessions = m_sessions();
+    if (!m_server || sessions != m_listed) {
+        if (m_server) {
+            m_serverRow->removeWidget(m_server);
+            m_server->hide();
+            m_server->setAccessibleName(QString());
+            m_server->deleteLater();
+        }
+        m_listed = sessions;
+        m_server = new ElidedComboBox(m_serverCard);
+        m_server->setAccessibleName(QStringLiteral("SSH server"));
+        m_server->setMinimumWidth(fontMetrics().averageCharWidth() * 20); // it shortens its text
+        m_server->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+        m_server->addItem(QStringLiteral("Another server"), QString());
+        for (const auto &[id, label] : sessions)
+            m_server->addItem(sessionName(label, sessions), JumpHost::SessionPrefix + id);
+        if (m_makeSession)
+            NewEntry::add(
+                m_server, m_makeSession, m_sessions, [this](const QString &label) { return sessionName(label, m_sessions()); },
+                [](const QString &id) { return QVariant(JumpHost::SessionPrefix + id); });
+        m_serverRow->addWidget(m_server);
+        connect(m_server, &QComboBox::activated, this, &TunnelEditor::serverChosen);
+        evenHeights();
+    }
+    const int known = ownServer() ? 0 : m_server->findData(m_tunnel.server);
+    m_server->setCurrentIndex(known);
+    // A session deleted meanwhile: nothing chosen, and said so.
+    m_server->setPlaceholderText(QStringLiteral("(deleted session)"));
 }
 
-QWidget *TunnelEditor::serverFields()
+// The server's fields: the tunnel's own, or the session's, greyed.
+void TunnelEditor::showServer()
 {
-    auto *box = new QWidget(this);
-    auto *layout = new QVBoxLayout(box);
-    layout->setContentsMargins(0, 0, 0, 0);
-    auto *choice = new ElidedComboBox(box);
-    choice->setAccessibleName(QStringLiteral("SSH server"));
-    for (const auto &[id, label] : m_sessions())
-        choice->addItem(QStringLiteral("Session: %1").arg(label), JumpHost::SessionPrefix + id);
-    if (m_makeSession)
-        NewEntry::add(
-            choice, m_makeSession, m_sessions,
-            [](const QString &label) { return QStringLiteral("Session: %1").arg(label); },
-            [](const QString &id) { return QVariant(JumpHost::SessionPrefix + id); });
-    choice->addItem(QStringLiteral("Other server…"), QString());
-    const int known = m_tunnel.server.startsWith(JumpHost::SessionPrefix) ? choice->findData(m_tunnel.server) : -1;
-    choice->setCurrentIndex(known >= 0 ? known : choice->count() - 1);
-    auto *other = new QLineEdit(m_tunnel.server.startsWith(JumpHost::SessionPrefix) ? QString() : m_tunnel.server, box);
-    other->setPlaceholderText(QStringLiteral("user@host[:port]"));
-    other->setAccessibleName(QStringLiteral("Other SSH server"));
-    other->setVisible(known < 0);
-    layout->addWidget(choice);
-    layout->addWidget(other);
-    if (known < 0) {
-        auto *addHop = new QPushButton(QStringLiteral("+ Jump Host"), box);
-        addHop->setToolTip(QStringLiteral("Reach this server through another SSH server first"));
-        layout->addWidget(addHop);
-        connect(addHop, &QPushButton::clicked, this, [this] {
-            m_tunnel.via.append(QString());
-            changed(true);
-        });
+    const bool own = ownServer();
+    const TunnelServerInfo info = m_describer(m_tunnel.server, m_tunnel.via);
+    QString user, host;
+    quint16 port = 0;
+    QString address = m_tunnel.server;
+    if (!own) {
+        address = !info.valid ? QString()
+                  : info.user.isEmpty() ? info.host
+                                        : QStringLiteral("%1@%2").arg(info.user, info.host);
+        port = info.port;
+    } else if (JumpHost::parseAddress(address, &user, &host, &port) && port > 0) {
+        address = (user.isEmpty() ? QString() : user + QLatin1Char('@')) + host;
     }
-    connect(choice, &QComboBox::activated, this, [this, choice, other](int index) {
-        if (NewEntry::isNew(choice, index))
-            return;
-        const QString value = choice->currentData().toString();
-        m_tunnel.server = value.isEmpty() ? other->text().trimmed() : value;
-        if (!value.isEmpty())
-            m_tunnel.via.clear();
-        changed(true);
-    });
-    connect(other, &QLineEdit::textEdited, this, [this](const QString &text) {
-        m_tunnel.server = text.trimmed();
-        changed(false);
-    });
-    return box;
+    if (m_address->text().trimmed() != address)
+        m_address->setText(address);
+    if (!m_address->hasFocus())
+        m_address->setCursorPosition(0);
+    m_address->setProperty("before", address);
+    m_sshPort->setValue(port > 0 ? port : 22);
+    const auto logOn = own ? m_tunnel.logOn
+                       : info.identityFile.isEmpty() ? SavedTunnel::LogOn::Automatic
+                                                     : SavedTunnel::LogOn::Key;
+    m_logOn->setCurrentIndex(int(logOn));
+    m_logOnFields->setCurrentIndex(int(logOn));
+    const QString key = own ? m_tunnel.identityFile : info.identityFile;
+    if (m_key->text().trimmed() != key)
+        m_key->setText(key);
+    for (QWidget *field : std::initializer_list<QWidget *>{m_address, m_sshPort, m_logOn, m_key, m_browse, m_password})
+        field->setEnabled(own);
+    const QString jumps = (own ? m_tunnel.via : info.jumps).join(QStringLiteral(", "));
+    if (!m_jumps->hasFocus())
+        m_jumps->setText(jumps);
+    m_jumps->setEnabled(own);
+    m_jumps->setToolTip(own ? QStringLiteral("SSH servers to pass through first") : QStringLiteral("The session's own"));
+    m_reuseTab->setEnabled(!own);
+    m_reuseTab->setChecked(!own && m_tunnel.reuseTab);
 }
 
-void TunnelEditor::buildDiagram()
+void TunnelEditor::setPasswordState(PasswordState state)
 {
-    // The old cards go later: the change may come from a widget on one of
-    // them (the server choice, + Jump Host), still inside its own signal.
-    while (auto *item = m_diagramLayout->takeAt(0)) {
-        if (auto *widget = item->widget()) {
-            widget->hide();
-            widget->deleteLater();
-        }
-        delete item;
-    }
-    m_cards.clear();
-    m_links.clear();
-    m_hopCards.clear();
-    const auto type = forward().type;
-    const bool here = listensHere(type);
-    const TunnelServerInfo server = m_describer(m_tunnel.server, m_tunnel.via);
-    const auto addLink = [this](const QString &above, const QString &below, bool encrypted, bool leftward) {
-        auto *link = new TunnelLink(above, below, encrypted, leftward, m_diagram);
-        m_diagramLayout->addWidget(link, 1);
-        m_links << link;
-        return link;
-    };
+    m_password->setPlaceholderText(state == PasswordState::Saved  ? QStringLiteral("Saved")
+                                   : state == PasswordState::Kept ? QStringLiteral("Kept until OpsRemote closes")
+                                                                  : QStringLiteral("Asked at the first start"));
+    m_forget->setVisible(state != PasswordState::None);
+    if (state == PasswordState::Saved && !m_password->hasFocus())
+        m_password->clear();
+}
 
-    // This computer's end.
-    TunnelCard *first = nullptr;
-    if (here) {
-        first = new TunnelCard(QStringLiteral("computer"), QStringLiteral("This computer"), false, m_diagram);
-        auto *what = new QLabel(type == PortForward::Type::Dynamic   ? QStringLiteral("SOCKS proxy for your programs on")
-                                : type == PortForward::Type::HttpProxy ? QStringLiteral("HTTP proxy for your programs on")
-                                                                       : QStringLiteral("Your programs connect to"),
-                                first);
-        what->setForegroundRole(QPalette::PlaceholderText);
-        first->body()->addWidget(what);
-        first->addFields(listenFields(false));
-    } else if (type == PortForward::Type::Remote) {
-        first = new TunnelCard(QStringLiteral("computer"), QStringLiteral("Service here"), false, m_diagram);
-        auto *what = new QLabel(QStringLiteral("Connections are handed to"), first);
-        what->setForegroundRole(QPalette::PlaceholderText);
-        first->body()->addWidget(what);
-        auto *row = new QHBoxLayout;
-        auto *host = new QLineEdit(forward().targetHost, first);
-        host->setPlaceholderText(QStringLiteral("localhost"));
-        host->setAccessibleName(QStringLiteral("Host here"));
-        auto *port = portBox(forward().targetPort, first);
-        row->addWidget(host, 1);
-        row->addWidget(new QLabel(QStringLiteral(":"), first));
-        row->addWidget(port);
-        first->body()->addLayout(row);
-        connect(host, &QLineEdit::textEdited, this, [this](const QString &text) {
-            forward().targetHost = text.trimmed();
-            changed(false);
-        });
-        connect(port, &QSpinBox::valueChanged, this, [this](int value) {
-            if (!m_updating) {
-                forward().targetPort = quint16(value);
-                changed(false);
-            }
-        });
-    } else {
-        first = new TunnelCard(QStringLiteral("network-workgroup"), QStringLiteral("This computer's networks"),
-                               true, m_diagram);
-        auto *what = new QLabel(QStringLiteral("Any address the programs ask for, as this computer sees it"), first);
-        what->setWordWrap(true);
-        first->body()->addWidget(what);
-    }
-    m_diagramLayout->addWidget(first);
-    m_cards << first;
-
-    // The jump hosts, then the server.
-    const QStringList hops = server.fromSession ? server.jumps : m_tunnel.via;
-    for (int index = 0; index < hops.size(); ++index) {
-        addLink(QStringLiteral("SSH, encrypted"), QString(), true, !here);
-        auto *hop = new TunnelCard(QStringLiteral("security-high"),
-                                   server.fromSession ? QStringLiteral("Jump host (the session's)")
-                                                      : QStringLiteral("Jump host"),
-                                   true, m_diagram);
-        if (server.fromSession) {
-            hop->body()->addWidget(new QLabel(hops[index], hop));
-        } else {
-            auto *row = new QHBoxLayout;
-            auto *edit = new QLineEdit(hops[index], hop);
-            edit->setPlaceholderText(QStringLiteral("user@host[:port]"));
-            edit->setAccessibleName(QStringLiteral("Jump host"));
-            auto *remove = new QToolButton(hop);
-            remove->setText(QStringLiteral("×"));
-            remove->setToolTip(QStringLiteral("Remove this jump host"));
-            remove->setAccessibleName(QStringLiteral("Remove jump host"));
-            row->addWidget(edit, 1);
-            row->addWidget(remove);
-            hop->body()->addLayout(row);
-            connect(edit, &QLineEdit::textEdited, this, [this, index](const QString &text) {
-                if (index < m_tunnel.via.size()) {
-                    m_tunnel.via[index] = text.trimmed();
-                    changed(false);
-                }
-            });
-            connect(remove, &QToolButton::clicked, this, [this, index] {
-                if (index < m_tunnel.via.size()) {
-                    m_tunnel.via.removeAt(index);
-                    changed(true);
-                }
-            });
-        }
-        m_diagramLayout->addWidget(hop);
-        m_hopCards << hop;
-    }
-    addLink(QStringLiteral("SSH, encrypted"), QString(), true, !here);
-    auto *serverCard = new TunnelCard(QStringLiteral("network-server"), QStringLiteral("SSH server"), false, m_diagram);
-    serverCard->body()->addWidget(serverFields());
-    if (!here) {
-        auto *what = new QLabel(type == PortForward::Type::ReverseDynamic ? QStringLiteral("SOCKS proxy there on")
-                                                                          : QStringLiteral("Opens a port there"),
-                                serverCard);
-        what->setForegroundRole(QPalette::PlaceholderText);
-        serverCard->body()->addWidget(what);
-        serverCard->addFields(listenFields(true));
-    }
-    m_scan = new QPushButton(QStringLiteral("Scan Its Ports…"), serverCard);
-    m_scan->setVisible(false);
-    serverCard->body()->addWidget(m_scan);
-    connect(m_scan, &QPushButton::clicked, this, [this] {
-        const auto info = m_describer(m_tunnel.server, m_tunnel.via);
-        if (info.valid)
-            emit scanRequested(info.host);
-    });
-    m_diagramLayout->addWidget(serverCard);
-    m_cards << serverCard;
-
-    // The far end.
-    TunnelCard *last = nullptr;
-    switch (type) {
-    case PortForward::Type::Local: {
-        addLink(QStringLiteral("plain TCP"), QStringLiteral("inside its network"), false, false);
-        last = new TunnelCard(QStringLiteral("network-server"), QStringLiteral("Destination"), false, m_diagram);
-        auto *row = new QHBoxLayout;
-        auto *host = new QLineEdit(forward().targetHost, last);
-        host->setPlaceholderText(QStringLiteral("as the server sees it"));
-        host->setAccessibleName(QStringLiteral("Destination host"));
-        auto *port = portBox(forward().targetPort, last);
-        row->addWidget(host, 1);
-        row->addWidget(new QLabel(QStringLiteral(":"), last));
-        row->addWidget(port);
-        last->body()->addLayout(row);
-        connect(host, &QLineEdit::textEdited, this, [this](const QString &text) {
-            forward().targetHost = text.trimmed();
-            changed(false);
-        });
-        connect(port, &QSpinBox::valueChanged, this, [this](int value) {
-            if (!m_updating) {
-                forward().targetPort = quint16(value);
-                changed(false);
-            }
-        });
+// The two outer boxes and the lines, by the kind of the forward shown.
+void TunnelEditor::showRoute()
+{
+    const auto &shown = forward();
+    const bool here = listensHere(shown.type);
+    TunnelEndCard *listening = here ? m_here : m_there;
+    TunnelEndCard *reached = here ? m_there : m_here;
+    listening->showListening(shown, !here);
+    if (shown.hasTarget())
+        reached->showTarget(shown);
+    else
+        reached->showAnything();
+    switch (shown.type) {
+    case PortForward::Type::Local:
+        m_there->setHead(QStringLiteral("network-server"), QStringLiteral("Destination"));
         break;
-    }
-    case PortForward::Type::Socket: {
-        addLink(QStringLiteral("Unix socket"), QStringLiteral("on the server"), false, false);
-        last = new TunnelCard(QStringLiteral("network-server"), QStringLiteral("Socket on the server"), false, m_diagram);
-        auto *path = new QLineEdit(forward().targetHost, last);
-        path->setPlaceholderText(QStringLiteral("/var/run/docker.sock"));
-        path->setAccessibleName(QStringLiteral("Socket path"));
-        last->body()->addWidget(path);
-        connect(path, &QLineEdit::textEdited, this, [this](const QString &text) {
-            forward().targetHost = text.trimmed();
-            changed(false);
-        });
+    case PortForward::Type::Socket:
+        m_there->setHead(QStringLiteral("network-server"), QStringLiteral("Socket on the server"));
         break;
-    }
     case PortForward::Type::Dynamic:
     case PortForward::Type::HttpProxy:
-        addLink(QStringLiteral("to any address"), QStringLiteral("the program asks for"), false, false);
-        last = new TunnelCard(QStringLiteral("network-workgroup"), QStringLiteral("The server's networks"), true, m_diagram);
-    {
-        auto *any = new QLabel(QStringLiteral("Any host and port, as the server sees it"), last);
-        any->setWordWrap(true); // the macOS font needs more room than the card has
-        last->body()->addWidget(any);
+        m_there->setHead(QStringLiteral("network-workgroup"), QStringLiteral("The server's networks"));
         break;
-    }
     case PortForward::Type::Remote:
+        m_here->setHead(QStringLiteral("computer"), QStringLiteral("Service here"));
+        break;
     case PortForward::Type::ReverseDynamic:
-        addLink(QStringLiteral("programs there"), QStringLiteral("connect"), false, true);
-        last = new TunnelCard(QStringLiteral("system-users"), QStringLiteral("Programs on the server"), true, m_diagram);
-        last->body()->addWidget(new QLabel(type == PortForward::Type::ReverseDynamic
-                                               ? QStringLiteral("Use the SOCKS proxy there")
-                                               : QStringLiteral("Open the port there"),
-                                           last));
+        m_here->setHead(QStringLiteral("network-workgroup"), QStringLiteral("This computer's networks"));
         break;
     }
-    m_diagramLayout->addWidget(last);
-    m_cards << last;
-    // Results of an earlier "Run checks" stay until the next.
-    for (int card = 0; card < 3; ++card) {
-        if (!m_checked[card].isEmpty())
-            m_cards[card]->setStatus(m_checkLevel[card], m_checked[card]);
+    m_there->setWarning(QString());
+    m_here->setWarning(shown.type == PortForward::Type::ReverseDynamic
+                           ? QStringLiteral("Needs OpenSSH 7.6 or later on the server")
+                           : QString());
+    if (here) {
+        m_here->setHead(QStringLiteral("computer"), QStringLiteral("This computer"));
+        m_beyond->setTexts(shown.type == PortForward::Type::Socket ? QStringLiteral("Unix")
+                           : shown.hasTarget()                     ? QStringLiteral("plain TCP")
+                                                                   : QStringLiteral("any"),
+                           shown.type == PortForward::Type::Socket ? QStringLiteral("socket")
+                           : shown.hasTarget()                     ? QStringLiteral("its network")
+                                                                   : QStringLiteral("address"),
+                           false);
+    } else {
+        m_there->setHead(QStringLiteral("system-users"), QStringLiteral("Programs on the server"));
+        m_beyond->setTexts(QStringLiteral("programs"), QStringLiteral("there"), true);
     }
 }
 
@@ -848,175 +1345,280 @@ void TunnelEditor::updateTexts()
 {
     if (m_tunnel.forwards.isEmpty())
         return;
-    const auto &shown = m_tunnel.forwards[m_forward];
+    const auto &shown = forward();
     if (auto *item = m_forwardList->item(m_forward)) {
         item->setText(forwardLabel(shown));
-        item->setToolTip(item->text());
     }
     const TunnelServerInfo server = m_describer(m_tunnel.server, m_tunnel.via);
-    const QString serverName = server.valid ? server.host : QStringLiteral("the SSH server");
-    const QStringList hops = server.fromSession ? server.jumps : m_tunnel.via;
-    QString through;
-    if (!hops.isEmpty()) {
-        QStringList names;
-        for (const auto &hop : hops)
-            names << hop.section(QLatin1Char('@'), -1).section(QLatin1Char(':'), 0, 0);
-        through = QStringLiteral(", through %1").arg(names.join(QStringLiteral(" and ")));
-    }
-    const QString mine = QStringLiteral("<b>%1</b>").arg(listenAddress(shown).toHtmlEscaped());
-    QString text;
-    switch (shown.type) {
-    case PortForward::Type::Local:
-        text = QStringLiteral("Programs on this computer open %1 and reach <b>%2:%3</b> as <b>%4</b> sees it%5, "
-                              "encrypted as far as %4.")
-                   .arg(mine, shown.targetHost.toHtmlEscaped()).arg(shown.targetPort)
-                   .arg(serverName.toHtmlEscaped(), through.toHtmlEscaped());
-        break;
-    case PortForward::Type::Socket:
-        text = QStringLiteral("Programs on this computer open %1 and reach the socket <b>%2</b> on <b>%3</b>%4.")
-                   .arg(mine, shown.targetHost.toHtmlEscaped(), serverName.toHtmlEscaped(), through.toHtmlEscaped());
-        break;
-    case PortForward::Type::Dynamic:
-        text = QStringLiteral("Set your programs' SOCKS5 proxy to %1: their connections leave from <b>%2</b>%3, "
-                              "encrypted as far as there.")
-                   .arg(mine, serverName.toHtmlEscaped(), through.toHtmlEscaped());
-        break;
-    case PortForward::Type::HttpProxy:
-        text = QStringLiteral("Set your programs' HTTP proxy to %1 (also for HTTPS): their connections leave from "
-                              "<b>%2</b>%3.")
-                   .arg(mine, serverName.toHtmlEscaped(), through.toHtmlEscaped());
-        break;
-    case PortForward::Type::Remote:
-        text = QStringLiteral("Programs on <b>%1</b> open <b>%2:%3</b> there and reach <b>%4:%5</b> on this computer%6.")
-                   .arg(serverName.toHtmlEscaped(),
-                        shown.allowLan ? QStringLiteral("its address") : QStringLiteral("localhost"))
-                   .arg(shown.listenPort).arg(shown.targetHost.toHtmlEscaped()).arg(shown.targetPort)
-                   .arg(through.toHtmlEscaped());
-        break;
-    case PortForward::Type::ReverseDynamic:
-        text = QStringLiteral("Programs on <b>%1</b> set their SOCKS5 proxy to <b>%2:%3</b> there: their connections "
-                              "leave from this computer%4. Needs OpenSSH 7.6 or later there.")
-                   .arg(serverName.toHtmlEscaped(),
-                        shown.allowLan ? QStringLiteral("its address") : QStringLiteral("localhost"))
-                   .arg(shown.listenPort).arg(through.toHtmlEscaped());
-        break;
-    }
-    m_summary->setText(text);
-    // Sharing: the addresses other computers use.
-    const QStringList addresses = ownAddresses();
-    m_share->setVisible(shown.allowLan && listensHere(shown.type) && !addresses.isEmpty());
-    if (m_share->isVisible()) {
-        QStringList targets;
-        for (const auto &address : addresses)
-            targets << QStringLiteral("%1:%2").arg(address).arg(shown.listenPort);
-        m_share->setText(QStringLiteral("Other computers on your network use: %1").arg(targets.join(QStringLiteral(", "))));
-    }
+    const auto hops = server.jumps.size();
+    m_toServer->setTexts(hops ? QStringLiteral("SSH, over") : QStringLiteral("SSH,"),
+                         !hops       ? QStringLiteral("encrypted")
+                         : hops == 1 ? QStringLiteral("1 jump")
+                                     : QStringLiteral("%1 jumps").arg(hops),
+                         !listensHere(shown.type));
+    m_toServer->setToolTip(server.jumps.join(QStringLiteral(" → ")));
+    showInfo();
+    updateSummary(server);
     m_command->setText(tunnelCommand(m_tunnel, server));
     m_command->setCursorPosition(0);
     // Open: a web page through a local forward.
-    const bool web = shown.type == PortForward::Type::Local;
     const bool secure = shown.targetPort == 443 || shown.targetPort == 8443;
     const QString url = QStringLiteral("%1://localhost:%2").arg(secure ? QStringLiteral("https") : QStringLiteral("http"))
                             .arg(shown.listenPort);
-    m_open->setVisible(web);
-    m_open->setText(QStringLiteral("Open %1").arg(url));
+    m_open->setVisible(shown.type == PortForward::Type::Local);
+    m_open->setToolTip(QStringLiteral("Open %1 (while the tunnel runs)").arg(url));
     m_open->setProperty("url", url);
+    showWholeOnHover();
+}
+
+// The texts behind the info icons, for what is chosen now.
+void TunnelEditor::showInfo()
+{
+    const auto &shown = forward();
+    const auto about = [](const QString &title, const QString &text) {
+        return QStringLiteral("<b>%1</b><br>%2").arg(title.toHtmlEscaped(), text);
+    };
+    for (const auto &[type, what] : kinds())
+        if (type == shown.type)
+            m_kindInfo->setInfo(about(PortForward::typeName(type),
+                                      what.toHtmlEscaped() + QStringLiteral(".<br><br>The kind of the selected forward; one "
+                                                                            "tunnel can have forwards of different kinds.")));
+    // Where programs connect.
+    QString listening;
+    switch (shown.type) {
+    case PortForward::Type::Dynamic:
+        listening = QStringLiteral("Your programs use this address as their SOCKS proxy.");
+        break;
+    case PortForward::Type::HttpProxy:
+        listening = QStringLiteral("Your programs use this address as their HTTP proxy, also for HTTPS.");
+        break;
+    case PortForward::Type::Remote:
+        listening = QStringLiteral("Programs on the server connect here.");
+        break;
+    case PortForward::Type::ReverseDynamic:
+        listening = QStringLiteral("Programs on the server use this address as their SOCKS proxy.");
+        break;
+    default:
+        listening = QStringLiteral("Your programs connect here.");
+    }
+    if (shown.listensOnServer()) {
+        listening += shown.allowLan
+            ? QStringLiteral("<br><br>Open to the server's whole network: the server must allow it (GatewayPorts).")
+            : QStringLiteral("<br><br>Only programs on the server itself reach it.");
+    } else if (shown.allowLan) {
+        QStringList all;
+        for (const auto &address : ownAddresses())
+            all << QStringLiteral("%1:%2").arg(address).arg(shown.listenPort);
+        listening += QStringLiteral("<br><br>Other computers on your network use: %1").arg(all.join(QStringLiteral(", ")));
+    } else {
+        listening += QStringLiteral("<br><br>Only programs on this computer reach it.");
+    }
+    QString reached;
+    switch (shown.type) {
+    case PortForward::Type::Local:
+        reached = QStringLiteral("The host as the server sees it: <b>localhost</b> is the server itself.");
+        break;
+    case PortForward::Type::Socket:
+        reached = QStringLiteral("A file on the server that programs connect to, such as Docker's.");
+        break;
+    case PortForward::Type::Remote:
+        reached = QStringLiteral("Connections are handed to this service, as this computer sees it.");
+        break;
+    case PortForward::Type::ReverseDynamic:
+        reached = QStringLiteral("Whatever address the programs ask for, as this computer sees it.");
+        break;
+    default:
+        reached = QStringLiteral("Whatever address the programs ask for, as the server sees it.");
+    }
+    const bool here = listensHere(shown.type);
+    (here ? m_here : m_there)
+        ->setInfo(about(here ? QStringLiteral("This computer") : QStringLiteral("Programs on the server"), listening));
+    (here ? m_there : m_here)->setInfo(about(QStringLiteral("What it reaches"), reached));
+
+    QString server = ownServer()
+        ? QStringLiteral("The server the tunnel goes through: another server, or one of your saved sessions.")
+        : QStringLiteral("A saved session: its address, jump hosts and log-on are used, and changed there.");
+    if (ownServer()) {
+        server += QStringLiteral("<br><br>");
+        switch (m_tunnel.logOn) {
+        case SavedTunnel::LogOn::Automatic:
+            server += QStringLiteral("<b>Automatic:</b> your usual SSH keys, then asks for the password.");
+            break;
+        case SavedTunnel::LogOn::Key:
+            server += QStringLiteral("<b>SSH key:</b> this private key first. Its passphrase, if it has one, is asked "
+                                     "at the first start and can then be saved.");
+            break;
+        case SavedTunnel::LogOn::Password:
+            server += QStringLiteral("<b>Password:</b> only a password, no keys. Left empty, it is asked at the first "
+                                     "start. Once it worked, it can be saved.");
+            break;
+        }
+    }
+    m_serverCard->setInfo(about(QStringLiteral("SSH server"), server));
+}
+
+// What the forward does, in one line. A long one first leaves out the jump
+// hosts, then shortens the names; whole on hover.
+void TunnelEditor::updateSummary(const TunnelServerInfo &server)
+{
+    const auto &shown = forward();
+    const auto sentence = [&](bool withHops, int longest) {
+        const auto name = [longest](const QString &text) {
+            const QString shortened = text.size() <= longest
+                ? text
+                : text.left(longest / 2) + QStringLiteral("…") + text.right(longest - longest / 2 - 1);
+            return QStringLiteral("<b>%1</b>").arg(shortened.toHtmlEscaped());
+        };
+        const QString there = server.valid ? name(server.host) : QStringLiteral("the SSH server");
+        QString through;
+        if (withHops && !server.jumps.isEmpty()) {
+            QStringList names;
+            for (const auto &hop : server.jumps)
+                names << hop.section(QLatin1Char('@'), -1).section(QLatin1Char(':'), 0, 0).toHtmlEscaped();
+            through = QStringLiteral(", through %1").arg(names.join(QStringLiteral(" and ")));
+        }
+        const QString port = QString::number(shown.listenPort);
+        const QString opened = name((shown.listensOnServer()
+                                         ? (shown.allowLan ? QStringLiteral("its address:") : QStringLiteral("localhost:"))
+                                         : listenAddress(shown).section(QLatin1Char(':'), 0, 0) + QLatin1Char(':'))
+                                    + port);
+        const QString target = name(shown.targetHost + QLatin1Char(':') + QString::number(shown.targetPort));
+        switch (shown.type) {
+        case PortForward::Type::Local:
+            return QStringLiteral("Programs on this computer open %1 and reach %2 as %3 sees it%4.")
+                .arg(opened, target, there, through);
+        case PortForward::Type::Socket:
+            return QStringLiteral("Programs on this computer open %1 and reach the socket %2 on %3%4.")
+                .arg(opened, name(shown.targetHost), there, through);
+        case PortForward::Type::Dynamic:
+            return QStringLiteral("Set your programs' SOCKS5 proxy to %1: their connections leave from %2%3.")
+                .arg(opened, there, through);
+        case PortForward::Type::HttpProxy:
+            return QStringLiteral("Set your programs' HTTP proxy to %1 (also for HTTPS): their connections leave from %2%3.")
+                .arg(opened, there, through);
+        case PortForward::Type::Remote:
+            return QStringLiteral("Programs on %1 open %2 there and reach %3 on this computer%4.")
+                .arg(there, opened, target, through);
+        case PortForward::Type::ReverseDynamic:
+            break;
+        }
+        return QStringLiteral("Programs on %1 set their SOCKS5 proxy to %2 there: they leave from this computer%3.")
+            .arg(there, opened, through);
+    };
+    const auto fits = [this](const QString &text) {
+        QTextDocument document;
+        document.setDefaultFont(m_summary->font());
+        document.setDocumentMargin(0);
+        document.setHtml(text);
+        return document.idealWidth() + 4 <= m_summary->width();
+    };
+    const QString whole = sentence(true, 100000);
+    QString text = whole;
+    if (!fits(text))
+        text = sentence(false, 100000);
+    for (int longest = 40; !fits(text) && longest >= 12; longest -= 4)
+        text = sentence(false, longest);
+    m_summary->setText(text);
+    m_summary->setToolTip(text == whole ? QString() : whole);
+}
+
+// A text longer than its field is shown whole on hover.
+void TunnelEditor::showWholeOnHover()
+{
+    for (auto *field : {m_name, m_address, m_key, m_here->address, m_there->address, m_command}) {
+        const bool cut = field->fontMetrics().horizontalAdvance(field->text()) > field->width() - 14;
+        field->setToolTip(cut ? field->text() : QString());
+    }
+    const int room = m_forwardList->viewport()->width() - 8;
+    for (int row = 0; row < m_forwardList->count(); ++row) {
+        auto *item = m_forwardList->item(row);
+        item->setToolTip(m_forwardList->fontMetrics().horizontalAdvance(item->text()) > room ? item->text() : QString());
+    }
 }
 
 void TunnelEditor::setRunner(const TunnelRunner *runner)
 {
     m_runner = runner;
     const auto state = runner ? runner->state() : TunnelRunner::State::Stopped;
-    const bool active = state != TunnelRunner::State::Stopped && state != TunnelRunner::State::Failed;
-    m_startStop->setText(active ? QStringLiteral("■ Stop") : QStringLiteral("▶ Start"));
     m_open->setEnabled(state == TunnelRunner::State::Running);
-    if (!active)
-        m_restartNote->setVisible(false);
-    if (m_cards.size() < 3 || m_tunnel.forwards.isEmpty())
+    if (state == TunnelRunner::State::Stopped || state == TunnelRunner::State::Failed)
+        emit restartNeeded(false);
+    if (m_tunnel.forwards.isEmpty())
         return;
-    const auto &shown = m_tunnel.forwards[m_forward];
-    const bool here = listensHere(shown.type);
-    // The server's state; the hops share it.
-    TunnelCard::Level serverLevel = TunnelCard::Level::None;
-    QString serverText;
+    TunnelCard::Level level = TunnelCard::Level::None;
+    QString text, more;
     switch (state) {
-    case TunnelRunner::State::Stopped:
+    case TunnelRunner::State::Stopped: {
+        QString user, host;
+        quint16 port = 0;
+        if (ownServer() && !m_tunnel.server.isEmpty()
+            && !JumpHost::parseAddress(m_tunnel.server, &user, &host, &port)) {
+            level = TunnelCard::Level::Problem;
+            text = QStringLiteral("Not an address");
+            more = QStringLiteral("Write it as user@host");
+        } else {
+            level = m_checks[Server].level;
+            text = m_checks[Server].text;
+            more = m_checks[Server].more;
+        }
         break;
+    }
     case TunnelRunner::State::Waking:
-        serverLevel = TunnelCard::Level::Working;
-        serverText = runner->message();
+        level = TunnelCard::Level::Working;
+        text = QStringLiteral("Waiting");
+        more = runner->message();
         break;
     case TunnelRunner::State::Connecting:
-        serverLevel = TunnelCard::Level::Working;
-        serverText = QStringLiteral("Connecting…");
+        level = TunnelCard::Level::Working;
+        text = QStringLiteral("Connecting");
+        more = runner->message();
         break;
     case TunnelRunner::State::Retrying:
-        serverLevel = TunnelCard::Level::Problem;
-        serverText = QStringLiteral("%1 Trying again in %2 s.").arg(runner->message()).arg(runner->secondsToRetry());
+        level = TunnelCard::Level::Problem;
+        text = QStringLiteral("Trying again in %1 s").arg(runner->secondsToRetry());
+        more = runner->message();
         break;
     case TunnelRunner::State::Failed:
-        serverLevel = TunnelCard::Level::Problem;
-        serverText = runner->message();
+        level = TunnelCard::Level::Problem;
+        text = QStringLiteral("Failed");
+        more = runner->message();
         break;
     case TunnelRunner::State::Running:
-        serverLevel = TunnelCard::Level::Ok;
-        serverText = runner->usesTab() ? QStringLiteral("Connected (an open tab's connection)")
-                                       : QStringLiteral("Connected");
+        level = TunnelCard::Level::Ok;
+        text = QStringLiteral("Connected");
+        more = runner->usesTab() ? QStringLiteral("over an open tab's connection") : runner->message();
         break;
     }
-    const auto forwardStates = runner ? runner->forwards() : QList<TunnelRunner::ForwardState>();
-    const auto forwardState = m_forward < forwardStates.size() ? forwardStates[m_forward] : TunnelRunner::ForwardState();
-    // Stopped, a check's result stays shown.
-    if (state != TunnelRunner::State::Stopped || m_checked[Server].isEmpty())
-        m_cards[Server]->setStatus(serverLevel, serverText);
-    for (auto *hop : std::as_const(m_hopCards))
-        hop->setStatus(serverLevel == TunnelCard::Level::Ok ? TunnelCard::Level::Ok : TunnelCard::Level::None,
-                       serverLevel == TunnelCard::Level::Ok ? QStringLiteral("Passed through") : QString());
-    // Where it listens: here, or on the server.
-    TunnelCard *listener = here ? m_cards[Here] : m_cards[Server];
-    if (state == TunnelRunner::State::Running) {
-        const QString detail = forwardState.listening
-            ? QStringLiteral("Listening · %1 connection%2").arg(forwardState.connections)
-                  .arg(forwardState.connections == 1 ? QString() : QStringLiteral("s"))
-            : forwardState.message;
-        if (here)
-            listener->setStatus(forwardState.listening ? TunnelCard::Level::Ok : TunnelCard::Level::Problem, detail);
-        else if (!forwardState.listening)
-            listener->setStatus(TunnelCard::Level::Problem, forwardState.message);
-    } else if (here && m_checked[Here].isEmpty()) {
-        m_cards[Here]->setStatus(TunnelCard::Level::None, QString());
+    m_serverCard->setStatus(level, text, more);
+    m_toServer->setLevel(level);
+
+    // The two ends: the last check, or while running the port that listens.
+    TunnelCard *const ends[] = {m_here, nullptr, m_there};
+    const int listener = listensHere(forward().type) ? Here : Target;
+    const auto states = runner ? runner->forwards() : QList<TunnelRunner::ForwardState>();
+    for (const int end : {int(Here), int(Target)}) {
+        if (end == listener && state == TunnelRunner::State::Running) {
+            const auto mine = states.value(m_forward);
+            if (mine.listening)
+                ends[end]->setStatus(TunnelCard::Level::Ok, QStringLiteral("Listening"),
+                                     QStringLiteral("%1 connection%2 · %3 ↓ %4 ↑")
+                                         .arg(mine.connections)
+                                         .arg(mine.connections == 1 ? QString() : QStringLiteral("s"))
+                                         .arg(tunnelAmount(mine.received), tunnelAmount(mine.sent)));
+            else
+                ends[end]->setStatus(TunnelCard::Level::Problem, QStringLiteral("Not listening"), mine.message);
+        } else {
+            ends[end]->setStatus(m_checks[end].level, m_checks[end].text, m_checks[end].more);
+        }
     }
-    // A refused or unreachable server: offer to look at its ports.
-    const QString message = runner ? runner->message() : QString();
-    m_scan->setVisible(state == TunnelRunner::State::Failed || state == TunnelRunner::State::Retrying
-                       ? message.contains(QStringLiteral("refused"), Qt::CaseInsensitive)
-                             || message.contains(QStringLiteral("timed out"), Qt::CaseInsensitive)
-                             || message.contains(QStringLiteral("connect"), Qt::CaseInsensitive)
-                       : false);
-    const TunnelCard::Level linkLevel = state == TunnelRunner::State::Running ? TunnelCard::Level::Ok
-                                        : serverLevel == TunnelCard::Level::Problem ? TunnelCard::Level::Problem
-                                        : serverLevel;
-    for (int index = 0; index < m_links.size(); ++index) {
-        // The last link (to the destination or the server's programs) is
-        // known only from a check.
-        if (index == m_links.size() - 1)
-            m_links[index]->setLevel(m_checkLevel[Target] != TunnelCard::Level::None && !m_checked[Target].isEmpty()
-                                         ? m_checkLevel[Target]
-                                         : TunnelCard::Level::None);
-        else
-            m_links[index]->setLevel(linkLevel);
-    }
+    // Beyond the server: known only from a check.
+    m_beyond->setLevel(m_checks[Target].level);
 }
 
-void TunnelEditor::setCheck(int card, TunnelCard::Level level, const QString &text)
+void TunnelEditor::setCheck(int card, TunnelCard::Level level, const QString &text, const QString &more)
 {
-    if (card < 0 || card > 2)
+    if (card < Here || card > Target)
         return;
-    m_checked[card] = text;
-    m_checkLevel[card] = level;
-    if (card < m_cards.size())
-        m_cards[card]->setStatus(level, text);
+    m_checks[card] = {level, text, more};
     setRunner(m_runner);
-    if (card < m_cards.size() && !text.isEmpty())
-        m_cards[card]->setStatus(level, text);
 }

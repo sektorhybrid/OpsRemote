@@ -24,10 +24,8 @@ SessionEndedPanel::SessionEndedPanel(Style style, QWidget *parent)
                                        " border-bottom: 1px solid palette(mid); }"));
 
     m_title = new QLabel(this);
-    m_title->setTextFormat(Qt::PlainText);
     applyTitleFont();
     m_detail = new QLabel(this);
-    m_detail->setTextFormat(Qt::PlainText);
     m_detail->setWordWrap(true);
 
     m_reconnect = new QPushButton(QStringLiteral("Reconnect"), this);

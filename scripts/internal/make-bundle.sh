@@ -9,6 +9,8 @@ set -euo pipefail
 PROJECT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
 # shellcheck source=lib/errors.sh
 source "${PROJECT_DIR}/scripts/internal/lib/errors.sh"
+# shellcheck source=lib/jobs.sh
+source "${PROJECT_DIR}/scripts/internal/lib/jobs.sh"
 BUILD_DIR="${BUILD_DIR:-${PROJECT_DIR}/build/linux-host}"
 DIST_DIR="${DIST_DIR:-${PROJECT_DIR}/build/stage}"
 BUNDLE_NAME="OpsRemote-linux-$(uname -m)"
@@ -121,7 +123,8 @@ bundle_dependencies() {
 
 echo "==> Building Release configuration in ${BUILD_DIR}"
 cmake -S "${PROJECT_DIR}" -B "${BUILD_DIR}" -DCMAKE_BUILD_TYPE=Release -DOPSREMOTE_BUNDLE=ON
-cmake --build "${BUILD_DIR}" --parallel
+jobs="$(build_jobs)"
+cmake --build "${BUILD_DIR}" --parallel "${jobs}"
 
 echo "==> Assembling ${BUNDLE}"
 # Keep the user's state from an earlier build of this bundle: settings/
@@ -180,6 +183,12 @@ plugin_files+=("${BUNDLE}/lib/ossl-modules/legacy.so")
 # g_pointer_bit_unlock_and_set). It talks to the keyring over D-Bus, so this
 # copy works with any system's GNOME Keyring, KWallet or KeePassXC.
 cp -L /usr/lib64/libsecret-1.so.0 "${BUNDLE}/lib/libsecret-1.so.0"
+
+# libOpenGL: a small dispatcher in front of the system's graphics drivers. The
+# standard desktops of Rocky 9 (and Rocky 10 "Server with GUI") lack it.
+# opsremote.sh uses this copy only when the system has none.
+mkdir -p "${BUNDLE}/lib/if-missing"
+cp -L /usr/lib64/libOpenGL.so.0 "${BUNDLE}/lib/if-missing/"
 plugin_files+=("${BUNDLE}/lib/libsecret-1.so.0")
 
 bundle_dependencies "${BUNDLE}/opsremote" "${BUNDLE}/lib/libqtermwidget6.so.2" \
@@ -267,7 +276,7 @@ $1"
 # search path only for this check, standing in for the executable's RPATH.
 loader_problems() {
     # Trace mode, as used by ldd, keeps going after the first missing library.
-    LD_TRACE_LOADED_OBJECTS=1 LD_WARN=yes LD_LIBRARY_PATH="${here}/lib" "${loader}" "$1" 2>&1 \
+    LD_TRACE_LOADED_OBJECTS=1 LD_WARN=yes LD_LIBRARY_PATH="${here}/lib${extra}" "${loader}" "$1" 2>&1 \
         | sed -n -e 's/^[[:space:]]*\([^[:space:]]*\) => not found.*/missing library: \1/p' \
                  -e 's/.*error while loading shared libraries: \([^:]*\): cannot open.*/missing library: \1/p' \
                  -e "s/.*version \`\([^']*\)' not found.*/missing symbol version: \1/p" \
@@ -299,6 +308,12 @@ OpsRemote needs a glibc-based Linux distribution; musl-based ones
 such as Alpine Linux are not supported."
 
     problems="$(loader_problems "${here}/opsremote")"
+    # Our copy stands in for a library this system lacks (see make-bundle.sh).
+    case "${problems}" in
+        *"missing library: libOpenGL.so.0"*)
+            extra=":${here}/lib/if-missing"
+            problems="$(loader_problems "${here}/opsremote")" ;;
+    esac
     [ -z "${problems}" ] || fail "These requirements are not met:
 $(describe_problems "${problems}")
 
@@ -330,7 +345,13 @@ ${details}
 Install the missing libraries with your distribution's package manager."
 }
 
+extra=""
 [ -n "${OPSREMOTE_SKIP_CHECK:-}" ] || check_system
+if [ -n "${extra}" ]; then
+    # The program puts the old value back, for the programs it starts.
+    export OPSREMOTE_LIBRARY_PATH_BEFORE="${LD_LIBRARY_PATH:-}"
+    export LD_LIBRARY_PATH="${LD_LIBRARY_PATH:-}${LD_LIBRARY_PATH:+:}${here}/lib/if-missing"
+fi
 
 # Plugins from a system Qt of a different version must not be mixed in.
 unset QT_PLUGIN_PATH QT_QPA_PLATFORM_PLUGIN_PATH
@@ -385,7 +406,7 @@ glibc_required="$(awk 'match($0, /GLIBC_[0-9.]+/) { print substr($0, RSTART, RLE
     | sort -Vu | tail -n 1)"
 system_libraries="$(find "${BUNDLE}" -type f \( -name '*.so*' -o -name opsremote \) \
     -exec readelf -d {} + | sed -n 's/.*Shared library: \[\(.*\)\]/\1/p' | sort -u \
-    | while read -r name; do if is_system_library "${name}"; then echo "${name}"; fi; done \
+    | while read -r name; do if is_system_library "${name}" && [[ ! -e "${BUNDLE}/lib/if-missing/${name}" ]]; then echo "${name}"; fi; done \
     | tr '\n' ' ')"
 
 cat > "${BUNDLE}/README.txt" <<EOF

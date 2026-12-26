@@ -883,13 +883,15 @@ bool MainWindow::resolveTunnelServer(const QString &server, SshConnectionSetting
                                                 "session. Choose another in the tunnel's settings."));
             return false;
         }
+        // First of all: the key's passphrase and the jump hosts' passwords
+        // are in there too. Without the vault, keys and the log-on prompt
+        // still work.
+        if (m_vault.needsUnlock(id))
+            ensureVaultUnlocked();
         *settings = sshSettingsFor(session->host, session->port, session->username, sessionSshOptions(*session));
         if (!resolveJumpHosts(*session, &settings->jumps))
             return false;
         applyProxy(*session, settings, settings->jumps);
-        // Without the vault, keys and the log-on prompt still work.
-        if (m_vault.needsUnlock(id))
-            ensureVaultUnlocked();
         settings->password = m_vault.passwordForSession(id);
         return true;
     }
@@ -912,8 +914,29 @@ bool MainWindow::resolveTunnelServer(const QString &server, SshConnectionSetting
 // user@host server) the tunnel's, each a session or user@host[:port].
 bool MainWindow::resolveTunnel(const SavedTunnel &tunnel, SshConnectionSettings *settings)
 {
+    const bool own = !tunnel.server.startsWith(JumpHost::SessionPrefix);
+    const QString passwordKey = tunnelPasswordKey(tunnel.server);
+    // Only when something of this tunnel is in there.
+    if (own && tunnel.savedSecret && m_vault.needsUnlock(passwordKey))
+        ensureVaultUnlocked();
     if (!resolveTunnelServer(tunnel.server, settings))
         return false;
+    if (own) {
+        // The tunnel's own way to log on.
+        if (tunnel.logOn == SavedTunnel::LogOn::Key) {
+            SshOptions options;
+            options.identityFile = tunnel.identityFile;
+            const auto proxy = settings->proxy;
+            *settings = sshSettingsFor(settings->host, settings->port, settings->username, options);
+            settings->proxy = proxy;
+        } else if (tunnel.logOn == SavedTunnel::LogOn::Password) {
+            settings->identityFile.clear();
+            settings->keyPassphrase.clear();
+            settings->tryPublicKeys = false;
+            settings->kerberos = false;
+        }
+        settings->password = m_vault.passwordForSession(passwordKey);
+    }
     if (tunnel.server.startsWith(JumpHost::SessionPrefix) || tunnel.via.isEmpty())
         return true;
     settings->jumps.clear();
@@ -979,6 +1002,7 @@ TunnelServerInfo MainWindow::describeTunnelServer(const QString &server, const Q
         info.port = session->port ? session->port : 22;
         info.label = QStringLiteral("%1 (%2)").arg(session->name, address(info.user, info.host, info.port));
         info.fromSession = true;
+        info.identityFile = sessionSshOptions(*session).identityFile;
         // The session's chain of jump hosts, nearest first (names only).
         QString jump = effectiveJumpHost(*session);
         QSet<QString> seen{id};
@@ -1055,6 +1079,8 @@ QString MainWindow::copyPasswords(bool toSystem)
         for (const auto &session : std::as_const(m_sessions))
             if (session.id == key)
                 return session.name;
+        if (key.startsWith(QStringLiteral("tunnel:")))
+            return QStringLiteral("SSH tunnel to %1").arg(key.section(QLatin1Char(':'), 1));
         return key; // not a session's password
     };
     const auto add = [&](const QString &key, const QString &password, const QString &existing) {
@@ -1072,6 +1098,16 @@ QString MainWindow::copyPasswords(bool toSystem)
             if (!password.isEmpty())
                 add(session.id, password, m_vault.vaultPassword(session.id));
         }
+        QSet<QString> seen;
+        for (const auto &tunnel : loadTunnels()) {
+            const QString key = tunnelPasswordKey(tunnel.server);
+            if (!key.startsWith(QStringLiteral("tunnel:")) || seen.contains(key))
+                continue;
+            seen.insert(key);
+            const QString password = SystemCredentials::read(key);
+            if (!password.isEmpty())
+                add(key, password, m_vault.vaultPassword(key));
+        }
     }
     const auto target = toSystem ? SystemCredentials::name() : QStringLiteral("the vault");
     if (entries.isEmpty())
@@ -1088,8 +1124,10 @@ QString MainWindow::copyPasswords(bool toSystem)
                                                                               : QStringLiteral("the Vault")));
     dialog.setSizeGripEnabled(true);
     auto *layout = new QVBoxLayout(&dialog);
-    layout->addWidget(new QLabel(QStringLiteral("<b>New: %1</b> · Same: %2 · <b>Different: %3</b>")
-                                     .arg(counts[Entry::New]).arg(counts[Entry::Same]).arg(counts[Entry::Different])));
+    auto *summary = new QLabel(QStringLiteral("<b>New: %1</b> · Same: %2 · <b>Different: %3</b>")
+                                   .arg(counts[Entry::New]).arg(counts[Entry::Same]).arg(counts[Entry::Different]));
+    summary->setTextFormat(Qt::RichText);
+    layout->addWidget(summary);
     auto *explanation = new QLabel(
         QStringLiteral("New passwords are added to %1. A different one replaces the one there only "
                        "if you tick it. Nothing is deleted, and the passwords are not shown.")

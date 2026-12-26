@@ -250,6 +250,8 @@ YAML::Node sessionToYaml(const SessionDefinition &session)
             terminal["confirm_multiline_paste"] = session.terminal.confirmMultilinePaste == 1;
         if (session.terminal.pasteLineByLine >= 0)
             terminal["paste_line_by_line"] = session.terminal.pasteLineByLine == 1;
+        if (session.terminal.readableText >= 0)
+            terminal["readable_text"] = session.terminal.readableText == 1;
         if (session.terminal.uploadDroppedFiles >= 0)
             terminal["upload_dropped_files"] = session.terminal.uploadDroppedFiles == 1;
         node["terminal"] = terminal;
@@ -321,6 +323,8 @@ TerminalAppearance terminalAppearanceFromYaml(const YAML::Node &node)
         appearance.confirmMultilinePaste = node["confirm_multiline_paste"].as<bool>() ? 1 : 0;
     if (node["paste_line_by_line"])
         appearance.pasteLineByLine = node["paste_line_by_line"].as<bool>() ? 1 : 0;
+    if (node["readable_text"])
+        appearance.readableText = node["readable_text"].as<bool>() ? 1 : 0;
     if (node["upload_dropped_files"])
         appearance.uploadDroppedFiles = node["upload_dropped_files"].as<bool>() ? 1 : 0;
     return appearance;

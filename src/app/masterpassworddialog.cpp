@@ -130,6 +130,7 @@ MasterPasswordDialog::MasterPasswordDialog(Mode mode, QWidget *parent)
     m_bar->setTextVisible(false);
     m_bar->setFixedHeight(8);
     m_strength = new QLabel(this);
+    m_strength->setTextFormat(Qt::RichText);
     auto *meter = new QVBoxLayout;
     meter->setSpacing(2);
     meter->addWidget(m_bar);

@@ -66,6 +66,10 @@ Handle connectOne(const QByteArray &address, int milliseconds, QString *error)
         closesocket(socket);
         return Invalid;
     };
+    // Kept from programs started meanwhile: their copy would hold the
+    // connection open after it was closed here.
+    if (!SetHandleInformation(HANDLE(socket), HANDLE_FLAG_INHERIT, 0))
+        return fail(int(GetLastError()));
     if (!setBlocking(Handle(socket), false))
         return fail(WSAGetLastError());
     if (::connect(socket, reinterpret_cast<const sockaddr *>(&target), int(address.size())) == 0)
