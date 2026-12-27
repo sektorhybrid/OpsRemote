@@ -108,5 +108,6 @@ TEXT
 
 mkdir -p "${PROJECT_DIR}/dist"
 echo "==> Writing ${OUT}"
-tar -C "${work}" -cJf "${OUT}" "${NAME}"
+# As in make-package.sh: without the name of whoever makes it.
+tar -C "${work}" --sort=name --owner=0 --group=0 --numeric-owner -cJf "${OUT}" "${NAME}"
 echo "==> Source archive ready: ${OUT} ($(du -h "${OUT}" | cut -f1))"
