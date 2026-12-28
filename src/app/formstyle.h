@@ -10,6 +10,7 @@ class QStyle;
 // suggest (the terminal preview suggests none and vanished, text fields were
 // too narrow for their hints), and controls reach a few pixels beyond their
 // place in a layout (cut off by a tight row around them: a checkbox lost its
-// last letter). Returns style with those two rules as everywhere else, or
-// style itself when it has them already.
+// last letter). Returns style with those two rules as everywhere else and the
+// see-through layer (seethroughstyle.h), or
+// style itself when it has all of it already.
 QStyle *withCommonFormRules(QStyle *style);

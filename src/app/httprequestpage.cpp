@@ -2,6 +2,13 @@
 // SPDX-FileCopyrightText: 2026 Thanos Athanasopoulos
 
 #include "httprequestpage.h"
+
+#include "growthlimits.h"
+
+#include "lineicons.h"
+#include "tablebox.h"
+
+#include "panelmenu.h"
 #include "filedialogs.h"
 #include "appdirs.h"
 #include "preferences.h"
@@ -23,7 +30,8 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QMap>
-#include <QMessageBox>
+#include <QMimeDatabase>
+#include <QFileInfo>
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QRegularExpression>
@@ -34,6 +42,7 @@
 #include <QStringDecoder>
 #include <QTabWidget>
 #include <QTableWidget>
+#include <QTextDocumentFragment>
 #include <QTreeWidget>
 #include <QUrlQuery>
 #include <QVBoxLayout>
@@ -70,6 +79,15 @@ QString bodyText(const QByteArray &body, const QByteArray &contentType, bool pre
 {
     if (body.isEmpty())
         return QString();
+    // More in one text would stop the window for a while; Save keeps all.
+    if (const qint64 most = Limits::bytes(2 * 1024 * 1024); body.size() > most) {
+        QByteArray start = body.left(most);
+        while (!start.isEmpty() && (uchar(start.back()) & 0xc0) == 0x80)
+            start.chop(1); // not within a letter
+        if (!start.isEmpty() && uchar(start.back()) >= 0xc0)
+            start.chop(1);
+        return bodyText(start, contentType, false) + QStringLiteral("\n\n[The first %1 of %2. Save… in the box's menu keeps all of it.]").arg(sizeText(most), sizeText(body.size()));
+    }
     if (pretty && contentType.toLower().contains("json")) {
         QJsonParseError error;
         const auto document = QJsonDocument::fromJson(body, &error);
@@ -87,14 +105,15 @@ QString bodyText(const QByteArray &body, const QByteArray &contentType, bool pre
         hex += QStringLiteral("%1  %2\n").arg(offset, 8, 16, QLatin1Char('0'))
                    .arg(QString::fromLatin1(start.mid(offset, 16).toHex(' ')));
     }
-    return QStringLiteral("[Binary, %1; the start as hexadecimal. Save Body… keeps all of it.]\n\n%2")
+    return QStringLiteral("[Binary, %1; the start as hexadecimal. Save… in the box's menu keeps all of it.]\n\n%2")
         .arg(sizeText(body.size()), hex);
 }
 
 QString certificateText(const HttpResponse &response)
 {
     QStringList lines;
-    lines << QStringLiteral("Connected to %1 port %2").arg(response.address.toString()).arg(response.port);
+    lines << (response.through.isEmpty() ? QStringLiteral("Connected to %1 port %2").arg(response.address.toString()).arg(response.port)
+                                         : QStringLiteral("Connected from %1, port %2").arg(response.through).arg(response.port));
     if (!response.tls) {
         lines << QStringLiteral("Plain HTTP: not encrypted.");
         return lines.join(QLatin1Char('\n'));
@@ -262,49 +281,50 @@ QString curlCommand(const HttpRequestSpec &spec)
     return parts.join(QLatin1Char(' '));
 }
 
-HttpRequestPage::HttpRequestPage(QWidget *parent) : QWidget(parent)
+HttpRequestPage::HttpRequestPage(const Top &top, QWidget *parent) : QWidget(parent)
 {
     const auto defaults = loadHttpRequestPreferences();
     m_requester = new HttpRequester(this);
     auto *layout = new QVBoxLayout(this);
+    layout->setContentsMargins(0, 0, 0, 0);
 
-    // Saved requests
-    auto *savedRow = new QHBoxLayout;
-    m_saved = new QComboBox(this);
-    m_saved->setMinimumContentsLength(24);
-    m_saved->setAccessibleName(QStringLiteral("Saved requests"));
-    auto *save = new QPushButton(QStringLiteral("Save"), this);
-    auto *saveAs = new QPushButton(QStringLiteral("Save As…"), this);
-    auto *remove = new QPushButton(QStringLiteral("Delete"), this);
-    savedRow->addWidget(new QLabel(QStringLiteral("Saved:"), this));
-    savedRow->addWidget(m_saved, 1);
-    savedRow->addWidget(save);
-    savedRow->addWidget(saveAs);
-    savedRow->addWidget(remove);
-    layout->addLayout(savedRow);
-
-    // The request line
-    auto *requestRow = new QHBoxLayout;
+    // What is asked, in the tool's top part
+    m_url = top.url;
     m_method = new QComboBox(this);
     m_method->setEditable(true);
     m_method->addItems({QStringLiteral("GET"), QStringLiteral("POST"), QStringLiteral("PUT"), QStringLiteral("PATCH"),
                         QStringLiteral("DELETE"), QStringLiteral("HEAD"), QStringLiteral("OPTIONS")});
     m_method->setAccessibleName(QStringLiteral("Method"));
-    m_url = new QLineEdit(this);
-    m_url->setPlaceholderText(QStringLiteral("https://example.com/path?query"));
-    m_url->setAccessibleName(QStringLiteral("URL"));
-    m_send = new QPushButton(QStringLiteral("Send"), this);
-    m_send->setDefault(true);
-    auto *curl = new QPushButton(QStringLiteral("Copy as curl"), this);
-    curl->setToolTip(QStringLiteral("The curl command that sends the same request"));
-    requestRow->addWidget(m_method);
-    requestRow->addWidget(m_url, 1);
-    requestRow->addWidget(m_send);
-    requestRow->addWidget(curl);
-    layout->addLayout(requestRow);
+    m_verify = new QCheckBox(QStringLiteral("Check the certificate"), this);
+    m_verify->setChecked(defaults.verifyCertificates);
+    m_verify->setToolTip(QStringLiteral("Off: the answer comes even from an untrusted certificate; the "
+                                        "Certificate tab still says what is wrong with it."));
+    m_follow = new QCheckBox(QStringLiteral("Follow redirects"), this);
+    m_follow->setChecked(defaults.followRedirects);
+    m_timeout = new QSpinBox(this);
+    m_timeout->setRange(1, 3600);
+    m_timeout->setSuffix(QStringLiteral(" s"));
+    m_timeout->setValue(defaults.timeoutSeconds);
+    m_timeout->setToolTip(QStringLiteral("The longest it may take"));
+    top.options->addWidget(m_method);
+    top.options->addWidget(m_verify);
+    top.options->addWidget(m_follow);
+    top.options->addWidget(new QLabel(QStringLiteral("limit"), this));
+    top.options->addWidget(m_timeout);
 
-    // Where it goes and how
-    auto *connectionRow = new QHBoxLayout;
+    // Under More…: saved requests, and where it goes
+    m_saved = new QComboBox(this);
+    m_saved->setMinimumContentsLength(16);
+    m_saved->setAccessibleName(QStringLiteral("Saved requests"));
+    auto *save = new IconButton(LineIcon::Save, QStringLiteral("Save"), this);
+    auto *saveAs = new IconButton(LineIcon::SaveAs, QStringLiteral("Save As…"), this);
+    auto *remove = new IconButton(LineIcon::Delete, QStringLiteral("Delete"), this);
+    auto *curl = new QPushButton(lineIcon(LineIcon::Copy), QStringLiteral("Copy as curl"), this);
+    curl->setToolTip(QStringLiteral("The curl command that sends the same request"));
+    top.saved->addWidget(new QLabel(QStringLiteral("Saved:"), this));
+    top.saved->addWidget(m_saved, 1);
+    for (QPushButton *button : std::initializer_list<QPushButton *>{save, saveAs, remove, curl})
+        top.saved->addWidget(button);
     m_connectTo = new QLineEdit(this);
     m_connectTo->setPlaceholderText(QStringLiteral("the URL's host"));
     m_connectTo->setToolTip(QStringLiteral(
@@ -318,31 +338,10 @@ HttpRequestPage::HttpRequestPage(QWidget *parent) : QWidget(parent)
     m_hostHeader = new QLineEdit(this);
     m_hostHeader->setPlaceholderText(QStringLiteral("the URL's host"));
     m_hostHeader->setToolTip(QStringLiteral("The Host header, which picks the web site on the server."));
-    connectionRow->addWidget(new QLabel(QStringLiteral("Connect to:"), this));
-    connectionRow->addWidget(m_connectTo, 1);
-    connectionRow->addWidget(new QLabel(QStringLiteral("SNI:"), this));
-    connectionRow->addWidget(m_sni, 1);
-    connectionRow->addWidget(new QLabel(QStringLiteral("Host header:"), this));
-    connectionRow->addWidget(m_hostHeader, 1);
-    layout->addLayout(connectionRow);
-    auto *optionsRow = new QHBoxLayout;
-    m_verify = new QCheckBox(QStringLiteral("Check the certificate"), this);
-    m_verify->setChecked(defaults.verifyCertificates);
-    m_verify->setToolTip(QStringLiteral("Off: the answer comes even from an untrusted certificate; the "
-                                        "Certificate tab still says what is wrong with it."));
-    m_follow = new QCheckBox(QStringLiteral("Follow redirects"), this);
-    m_follow->setChecked(defaults.followRedirects);
-    m_timeout = new QSpinBox(this);
-    m_timeout->setRange(1, 3600);
-    m_timeout->setSuffix(QStringLiteral(" s"));
-    m_timeout->setValue(defaults.timeoutSeconds);
-    optionsRow->addWidget(m_verify);
-    optionsRow->addWidget(m_follow);
-    optionsRow->addSpacing(12);
-    optionsRow->addWidget(new QLabel(QStringLiteral("Time limit:"), this));
-    optionsRow->addWidget(m_timeout);
-    optionsRow->addStretch();
-    layout->addLayout(optionsRow);
+    for (const auto &[text, field] : {std::pair("Connect to:", m_connectTo), std::pair("SNI:", m_sni), std::pair("Host header:", m_hostHeader)}) {
+        top.connection->addWidget(new QLabel(QString::fromLatin1(text), this));
+        top.connection->addWidget(field, 1);
+    }
 
     auto *splitter = new QSplitter(Qt::Vertical, this);
     layout->addWidget(splitter, 1);
@@ -353,12 +352,11 @@ HttpRequestPage::HttpRequestPage(QWidget *parent) : QWidget(parent)
     auto *headersLayout = new QVBoxLayout(headersPage);
     m_headers = new QTableWidget(0, 3, headersPage);
     m_headers->setHorizontalHeaderLabels({QStringLiteral("Send"), QStringLiteral("Name"), QStringLiteral("Value")});
-    m_headers->horizontalHeader()->setStretchLastSection(true);
     m_headers->verticalHeader()->hide();
     m_headers->setColumnWidth(1, 220);
     auto *headerButtons = new QHBoxLayout;
-    auto *addHeader = new QPushButton(QStringLiteral("+ Add"), headersPage);
-    auto *removeHeader = new QPushButton(QStringLiteral("Remove"), headersPage);
+    auto *addHeader = new IconButton(LineIcon::Add, QStringLiteral("Add a header"), headersPage);
+    auto *removeHeader = new IconButton(LineIcon::Remove, QStringLiteral("Remove the chosen header"), headersPage);
     auto *headerNote = new QLabel(QStringLiteral(
         "Added unless set here: Host, User-Agent, Accept, Accept-Encoding (gzip, deflate), Content-Length; "
         "each request uses its own connection."), headersPage);
@@ -367,7 +365,8 @@ HttpRequestPage::HttpRequestPage(QWidget *parent) : QWidget(parent)
     headerButtons->addWidget(addHeader);
     headerButtons->addWidget(removeHeader);
     headerButtons->addWidget(headerNote, 1);
-    headersLayout->addWidget(m_headers, 1);
+    headersLayout->addWidget(new TableBox(m_headers, TableBox::Rows::Settings), 1);
+    new PanelMenu(m_headers);
     headersLayout->addLayout(headerButtons);
     requestTabs->addTab(headersPage, QStringLiteral("Headers"));
 
@@ -417,7 +416,6 @@ HttpRequestPage::HttpRequestPage(QWidget *parent) : QWidget(parent)
     m_repeatResults = new QTableWidget(0, 4, repeatPage);
     m_repeatResults->setHorizontalHeaderLabels({QStringLiteral("#"), QStringLiteral("Result"), QStringLiteral("Time"),
                                                 QStringLiteral("Size")});
-    m_repeatResults->horizontalHeader()->setStretchLastSection(true);
     m_repeatResults->verticalHeader()->hide();
     m_repeatResults->setEditTriggers(QAbstractItemView::NoEditTriggers);
     auto *repeatNote = new QLabel(QStringLiteral(
@@ -427,7 +425,7 @@ HttpRequestPage::HttpRequestPage(QWidget *parent) : QWidget(parent)
     repeatNote->setForegroundRole(QPalette::PlaceholderText);
     repeatLayout->addLayout(repeatRow);
     repeatLayout->addWidget(m_repeatSummary);
-    repeatLayout->addWidget(m_repeatResults, 1);
+    repeatLayout->addWidget(new TableBox(m_repeatResults), 1);
     repeatLayout->addWidget(repeatNote);
     requestTabs->addTab(repeatPage, QStringLiteral("Repeat"));
 
@@ -435,21 +433,14 @@ HttpRequestPage::HttpRequestPage(QWidget *parent) : QWidget(parent)
     auto *responsePage = new QWidget(splitter);
     auto *responseLayout = new QVBoxLayout(responsePage);
     responseLayout->setContentsMargins(0, 0, 0, 0);
-    m_status = new QLabel(QStringLiteral("Send a request to see the answer."), responsePage);
-    m_status->setTextFormat(Qt::RichText); // showResponse()
-    m_status->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    m_status->setWordWrap(true);
-    responseLayout->addWidget(m_status);
     m_responseTabs = new QTabWidget(responsePage);
     auto *bodyView = new QWidget(m_responseTabs);
     auto *bodyViewLayout = new QVBoxLayout(bodyView);
     auto *bodyViewRow = new QHBoxLayout;
     m_pretty = new QCheckBox(QStringLiteral("Format JSON"), bodyView);
     m_pretty->setChecked(true);
-    auto *saveBody = new QPushButton(QStringLiteral("Save Body…"), bodyView);
     bodyViewRow->addWidget(m_pretty);
     bodyViewRow->addStretch();
-    bodyViewRow->addWidget(saveBody);
     m_responseBody = new QPlainTextEdit(bodyView);
     m_responseBody->setReadOnly(true);
     m_responseBody->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
@@ -460,13 +451,13 @@ HttpRequestPage::HttpRequestPage(QWidget *parent) : QWidget(parent)
     m_responseHeaders->setRootIsDecorated(false);
     m_responseHeaders->setHeaderLabels({QStringLiteral("Header"), QStringLiteral("Value")});
     m_responseHeaders->setColumnWidth(0, 220);
-    m_responseTabs->addTab(m_responseHeaders, QStringLiteral("Headers"));
+    m_responseTabs->addTab(new TableBox(m_responseHeaders), QStringLiteral("Headers"));
     m_timings = new QTreeWidget(m_responseTabs);
     m_timings->setRootIsDecorated(false);
     m_timings->setHeaderLabels({QStringLiteral("Step"), QStringLiteral("Time"), QString()});
     m_timings->setColumnWidth(0, 220);
     m_timings->setColumnWidth(1, 100);
-    m_responseTabs->addTab(m_timings, QStringLiteral("Timings"));
+    m_responseTabs->addTab(new TableBox(m_timings), QStringLiteral("Timings"));
     m_certificate = new QPlainTextEdit(m_responseTabs);
     m_certificate->setReadOnly(true);
     m_certificate->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
@@ -476,26 +467,32 @@ HttpRequestPage::HttpRequestPage(QWidget *parent) : QWidget(parent)
     m_raw->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
     m_responseTabs->addTab(m_raw, QStringLiteral("Raw"));
     responseLayout->addWidget(m_responseTabs, 1);
+    PanelMenu *bodyMenu = nullptr;
+    for (QAbstractScrollArea *box : std::initializer_list<QAbstractScrollArea *>{m_body, m_repeatResults, m_responseHeaders, m_timings, m_certificate, m_raw, m_responseBody})
+        bodyMenu = new PanelMenu(box, [this] { return QStringList{QStringLiteral("http"), QUrl(m_url->text()).host()}; }); // the last: the answer's body
+    m_responseBody->setObjectName(QStringLiteral("answerBody"));
+    m_responseHeaders->setObjectName(QStringLiteral("answerHeaders"));
     splitter->setStretchFactor(0, 2);
     splitter->setStretchFactor(1, 3);
 
-    connect(m_send, &QPushButton::clicked, this, [this] {
-        if (m_requester->busy())
-            m_requester->cancel();
-        else
-            send();
-    });
-    connect(m_url, &QLineEdit::returnPressed, m_send, &QPushButton::click);
+    for (const auto &[widget, name] : std::initializer_list<std::pair<QWidget *, const char *>>{
+             {m_saved, "saved"}, {save, "saveRequest"}, {saveAs, "saveRequestAs"}, {remove, "deleteRequest"},
+             {m_method, "method"}, {m_connectTo, "connectTo"},
+             {m_sni, "sni"}, {m_hostHeader, "hostHeader"}, {m_verify, "verify"}, {m_follow, "follow"},
+             {m_timeout, "timeout"}, {m_headers, "headers"}, {m_bodyType, "bodyType"}, {m_bodyFile, "bodyFile"},
+             {m_body, "body"}, {m_repeatCount, "repeatCount"}, {m_repeatParallel, "repeatParallel"}, {m_repeatRun, "repeatRun"},
+             {m_pretty, "pretty"}, {curl, "curl"}, {addHeader, "addHeader"}})
+        widget->setObjectName(QLatin1StringView(name));
     connect(m_requester, &HttpRequester::finished, this, &HttpRequestPage::showResponse);
     connect(curl, &QPushButton::clicked, this, [this] {
         QString problem;
         const auto spec = currentSpec(&problem);
         if (!problem.isEmpty()) {
-            m_status->setText(problem);
+            say(problem, Tone::Refused);
             return;
         }
         QApplication::clipboard()->setText(curlCommand(spec));
-        m_status->setText(QStringLiteral("The curl command is on the clipboard."));
+        say(QStringLiteral("The curl command is on the clipboard."), Tone::Good);
     });
     connect(addHeader, &QPushButton::clicked, this, [this] {
         addHeaderRow({true, QString(), QString()});
@@ -514,19 +511,25 @@ HttpRequestPage::HttpRequestPage(QWidget *parent) : QWidget(parent)
     connect(m_pretty, &QCheckBox::toggled, this, [this] {
         m_responseBody->setPlainText(bodyText(m_last.body, m_last.header("Content-Type"), m_pretty->isChecked()));
     });
-    connect(saveBody, &QPushButton::clicked, this, [this] {
+    // The body as it came, not as shown.
+    bodyMenu->setSave([this] {
         if (m_last.body.isEmpty())
             return;
-        QString name = QUrl(m_last.url).fileName();
-        if (name.isEmpty())
-            name = QStringLiteral("response");
+        // As the server calls it; else by its host and kind.
+        const QUrl url(m_last.url);
+        QString name = url.fileName();
+        if (QFileInfo(name).suffix().isEmpty()) {
+            const QString kind = QMimeDatabase().mimeTypeForName(QString::fromLatin1(m_last.header("Content-Type")).section(QLatin1Char(';'), 0, 0).trimmed()).preferredSuffix();
+            name = FileDialogs::proposedName({QStringLiteral("http"), url.host(), name}, kind.isEmpty() ? QStringLiteral("bin") : kind);
+        }
         const QString path = FileDialogs::saveFileName(this, QStringLiteral("Save Body"), name);
         if (path.isEmpty())
             return;
         QSaveFile file(path);
         if (!file.open(QIODevice::WriteOnly) || file.write(m_last.body) != m_last.body.size() || !file.commit())
-            QMessageBox::warning(this, QStringLiteral("Save Body"),
-                                 QStringLiteral("Could not save %1: %2").arg(path, file.errorString()));
+            say(QStringLiteral("The body could not be saved. %1: %2").arg(path, file.errorString()), Tone::Refused);
+        else
+            say(QStringLiteral("Saved to %1.").arg(path), Tone::Good);
     });
     connect(m_repeatRun, &QPushButton::clicked, this, &HttpRequestPage::toggleRepeat);
     connect(m_saved, &QComboBox::activated, this, [this](int index) {
@@ -555,9 +558,25 @@ HttpRequestPage::HttpRequestPage(QWidget *parent) : QWidget(parent)
     updateBodyType();
 }
 
-void HttpRequestPage::setUrl(const QString &url)
+void HttpRequestPage::setConnector(const QString &through, const HttpRequester::Connector &connector)
 {
-    m_url->setText(url);
+    m_through = through;
+    m_connector = connector;
+    m_requester->setConnector(through, connector);
+}
+
+QString HttpRequestPage::report() const
+{
+    const auto plain = [](const QLabel *label) { return QTextDocumentFragment::fromHtml(label->text()).toPlainText(); };
+    if (m_requester->busy())
+        return m_status; // not the answer before
+    QStringList parts;
+    if (m_last.status != 0 || !m_last.error.isEmpty())
+        parts << m_status << QString::fromUtf8(m_last.responseHead).remove(QLatin1Char('\r')).trimmed() << m_responseBody->toPlainText();
+    if (!m_repeatSummary->text().isEmpty())
+        parts << plain(m_repeatSummary);
+    parts.removeAll(QString());
+    return parts.join(QStringLiteral("\n\n"));
 }
 
 void HttpRequestPage::addHeaderRow(const HttpRequestSpec::Header &header)
@@ -642,52 +661,45 @@ HttpRequestSpec HttpRequestPage::currentSpec(QString *problem) const
     return spec;
 }
 
+void HttpRequestPage::say(const QString &text, Tone tone)
+{
+    m_status = text;
+    emit said(text, tone);
+}
+
 void HttpRequestPage::send()
 {
     QString problem;
     const auto spec = currentSpec(&problem);
     if (!problem.isEmpty()) {
-        m_status->setText(problem);
+        say(problem, Tone::Refused);
         return;
     }
-    m_status->setText(QStringLiteral("Sending…"));
-    m_send->setText(QStringLiteral("Stop"));
+    say(QStringLiteral("Sending…"), Tone::Busy);
     m_requester->send(spec);
 }
 
 void HttpRequestPage::showResponse(const HttpResponse &response)
 {
-    m_send->setText(QStringLiteral("Send"));
     m_last = response;
-    const bool dark = palette().color(QPalette::Window).lightness() < 128;
-    QString colour;
-    QString text;
     if (!response.error.isEmpty() && response.status == 0) {
-        colour = dark ? QStringLiteral("#f27a6e") : QStringLiteral("#b3261e");
-        text = QStringLiteral("✕ %1").arg(response.error.toHtmlEscaped());
+        say(response.error, Tone::Failed);
     } else {
-        colour = response.status < 300   ? (dark ? QStringLiteral("#6cc67a") : QStringLiteral("#1e7b34"))
-                 : response.status < 400 ? (dark ? QStringLiteral("#e0b050") : QStringLiteral("#8a5a00"))
-                                         : (dark ? QStringLiteral("#f27a6e") : QStringLiteral("#b3261e"));
-        text = QStringLiteral("%1 %2 %3 · %4 ms · %5%6")
-                   .arg(response.status < 400 ? QStringLiteral("✓") : QStringLiteral("✕"))
-                   .arg(response.status)
-                   .arg(response.reason.toHtmlEscaped())
-                   .arg(response.totalMs)
-                   .arg(sizeText(response.body.size()))
-                   .arg(response.contentEncoding.isEmpty()
-                            ? QString()
-                            : QStringLiteral(" (%1 %2)").arg(sizeText(response.bodyBytesOnWire), response.contentEncoding.toHtmlEscaped()));
+        QStringList more;
         if (!response.redirects.isEmpty())
-            text += QStringLiteral(" · after %1 redirect(s), from %2").arg(response.redirects.size()).arg(response.url.toHtmlEscaped());
+            more << QStringLiteral("After %1 redirect(s), from %2.").arg(response.redirects.size()).arg(response.url);
         if (response.bodyTruncated)
-            text += QStringLiteral(" · body cut at the size limit (Preferences)");
+            more << QStringLiteral("The body was cut at the size limit (Preferences).");
         if (!response.error.isEmpty())
-            text += QStringLiteral("<br>%1").arg(response.error.toHtmlEscaped());
-        if (response.tls && !response.certificateProblems.isEmpty())
-            text += QStringLiteral("<br>⚠ The certificate is not trusted: %1").arg(response.certificateProblems.join(QStringLiteral("; ")).toHtmlEscaped());
+            more << response.error;
+        const bool untrusted = response.tls && !response.certificateProblems.isEmpty();
+        if (untrusted)
+            more << QStringLiteral("The certificate is not trusted: %1").arg(response.certificateProblems.join(QStringLiteral("; ")));
+        const QString size = sizeText(response.body.size())
+                             + (response.contentEncoding.isEmpty() ? QString() : QStringLiteral(" (%1 %2)").arg(sizeText(response.bodyBytesOnWire), response.contentEncoding));
+        say(QStringLiteral("%1 %2 · %3 ms · %4. %5").arg(response.status).arg(response.reason).arg(response.totalMs).arg(size, more.join(QLatin1Char(' '))).trimmed(),
+            response.status >= 400 ? Tone::Failed : response.status >= 300 || untrusted || !response.error.isEmpty() ? Tone::Doubtful : Tone::Good);
     }
-    m_status->setText(QStringLiteral("<span style=\"color:%1\"><b>%2</b></span>").arg(colour, text));
 
     m_responseBody->setPlainText(bodyText(response.body, response.header("Content-Type"), m_pretty->isChecked()));
     m_responseHeaders->clear();
@@ -710,7 +722,7 @@ void HttpRequestPage::showResponse(const HttpResponse &response)
     if (response.firstByteMs >= 0)
         addStep(QStringLiteral("Receiving"), qMax<qint64>(0, response.totalMs - response.firstByteMs));
     addStep(QStringLiteral("Total"), response.totalMs);
-    m_certificate->setPlainText(response.address.isNull() ? response.error : certificateText(response));
+    m_certificate->setPlainText(response.address.isNull() && response.through.isEmpty() ? response.error : certificateText(response));
     QString raw = QString::fromUtf8(response.requestHead);
     raw += QStringLiteral("\n") + QString::fromUtf8(response.responseHead);
     m_raw->setPlainText(raw);
@@ -780,6 +792,19 @@ void HttpRequestPage::saveCurrent(bool asNew)
     fillSaved(name);
 }
 
+bool HttpRequestPage::busy() const
+{
+    return m_repeating || m_requester->busy();
+}
+
+void HttpRequestPage::stop()
+{
+    if (m_repeating)
+        toggleRepeat();
+    if (m_requester->busy())
+        m_requester->cancel();
+}
+
 void HttpRequestPage::toggleRepeat()
 {
     if (m_repeating) {
@@ -790,29 +815,34 @@ void HttpRequestPage::toggleRepeat()
     QString problem;
     m_repeatSpec = currentSpec(&problem);
     if (!problem.isEmpty()) {
-        m_repeatSummary->setText(problem);
+        say(problem, Tone::Refused);
         return;
     }
     m_repeating = true;
     m_repeatStarted = 0;
     m_repeatDone = 0;
+    m_repeatLimit = Limits::load().tableRows;
     m_repeatTimes.clear();
     m_repeatOutcomes.clear();
     m_repeatResults->setRowCount(0);
     m_repeatRun->setText(QStringLiteral("Stop"));
+    say(QStringLiteral("Sending %1 requests…").arg(m_repeatCount->value()), Tone::Busy);
     m_repeatClock.start();
     qDeleteAll(m_repeaters);
     m_repeaters.clear();
     const int parallel = qMin(m_repeatParallel->value(), m_repeatCount->value());
     for (int i = 0; i < parallel; ++i) {
         auto *requester = new HttpRequester(this);
+        requester->setConnector(m_through, m_connector);
         m_repeaters.append(requester);
         connect(requester, &HttpRequester::finished, this, [this, requester](const HttpResponse &response) {
+            if (m_repeatLimit > 0 && m_repeatResults->rowCount() >= m_repeatLimit)
+                m_repeatResults->removeRow(0); // the figures count all
             const int row = m_repeatResults->rowCount();
             m_repeatResults->insertRow(row);
             const QString outcome = response.status > 0 ? QStringLiteral("%1 %2").arg(response.status).arg(response.reason)
                                                         : response.error;
-            m_repeatResults->setItem(row, 0, new QTableWidgetItem(QString::number(row + 1)));
+            m_repeatResults->setItem(row, 0, new QTableWidgetItem(QString::number(m_repeatDone + 1)));
             m_repeatResults->setItem(row, 1, new QTableWidgetItem(outcome));
             m_repeatResults->setItem(row, 2, new QTableWidgetItem(QStringLiteral("%1 ms").arg(response.totalMs)));
             m_repeatResults->setItem(row, 3, new QTableWidgetItem(sizeText(response.body.size())));
@@ -864,5 +894,7 @@ void HttpRequestPage::repeatFinished()
     if (!anyBusy) {
         m_repeating = false;
         m_repeatRun->setText(QStringLiteral("Run"));
+        const bool all = m_repeatTimes.size() == m_repeatDone && m_repeatDone == m_repeatCount->value();
+        say(QStringLiteral("%1 of %2 requests done. %3").arg(m_repeatDone).arg(m_repeatCount->value()).arg(outcomes.join(QStringLiteral(", "))), all ? Tone::Good : Tone::Doubtful);
     }
 }

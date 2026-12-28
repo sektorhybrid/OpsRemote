@@ -94,6 +94,7 @@ public:
     bool followsFolder() const;
     void setFollowsFolder(bool on);
     // Starts or stops writing output to a log file; name is used in its file name.
+    QString logPath() const; // of the open log, or empty
     void setLogging(const LoggingPreferences &preferences, const QString &name);
     // Records this tab as an asciinema .cast in the log folder.
     void setRecording(bool on);
@@ -123,6 +124,7 @@ public:
 
 signals:
     void statusMessage(const QString &message);
+    void logStarted(); // another log file; there may be too many now
     // A password typed at a log-on prompt worked: this tab's own (savedSession
     // empty) or that of the jump host from that saved session.
     void typedPasswordWorked(const QString &savedSession, const QString &password, bool replaces);
@@ -214,6 +216,7 @@ private:
     std::unique_ptr<CastRecorder> m_recorder;
     LoggingPreferences m_logging;
     bool m_logAtLineStart = true;
+    void openLog();
     struct CompiledRule
     {
         QRegularExpression expression;

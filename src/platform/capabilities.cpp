@@ -6,6 +6,9 @@
 #ifdef Q_OS_WIN
 #include "conpty.h"
 #endif
+#ifdef Q_OS_LINUX
+#include "compositing.h"
+#endif
 
 namespace Platform {
 
@@ -55,6 +58,17 @@ QString problem(Feature feature)
         return {};
 #else
         return QStringLiteral("Only Wayland desktops need it.");
+#endif
+    case Feature::SeeThroughWindows:
+#if defined(Q_OS_WIN)
+        // Qt gives a window with a title bar no alpha channel there.
+        return QStringLiteral("Not available on Windows yet.");
+#elif defined(Q_OS_LINUX)
+        if (!Compositing::available())
+            return QStringLiteral("This desktop does not blend windows (no compositor is running).");
+        return {};
+#else
+        return {};
 #endif
     case Feature::DesktopEntry:
 #ifdef Q_OS_LINUX

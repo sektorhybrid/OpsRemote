@@ -2,6 +2,8 @@
 // SPDX-FileCopyrightText: 2026 Thanos Athanasopoulos
 
 #include "kubecredentials.h"
+#include "panelmenu.h"
+#include "tablebox.h"
 #include "filedialogs.h"
 #include "appdirs.h"
 #include "localsessions.h"
@@ -159,8 +161,10 @@ KubeCredentialsWindow::KubeCredentialsWindow(Read read, Write write, Remove remo
     m_list->setRootIsDecorated(false);
     m_list->setHeaderLabels({QStringLiteral("Name"), QStringLiteral("Kept in"), QStringLiteral("Contexts"),
                              QStringLiteral("Server")});
-    m_list->header()->setStretchLastSection(true);
-    layout->addWidget(m_list, 1);
+    auto *box = new TableBox(m_list);
+    box->keepDoubleClick(); // Show…
+    layout->addWidget(box, 1);
+    new PanelMenu(m_list, [] { return QStringList{QStringLiteral("kubernetes-credentials")}; });
     m_details = new QLabel(this);
     m_details->setWordWrap(true);
     m_details->setTextInteractionFlags(Qt::TextSelectableByMouse);

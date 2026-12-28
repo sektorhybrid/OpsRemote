@@ -9,6 +9,7 @@
 #include <QFileInfo>
 #include <QRegularExpression>
 #include <QSaveFile>
+#include <QUrl>
 #include <QUuid>
 
 #include <yaml-cpp/yaml.h>
@@ -33,7 +34,15 @@ void fail(QString *error, const QString &message)
 
 namespace QuickConnect {
 
-std::optional<SessionDefinition> parse(const QString &target, QString *error)
+QString withoutPassword(const QString &target)
+{
+    // user:password before the last "@"; not in serial lines (COM3:9600).
+    static const QRegularExpression secret(QStringLiteral("^\\s*((?:[A-Za-z]+://)?[^:/@]*):.*(@[^@]*)$"), QRegularExpression::DotMatchesEverythingOption);
+    const auto found = secret.match(target);
+    return found.hasMatch() ? found.captured(1) + found.captured(2) : target.trimmed();
+}
+
+std::optional<SessionDefinition> parse(const QString &target, QString *error, QString *password)
 {
     QString rest = target.trimmed();
     if (rest.isEmpty()) {
@@ -107,6 +116,13 @@ std::optional<SessionDefinition> parse(const QString &target, QString *error)
     // The last "@" separates the user, so "user@domain@host" keeps "user@domain".
     if (const int at = rest.lastIndexOf(QLatin1Char('@')); at >= 0) {
         session.username = rest.left(at);
+        if (const int colon = session.username.indexOf(QLatin1Char(':')); colon >= 0) {
+            // As in web addresses, %40 stands for "@" where a protocol is named.
+            const QString secret = session.username.mid(colon + 1);
+            if (password)
+                *password = target.contains(QStringLiteral("://")) ? QUrl::fromPercentEncoding(secret.toUtf8()) : secret;
+            session.username.truncate(colon);
+        }
         rest = rest.mid(at + 1);
     }
     QString port;
@@ -154,27 +170,8 @@ std::optional<SessionDefinition> parse(const QString &target, QString *error)
     return session;
 }
 
-QStringList history()
+static void save(const QStringList &targets)
 {
-    QStringList targets;
-    try {
-        const auto list = loadYamlFile(historyFilePath())["history"];
-        for (const auto &entry : list) {
-            const auto target = QString::fromStdString(entry.as<std::string>(""));
-            if (!target.isEmpty() && !targets.contains(target))
-                targets.append(target);
-        }
-    } catch (const YAML::Exception &) {
-        // No history yet, or an unreadable file: start empty.
-    }
-    return targets.mid(0, MaximumHistory);
-}
-
-void remember(const QString &target)
-{
-    QStringList targets = history();
-    targets.removeAll(target.trimmed());
-    targets.prepend(target.trimmed());
     YAML::Node root;
     for (const auto &entry : targets.mid(0, MaximumHistory))
         root["history"].push_back(entry.toStdString());
@@ -187,6 +184,36 @@ void remember(const QString &target)
     out << root;
     file.write(out.c_str());
     file.commit();
+}
+
+QStringList history()
+{
+    bool secrets = false;
+    QStringList targets;
+    try {
+        const auto list = loadYamlFile(historyFilePath())["history"];
+        for (const auto &entry : list) {
+            // Older versions kept what was typed, a password too.
+            const auto target = withoutPassword(QString::fromStdString(entry.as<std::string>("")));
+            secrets = secrets || target.toStdString() != entry.as<std::string>("");
+            if (!target.isEmpty() && !targets.contains(target))
+                targets.append(target);
+        }
+    } catch (const YAML::Exception &) {
+        // No history yet, or an unreadable file: start empty.
+    }
+    if (secrets)
+        save(targets); // out of the file at once
+    return targets.mid(0, MaximumHistory);
+}
+
+void remember(const QString &target)
+{
+    QStringList targets = history();
+    const QString kept = withoutPassword(target);
+    targets.removeAll(kept);
+    targets.prepend(kept);
+    save(targets);
 }
 
 }

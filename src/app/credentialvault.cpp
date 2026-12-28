@@ -147,7 +147,7 @@ PasswordStore CredentialVault::storeFor(const QString &key) const
 
 bool CredentialVault::needsUnlock(const QString &key) const
 {
-    return needsVault(key) && exists() && !m_unlocked;
+    return !m_forNow.contains(key) && needsVault(key) && exists() && !m_unlocked;
 }
 
 QStringList CredentialVault::vaultKeys() const
@@ -219,8 +219,15 @@ bool CredentialVault::setVaultPassword(const QString &sessionId, const QString &
     return true;
 }
 
+void CredentialVault::useForNow(const QString &key, const QString &password)
+{
+    m_forNow.insert(key, password);
+}
+
 QString CredentialVault::passwordForSession(const QString &sessionId) const
 {
+    if (const auto given = m_forNow.constFind(sessionId); given != m_forNow.cend())
+        return *given;
     const PasswordStore store = storeFor(sessionId);
     if (store != PasswordStore::Vault) {
         const QString stored = SystemCredentials::read(sessionId);

@@ -3,6 +3,7 @@
 
 #include "looks.h"
 #include "appdirs.h"
+#include "settingsmigrations.h"
 #include "yamlfile.h"
 
 #include <QDir>
@@ -51,7 +52,7 @@ bool Look::sameAppearance(const Look &other) const
            && terminalFontSize == other.terminalFontSize
            && interfaceFontFamily == other.interfaceFontFamily
            && interfaceFontSize == other.interfaceFontSize && windowBorder == other.windowBorder
-           && cornerRadius == other.cornerRadius && seeThroughLists == other.seeThroughLists;
+           && cornerRadius == other.cornerRadius && transparency.looksLike(other.transparency);
 }
 
 QList<Look> builtInLooks()
@@ -134,7 +135,7 @@ Look lookFromNode(const YAML::Node &node)
     look.interfaceFontSize = qBound(0, node["interface_font_size"].as<int>(0), 48);
     look.windowBorder = node["window_border"].as<bool>(true);
     look.cornerRadius = validCornerRadius(node["corner_radius"].as<int>(6));
-    look.seeThroughLists = node["see_through_lists"].as<bool>(false);
+    look.transparency = SeeThrough::fromYaml(node["transparency"]);
     return look;
 }
 
@@ -158,7 +159,7 @@ YAML::Node lookToNode(const Look &look)
     node["interface_font_size"] = look.interfaceFontSize;
     node["window_border"] = look.windowBorder;
     node["corner_radius"] = look.cornerRadius;
-    node["see_through_lists"] = look.seeThroughLists;
+    node["transparency"] = SeeThrough::toYaml(look.transparency);
     return node;
 }
 
@@ -186,7 +187,9 @@ QList<Look> loadUserLooks()
 {
     QList<Look> looks;
     try {
-        for (const auto &node : loadYamlFile(looksFilePath())["looks"]) {
+        auto document = loadYamlFile(looksFilePath());
+        migrateLooksDocument(document);
+        for (const auto &node : document["looks"]) {
             const Look look = lookFromNode(node);
             if (!look.id.startsWith(QStringLiteral("user:")) || look.name.isEmpty())
                 continue;
@@ -206,6 +209,7 @@ void saveUserLooks(const QList<Look> &looks)
     for (const auto &look : looks)
         list.push_back(lookToNode(look));
     YAML::Node document;
+    document["version"] = CurrentLooksVersion;
     document["looks"] = list;
     if (mayReplaceYaml(looksFilePath()))
         writeYaml(looksFilePath(), document);
@@ -214,6 +218,7 @@ void saveUserLooks(const QList<Look> &looks)
 bool exportLook(const Look &look, const QString &path)
 {
     YAML::Node document;
+    document["version"] = CurrentLooksVersion;
     document["opsremote_look"] = lookToNode(look);
     return writeYaml(path, document);
 }
@@ -221,7 +226,9 @@ bool exportLook(const Look &look, const QString &path)
 std::optional<Look> importLook(const QString &path, QString *error)
 {
     try {
-        const auto node = loadYamlFile(path)["opsremote_look"];
+        auto document = loadYamlFile(path);
+        migrateLooksDocument(document);
+        const auto node = document["opsremote_look"];
         if (!node || !node.IsMap()) {
             if (error)
                 *error = QStringLiteral("This file holds no OpsRemote look.");
@@ -254,8 +261,8 @@ QStringList lookDifferences(const Look &from, const Look &to)
         parts << QStringLiteral("window border");
     if (from.cornerRadius != to.cornerRadius)
         parts << QStringLiteral("corners");
-    if (from.seeThroughLists != to.seeThroughLists)
-        parts << QStringLiteral("see-through lists");
+    if (!from.transparency.looksLike(to.transparency))
+        parts << QStringLiteral("transparency");
     if (from.terminalScheme != to.terminalScheme || from.darkTerminalScheme != to.darkTerminalScheme)
         parts << QStringLiteral("terminal colours");
     if (from.terminalFontFamily != to.terminalFontFamily || from.terminalFontSize != to.terminalFontSize)

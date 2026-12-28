@@ -43,7 +43,7 @@ On Linux and Windows, OpsRemote unpacks its program when it starts, which takes 
 - **Remote desktop:** dynamic resolution, high-DPI, clipboard and files, drives, sound, printers, RD Gateway and full screen.
 - **Automation:** login scripts and triggers, saved scripts run in a tab or on many hosts, and Commands and Scripts tabs next to Sessions and Files.
 - **Local and containers:** local shells, WSL, Docker and Kubernetes shells as saved sessions, here or on an SSH server.
-- **Tools:** run a command or a saved script on many hosts, multi-exec and broadcast, recordings, SSH key and Kubernetes credential managers, local TFTP and HTTP servers. The network tools cover ping, traceroute, port scan, iperf3 bandwidth, downloads and HTTP requests.
+- **Tools:** run a command or a saved script on many hosts, multi-exec and broadcast, recordings, SSH key and Kubernetes credential managers, local TFTP and HTTP servers. 26 network tools, from this computer or from a server you are connected to: ping, mtr, port scan, DNS, whois, certificates, SNMP, iperf3, HTTP requests and more.
 - **Secure passwords:** an encrypted, portable vault (Argon2id + XChaCha20-Poly1305) or the system credential store.
 - **Looks:** ready-made themes (light, dark, macOS-like WhiteSur and Mojave, Nord, Dracula and more), 89 terminal colour schemes and 24 icon themes. You can save looks of your own.
 - **Portable:** Linux, Windows and macOS (Intel) in one folder, sharing the same `settings/`.
@@ -60,7 +60,7 @@ OpsRemote is built on established, open cryptography and tells you plainly how e
 - **See what you are connected with.** Each tab can show its key exchange, cipher, and host key or certificate, in the tab's tooltip, the status bar or a Connection Info window. Unencrypted protocols such as Telnet and plain FTP are marked as such.
 - **Careful with secrets.** Passwords and scripts reach servers through private files, never in command lines other users could read; settings and secrets on disk are readable only by you. Security keys (FIDO), SSH certificates and Kerberos are supported.
 
-Details are in [docs/features.md](docs/features.md#security).
+Details are in [docs/features.md](docs/features.md#security). Found a vulnerability? [How to report it](SECURITY.md).
 
 ## Quality and testing
 

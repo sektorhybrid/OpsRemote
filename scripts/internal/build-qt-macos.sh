@@ -38,7 +38,7 @@ MODULES=(
 )
 
 main() {
-    local work entry module sha source options patch
+    local work entry module sha source options patch stamp
     # The real path: Qt refuses build folders behind symlinks (/var is one).
     work="$(cd "$(mktemp -d)" && pwd -P)"
     on_exit_remove "${work}"
@@ -52,9 +52,13 @@ main() {
     fi
     for entry in "${MODULES[@]}"; do
         module="${entry%% *}" sha="${entry#* }"
-        # A module built before (same version) is kept: rerunning after a
+        stamp="${PREFIX}/.built-${module}-${QT_VERSION}-${BUILD_KIND}"
+        # Our patches count too: until 2026-12-28 a new one was not noticed,
+        # and the package would have kept the Qt without it.
+        [[ "${module}" != qtbase ]] || stamp+="-patches$(cat "${PROJECT_DIR}"/packaging/qt-{linux,macos}/patches/*.patch | shasum -a 256 | cut -c1-12)"
+        # A module built before (same version and patches) is kept: rerunning after a
         # failure goes on from there.
-        if [[ -f "${PREFIX}/.built-${module}-${QT_VERSION}-${BUILD_KIND}" && -d "${PREFIX}/licenses/qt-${module}" ]]; then
+        if [[ -f "${stamp}" && -d "${PREFIX}/licenses/qt-${module}" ]]; then
             echo "==> ${module} ${QT_VERSION}: already built"
             continue
         fi
@@ -68,7 +72,7 @@ main() {
         # module built before they were kept).
         mkdir -p "${PREFIX}/licenses/qt-${module}"
         cp "${source}"/LICENSES/* "${PREFIX}/licenses/qt-${module}/"
-        if [[ -f "${PREFIX}/.built-${module}-${QT_VERSION}-${BUILD_KIND}" ]]; then
+        if [[ -f "${stamp}" ]]; then
             echo "    already built: licence texts kept"
             rm -rf "${source}" "${source}.tar.xz"
             continue
@@ -104,7 +108,7 @@ main() {
             ${options[@]+"${options[@]}"}
         cmake --build "${source}/build"
         cmake --install "${source}/build"
-        touch "${PREFIX}/.built-${module}-${QT_VERSION}-${BUILD_KIND}"
+        touch "${stamp}"
         rm -rf "${source}" "${source}.tar.xz"
     done
     echo "==> Installed in ${PREFIX}"

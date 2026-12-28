@@ -8,9 +8,12 @@
 #include "icons.h"
 #include "stallwatch.h"
 #include "plaintexts.h"
+#include "seethrough.h"
 #include "windowfit.h"
+#include "sessionthread.h"
 #include "workerthreads.h"
 #include "localsessions.h"
+#include "growthlimits.h"
 #include "mainwindow.h"
 #include "preferences.h"
 #include "settingsmigrations.h"
@@ -72,6 +75,14 @@ void writeLog(QtMsgType, const QMessageLogContext &, const QString &message)
     logFile->write(QDateTime::currentDateTime().toString(QStringLiteral("HH:mm:ss.zzz ")).toUtf8()
                    + message.toUtf8() + '\n');
     logFile->flush();
+    // 10 MB, and the one before: opsremote.log.1
+    if (logFile->size() < Limits::bytes(10 * 1024 * 1024))
+        return;
+    const QString path = logFile->fileName(), before = path + QStringLiteral(".1");
+    logFile->close();
+    QFile::remove(before);
+    QFile::rename(path, before);
+    logFile->open(QIODevice::Append | QIODevice::Text);
 }
 
 #ifdef Q_OS_WIN
@@ -273,6 +284,7 @@ int main(int argc, char *argv[])
     QApplication::setWindowIcon(programIcon());
 #endif
     // Windows open within the screen's free area (small screens, docks).
+    SeeThrough::install();
     WindowFit::install();
     // Names and messages from servers are never taken for formatted text.
     PlainTexts::install();
@@ -412,7 +424,10 @@ int main(int argc, char *argv[])
     // attempt), end at once.
     QElapsedTimer shutdownClock;
     shutdownClock.start();
-    const bool finished = WorkerThreads::shutdownAll(5000);
+    constexpr int ShutdownMs = 5000;
+    const bool workersEnded = WorkerThreads::shutdownAll(ShutdownMs);
+    const bool sessionsEnded = endRetiredSessions(qMax(0, ShutdownMs - int(shutdownClock.elapsed())));
+    const bool finished = workersEnded && sessionsEnded;
     qInfo("Shutdown: worker threads %s after %lld ms", finished ? "ended" : "still running",
           qlonglong(shutdownClock.elapsed()));
     if (loadBackupPreferences().removeRuntimeOnExit)

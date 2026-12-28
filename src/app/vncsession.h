@@ -108,7 +108,7 @@ private:
     };
 
     void run(VncConnectionSettings settings);
-    void queueInput(InputEvent event);
+    void queueInput(const InputEvent &event);
     void flushInput(void *client);
     // False when the memory could not be had.
     bool allocateFrame(int width, int height, int depth);

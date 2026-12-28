@@ -3,6 +3,7 @@
 
 #include "sessionendedpanel.h"
 #include "statusindicators.h"
+#include "seethrough.h"
 
 #include <QEvent>
 #include <QHBoxLayout>
@@ -16,12 +17,13 @@ SessionEndedPanel::SessionEndedPanel(Style style, QWidget *parent)
 {
     setObjectName(QStringLiteral("sessionEndedPanel"));
     setAttribute(Qt::WA_StyledBackground);
-    // Only this frame gets the border; buttons keep the normal style.
-    setStyleSheet(style == Style::Card
-                      ? QStringLiteral("#sessionEndedPanel { background: palette(window);"
-                                       " border: 1px solid palette(mid); border-radius: 8px; }")
-                      : QStringLiteral("#sessionEndedPanel { background: palette(window);"
-                                       " border-bottom: 1px solid palette(mid); }"));
+    if (style == Style::Card) {
+        SeeThrough::card(this, {.ground = QPalette::Window, .line = SeeThrough::middleLine});
+    } else {
+        // Only this frame gets the line; buttons keep the normal style.
+        setStyleSheet(QStringLiteral("#sessionEndedPanel { border-bottom: 1px solid palette(mid); }"));
+        SeeThrough::card(this, {.ground = QPalette::Window, .corners = SeeThrough::Corners::Square});
+    }
 
     m_title = new QLabel(this);
     applyTitleFont();

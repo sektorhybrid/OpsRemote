@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Thanos Athanasopoulos
 
 #include "opsremotestyle.h"
+#include "seethrough.h"
 
 #include <QAbstractButton>
 #include <QAbstractSpinBox>
@@ -287,7 +288,12 @@ void OpsRemoteStyle::drawComplexControl(ComplexControl control, const QStyleOpti
         const bool horizontal = bar->orientation == Qt::Horizontal;
         painter->save();
         painter->setRenderHint(QPainter::Antialiasing);
-        painter->fillRect(bar->rect, palette.color(QPalette::Window));
+        QPainterPath ground;
+        ground.addRect(bar->rect);
+        if (widget)
+            SeeThrough::fill(*painter, widget, ground, palette.color(QPalette::Window), SeeThrough::Part::Background);
+        else
+            painter->fillPath(ground, palette.color(QPalette::Window));
         QRectF slider = subControlRect(control, option, SC_ScrollBarSlider, widget);
         slider = horizontal ? slider.adjusted(1, 2.5, -1, -2.5) : slider.adjusted(2.5, 1, -2.5, -1);
         const bool hover = (bar->state & State_MouseOver)

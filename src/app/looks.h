@@ -3,6 +3,8 @@
 
 #pragma once
 
+#include "seethrough.h"
+
 #include <QColor>
 #include <QHash>
 #include <QList>
@@ -36,7 +38,7 @@ struct Look
     int interfaceFontSize = 0;
     bool windowBorder = true;
     int cornerRadius = 6; // 0 (square), 2, 4, 6, 8 or 10 px; see RoundedCorners
-    bool seeThroughLists = false; // the Messages and Transfers lists over the window
+    SeeThrough::Transparency transparency;
 
     bool isBuiltIn() const { return id.startsWith(QStringLiteral("builtin:")); }
     // Same appearance (name and id are not compared).

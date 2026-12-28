@@ -2,6 +2,9 @@
 // SPDX-FileCopyrightText: 2026 Thanos Athanasopoulos
 
 #include "localservers.h"
+
+#include "growthlimits.h"
+#include "panelmenu.h"
 #include "filedialogs.h"
 #include "appdirs.h"
 #include "listenaddress.h"
@@ -843,7 +846,8 @@ LocalServersWindow::LocalServersWindow(QWidget *parent) : QDialog(parent)
     m_http = new HttpFileServer(this);
     m_log = new QPlainTextEdit(this);
     m_log->setReadOnly(true);
-    m_log->setMaximumBlockCount(2000);
+    m_log->setMaximumBlockCount(Limits::load().textLines);
+    new PanelMenu(m_log, [] { return QStringList{QStringLiteral("local-servers")}; });
     for (QObject *server : {static_cast<QObject *>(m_tftp), static_cast<QObject *>(m_http)})
         connect(server, SIGNAL(logged(QString)), m_log, SLOT(appendPlainText(QString)));
 

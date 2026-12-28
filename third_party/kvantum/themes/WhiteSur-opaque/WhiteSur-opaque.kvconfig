@@ -432,6 +432,7 @@ text.normal.color=#333333
 text.focus.color=#242424
 text.press.color=#242424
 text.toggle.color=#242424
+text.toggle.inactive.color=#343434
 frame.expansion=0
 
 [Splitter]

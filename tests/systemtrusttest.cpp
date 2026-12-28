@@ -19,6 +19,7 @@
 #include <openssl/x509v3.h>
 
 #include <cstdio>
+#include <memory>
 
 static int failures = 0;
 
@@ -31,8 +32,8 @@ static void check(const char *name, bool good)
 
 struct Issued
 {
-    X509 *certificate;
-    EVP_PKEY *key;
+    std::shared_ptr<X509> certificate;
+    std::shared_ptr<EVP_PKEY> key;
 };
 
 // A certificate for names ("DNS:…,IP:…"; empty: an authority), signed by
@@ -50,7 +51,7 @@ static Issued issue(const char *commonName, const char *names, const Issued *iss
     X509_NAME_add_entry_by_txt(subject, "CN", MBSTRING_ASC,
                                reinterpret_cast<const unsigned char *>(commonName), -1, -1, 0);
     X509_set_subject_name(certificate, subject);
-    X509_set_issuer_name(certificate, issuer ? X509_get_subject_name(issuer->certificate) : subject);
+    X509_set_issuer_name(certificate, issuer ? X509_get_subject_name(issuer->certificate.get()) : subject);
     X509_NAME_free(subject);
     X509_set_pubkey(certificate, key);
     const auto add = [certificate](int kind, const char *value) {
@@ -63,14 +64,14 @@ static Issued issue(const char *commonName, const char *names, const Issued *iss
         add(NID_subject_alt_name, names);
     else
         add(NID_basic_constraints, "critical,CA:TRUE");
-    X509_sign(certificate, issuer ? issuer->key : key, EVP_sha256());
-    return {certificate, key};
+    X509_sign(certificate, issuer ? issuer->key.get() : key, EVP_sha256());
+    return {{certificate, X509_free}, {key, EVP_PKEY_free}};
 }
 
 static QByteArray pem(const Issued &issued)
 {
     BIO *out = BIO_new(BIO_s_mem());
-    PEM_write_bio_X509(out, issued.certificate);
+    PEM_write_bio_X509(out, issued.certificate.get());
     char *data = nullptr;
     const long size = BIO_get_mem_data(out, &data);
     const QByteArray text(data, qsizetype(size));

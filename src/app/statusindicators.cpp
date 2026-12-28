@@ -4,10 +4,12 @@
 #include "statusindicators.h"
 #include "tabactivity.h"
 #include "transfers.h"
+#include "seethrough.h"
 
 #include <QApplication>
 #include <QCoreApplication>
 #include <QPainter>
+#include <QPainterPath>
 #include <QEvent>
 #include <QFrame>
 #include <QHBoxLayout>
@@ -283,22 +285,6 @@ void MessagesIndicator::update()
 // in the text colour, read ones grey.
 namespace {
 
-bool listsSeeThrough = false;
-
-// The lists' card: the look's list colour, solid unless see-through lists
-// are chosen (some looks' colours are see-through themselves).
-QString listCardStyle(const QWidget *card)
-{
-    QColor base = card->palette().color(QPalette::Base);
-    base.setAlphaF(listsSeeThrough ? 0.88 : 1.0);
-    return QStringLiteral("QFrame#messageList { border: 1px solid palette(mid); border-radius: 8px; "
-                          "background: rgba(%1, %2, %3, %4); }")
-        .arg(base.red())
-        .arg(base.green())
-        .arg(base.blue())
-        .arg(base.alphaF(), 0, 'f', 2);
-}
-
 // A list shown over the window (not a window of its own: those land in
 // different places on X11, Wayland and Windows). While it is open, the rest
 // of its window gets nothing (as with a modal window): no pointer moves or
@@ -434,7 +420,7 @@ ListCard listCard(QWidget *anchor, const QString &title, const QString &buttonTe
     outer->setContentsMargins(0, 0, 0, 0);
     auto *card = new QFrame(popup);
     card->setObjectName(QStringLiteral("messageList"));
-    card->setStyleSheet(listCardStyle(card));
+    SeeThrough::card(card, {.part = SeeThrough::Part::Lists, .line = SeeThrough::middleLine});
     outer->addWidget(card);
     const int width = popup->fontMetrics().averageCharWidth() * 64;
     popup->setFixedWidth(width);
@@ -818,7 +804,9 @@ void TabMessageStrip::paintEvent(QPaintEvent *)
         ground = QColor::fromRgbF((ground.redF() + base.redF()) / 2, (ground.greenF() + base.greenF()) / 2,
                                   (ground.blueF() + base.blueF()) / 2);
     }
-    painter.fillRect(rect(), ground);
+    QPainterPath whole;
+    whole.addRect(rect());
+    SeeThrough::fill(painter, this, whole, ground, SeeThrough::Part::Background);
     if (m_movable) {
         // The handle: two columns of three dots, the accent colour under the
         // pointer.
@@ -1212,14 +1200,4 @@ void showTransferList(QWidget *anchor, const std::function<bool(QWidget *)> &inc
     rebuild();
     popup->show();
     popup->raise();
-}
-
-bool seeThroughLists()
-{
-    return listsSeeThrough;
-}
-
-void setSeeThroughLists(bool seeThrough)
-{
-    listsSeeThrough = seeThrough;
 }

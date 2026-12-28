@@ -2,6 +2,9 @@
 // SPDX-FileCopyrightText: 2026 Thanos Athanasopoulos
 
 #include "terminalpage.h"
+#include "seethrough.h"
+
+#include "sessionlogs.h"
 #include "filedrop.h"
 #include "filedialogs.h"
 #include "clipboard.h"
@@ -501,8 +504,8 @@ void TerminalPage::createTerminal()
             QApplication::beep();
         } else if (m_behaviour.bell == QStringLiteral("visual")) {
             // A short flash: the terminal is briefly dimmed.
-            m_terminal->setTerminalOpacity(0.6);
-            QTimer::singleShot(120, m_terminal, [this] { m_terminal->setTerminalOpacity(1.0); });
+            m_terminal->setTerminalOpacity(0.6 * SeeThrough::solid(SeeThrough::Part::Terminals));
+            QTimer::singleShot(120, m_terminal, [this] { m_terminal->setTerminalOpacity(SeeThrough::solid(SeeThrough::Part::Terminals)); });
         }
         if (m_behaviour.bell != QStringLiteral("none"))
             emit bell();
@@ -623,7 +626,7 @@ void TerminalPage::setFollowsFolder(bool on)
 void TerminalPage::saveTerminalOutput()
 {
     const auto filePath = FileDialogs::saveFileName(
-        this, QStringLiteral("Save Terminal Output"), QStringLiteral("terminal-output.txt"),
+        this, QStringLiteral("Save Terminal Output"), FileDialogs::proposedName({m_logName.isEmpty() ? QStringLiteral("terminal") : m_logName, QStringLiteral("output")}, QStringLiteral("txt")),
         QStringLiteral("Text files (*.txt);;All files (*)"));
     if (filePath.isEmpty())
         return;
@@ -1174,12 +1177,7 @@ void TerminalPage::setRecording(bool on)
     }
     if (m_recorder)
         return;
-    QString safeName = m_logName;
-    safeName.replace(QRegularExpression(QStringLiteral("[^A-Za-z0-9._@-]+")), QStringLiteral("_"));
-    const auto path = QDir(sessionLogFolder(m_logging)).filePath(
-        QStringLiteral("%1_%2.cast")
-            .arg(QDateTime::currentDateTime().toString(QStringLiteral("yyyy-MM-dd_HH-mm-ss")),
-                 safeName.isEmpty() ? QStringLiteral("terminal") : safeName));
+    const auto path = SessionLogs::newPath(sessionLogFolder(m_logging), m_logName, QStringLiteral("cast"));
     auto recorder = std::make_unique<CastRecorder>();
     QString error;
     if (!recorder->start(path, m_terminal->screenColumnsCount(), m_terminal->screenLinesCount(),
@@ -1221,14 +1219,19 @@ void TerminalPage::setLogging(const LoggingPreferences &preferences, const QStri
     }
     if (m_log)
         return;
-    const QString folder = sessionLogFolder(preferences);
+    openLog();
+}
+
+QString TerminalPage::logPath() const
+{
+    return m_log ? QFileInfo(*m_log).absoluteFilePath() : QString();
+}
+
+void TerminalPage::openLog()
+{
+    const QString folder = sessionLogFolder(m_logging);
     QDir().mkpath(folder);
-    QString safeName = name;
-    safeName.replace(QRegularExpression(QStringLiteral("[^A-Za-z0-9._@-]+")), QStringLiteral("_"));
-    const auto path = QDir(folder).filePath(
-        QStringLiteral("%1_%2.log")
-            .arg(QDateTime::currentDateTime().toString(QStringLiteral("yyyy-MM-dd_HH-mm-ss")),
-                 safeName.isEmpty() ? QStringLiteral("terminal") : safeName));
+    const auto path = SessionLogs::newPath(folder, m_logName, QStringLiteral("log"));
     m_log = new QFile(path, this);
     if (!m_log->open(QIODevice::Append)) {
         emit statusMessage(QStringLiteral("Cannot write the session log %1")
@@ -1238,6 +1241,7 @@ void TerminalPage::setLogging(const LoggingPreferences &preferences, const QStri
         return;
     }
     m_logAtLineStart = true;
+    emit logStarted();
 }
 
 void TerminalPage::logOutput(const QByteArray &data)
@@ -1273,6 +1277,11 @@ void TerminalPage::logOutput(const QByteArray &data)
     }
     m_log->write(text);
     m_log->flush();
+    // On in a new file, so that this part can go one day.
+    if (const qint64 part = SessionLogs::partBytes(m_logging.maxTotalMb); part > 0 && m_log->size() >= part) {
+        delete std::exchange(m_log, nullptr);
+        openLog();
+    }
 }
 
 void TerminalPage::setHighlightRules(const QList<HighlightRule> &rules)

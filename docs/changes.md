@@ -2,6 +2,27 @@
 
 Back to the [README](../README.md). Each version's details are in [Features](features.md).
 
+## Next
+
+- **26 network tools:** **Tools → Network Tools…** is new. Besides ping, traceroute (now also mtr), port scan, iperf3, downloads and HTTP requests it has DNS lookup, whois, subnet calculator, certificate, SSH server, mail domain and time server checks, SNMP, raw connections, largest packet, devices on the network, Wake-on-LAN, open ports, routes, hashes, Base64, log-on tokens (JWT), time stamps and a password generator, in one list with a search box. Most can also run from a server you are connected to over SSH (**Run from**); nothing is copied to it. What a tool needs and does not find is greyed out and explained.
+- **See-through windows:** **Preferences → Appearance → Effects** lets what is behind OpsRemote show through, separately for ten parts (background, cards, message boxes, buttons, tables, terminals, menus…), from 0 (solid) to 100 (half of it). Text, icons and remote desktops stay solid. Off by default; saved with the look. **See-through lists** moved here: if you had it on, the Messages and Transfers lists look as before. On Linux and macOS (Intel); not on Windows yet, and on X11 only with a compositor.
+- **Better tables:** tables have a save icon and a dot at the end of each line: copy a line, the whole table, or save it, also as **CSV**. Right-click copies a cell or the selection, and a column's title copies the column. File lists stay as they were.
+- **Passwords that fit anywhere:** the password generator can keep to signs that work in shells, configuration files and web addresses (`- _ .`, its default), or use many, all, your own or none.
+- **Memory stays within limits:** a server that sent output faster than it could be shown could fill the computer's memory, in SSH terminals, tunnels and X11 programs. It is now slowed down instead. Tables and output texts keep their newest lines (**Preferences → Tools → Limits**, 0 for no limit), and session logs together keep to 200 MB (**Preferences → Terminals → Session logging**); OpsRemote asks once before it deletes an old log.
+- **Harder to attack:** the programs are built with the compilers' full set of protections on all three systems. A hostile VNC server could crash OpsRemote, and a hostile web server fill the computer's memory; both are now refused.
+- **Unusual files no longer freeze Linux:** a session or settings file with a text such as `[a:]`, edited by hand or received from somebody, made OpsRemote on Linux stop answering. Files OpsRemote writes itself were never affected.
+- **Long texts no longer freeze:** a long result in the encoder and JWT tools, or a very long word in a table or message, could stop the window for many seconds. The first 1 MB is shown; **Copy All** and **Save…** give all of it.
+- **Quick connect with a password:** `ssh://user:password@host` took the password as part of the user name and showed it in the tab's title. It is now used for that log-on only and kept nowhere; entries saved with one are cleaned at the next start.
+- **Windows open in the middle:** on macOS, Preferences, SSH Tunnels, New Session and every other window opened in the top left corner of the screen; the same could happen on Linux and Windows with a taskbar at the top or left. New windows and dialogs now open in the middle of the OpsRemote window they belong to, on the same screen. On Linux with Wayland, the desktop itself decides where windows open.
+- **Rounded corners everywhere:** **Preferences → Appearance → Looks → Rounded corners** now also sets the cards, boxes, lists and tables of every window, at once; before, only the tabs and the session list followed it.
+- **Even window backgrounds:** some looks (Mojave among them) shaded their windows, which showed as stripes on large ones. Every window now has one colour.
+- **Readable in every look:** the selected session in the light WhiteSur looks was almost invisible while the window was in the background, and tooltips were hard to read in dark looks on GNOME.
+- **Scroll bars beside the text:** in the Mojave and Arc looks, scroll bars lay over the ends of lines; they now have a place of their own.
+- **Synchronise with many files:** comparing folders with thousands of files keeps the window usable.
+- **Preferences with an own X server:** with a program of your own set for XDMCP, opening Preferences could crash OpsRemote.
+- **Names for saved files:** every save window proposes a name (what, from where, when) and starts in the folder you used last.
+- **Looks with missing files:** a look whose theme files are not there is greyed out and says why, instead of being applied in part.
+
 ## 0.7.1
 
 - **Password log-ons on macOS:** on macOS, VNC servers with a password refused every log-on ("Authentication failed"), and Remote Desktop could not log on to Windows computers with the usual password check (Network Level Authentication with NTLM). A file both need was missing from the app; it is now included.

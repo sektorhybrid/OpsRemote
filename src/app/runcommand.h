@@ -88,7 +88,7 @@ private:
     void updateSummary();
     void rememberCommand(const QString &command);
     void fillRecentMenu();
-    QString resultsText(QChar separator, bool quote) const;
+    QList<QStringList> results(bool full) const; // the column names first
     bool running() const;
 
     Resolver m_resolver;

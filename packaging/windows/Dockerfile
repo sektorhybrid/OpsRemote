@@ -20,6 +20,13 @@ RUN dnf -y install \
         qt6-qtbase-devel qt6-qttools-devel perl \
     && dnf clean all
 
+# Protections against faults in memory for every library built below:
+# Fedora's own flags for mingw64-cmake, with stack protection for all functions
+# that need it. Only while the image is built; OpsRemote's are in
+# CMakeLists.txt.
+ARG MINGW64_CFLAGS="-O2 -g -pipe -Wall -Wp,-D_FORTIFY_SOURCE=2 -fexceptions -fstack-protector-strong"
+ARG MINGW64_CXXFLAGS="-O2 -g -pipe -Wall -Wp,-D_FORTIFY_SOURCE=2 -fexceptions -fstack-protector-strong"
+
 # OpenSSL from its long-term-support series (3.5, supported until 2030-04),
 # built here because Fedora's MinGW OpenSSL has had no update since 3.2.4
 # (February 2025), a series OpenSSL no longer maintains. It is installed over
@@ -36,6 +43,7 @@ RUN curl -fsSLo /tmp/openssl.tar.gz \
     && cd /tmp/openssl \
     && ./Configure mingw64 --cross-compile-prefix=x86_64-w64-mingw32- \
         --prefix=/usr/x86_64-w64-mingw32/sys-root/mingw --libdir=lib shared no-tests no-docs \
+        -fstack-protector-strong -D_FORTIFY_SOURCE=2 \
     && make -j"$(nproc)" \
     && make install_sw \
     && cd / && rm -rf /tmp/openssl /tmp/openssl.tar.gz
@@ -128,7 +136,7 @@ RUN dnf -y install patch && dnf clean all \
     && mkdir /tmp/freerdp && tar -C /tmp/freerdp --strip-components=1 -xf /tmp/freerdp.tar.gz \
     && for patch in /tmp/freerdp-patches/*.patch; do patch -d /tmp/freerdp -p1 --forward --batch --fuzz=0 < "${patch}" || exit 1; done \
     && mingw64-cmake -S /tmp/freerdp -B /tmp/freerdp/build -G Ninja \
-        -DCMAKE_C_FLAGS="-D__STDC_NO_THREADS__ -Wno-error=incompatible-pointer-types" \
+        -DCMAKE_C_FLAGS="${MINGW64_CFLAGS} -D__STDC_NO_THREADS__ -Wno-error=incompatible-pointer-types" \
         -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DWITH_MANPAGES=OFF \
         -DWITH_CLIENT=OFF -DWITH_CLIENT_COMMON=ON -DWITH_CLIENT_SDL=OFF -DWITH_SERVER=OFF \
         -DWITH_SAMPLE=OFF -DWITH_PROXY=OFF -DWITH_SHADOW=OFF -DWITH_PLATFORM_SERVER=OFF \
@@ -173,7 +181,7 @@ ARG LIBVNC_VERSION=0.9.15
 ARG LIBVNC_SHA256=62352c7795e231dfce044beb96156065a05a05c974e5de9e023d688d8ff675d7
 # CMAKE_POLICY_VERSION_MINIMUM: LibVNC 0.9.15 asks for a CMake older than
 # 3.5, which CMake 4 (Fedora 45) refuses without it.
-# Three upstream security fixes no LibVNCServer release has yet (Tight and
+# Four upstream security fixes no LibVNCServer release has yet (Tight and
 # UltraZip decoding), and our own for certificates checked by IP address; see
 # libvncserver/OPSREMOTE-CHANGES.md. A patch that no longer applies stops the
 # build.

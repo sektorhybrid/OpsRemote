@@ -149,6 +149,15 @@ public:
                    const QByteArray &file = {}, bool keepFile = false);
     // Ends the command under way, if any.
     void cancelCommands();
+    // Side channels, for Network Tools on this connection: none of them holds
+    // up the shell, unlike runCommand(). openStream(): a connection the server
+    // makes to host:port. startProgram(): a command run by sh on the server.
+    // Both answer with sideOpened(), sideData() and, in every case, one
+    // sideClosed(); the id returned names them.
+    int openStream(const QString &host, quint16 port);
+    int startProgram(const QString &script);
+    void writeSide(int id, const QByteArray &data);
+    void closeSide(int id);
     // Answers the prompts from the last inputRequired() signal, in order.
     void answerPrompts(const QStringList &answers);
     void cancelPrompts();
@@ -206,6 +215,11 @@ signals:
     void dropFolder(const QString &answer);
     void commandFinished(int id, int exitStatus, const QByteArray &output, bool truncated,
                          const QString &error, int milliseconds);
+    void sideOpened(int id);
+    void sideData(int id, const QByteArray &data);
+    // exitStatus: a program's, -1 for a connection or when unknown. error:
+    // why it could not be opened, or empty.
+    void sideClosed(int id, int exitStatus, const QString &error);
     void dataReceived(const QByteArray &data);
     void disconnected(const QString &reason, bool error);
 

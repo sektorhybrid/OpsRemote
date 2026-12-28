@@ -67,6 +67,7 @@
 #include "sftppanel.h"
 #include "tabactivity.h"
 #include "terminalpage.h"
+#include "seethrough.h"
 
 #include <QAction>
 #include <QActionGroup>
@@ -280,9 +281,9 @@ int loadCornerRadiusPreference();
 
 void saveCornerRadiusPreference(int radius);
 
-bool loadSeeThroughListsPreference();
+SeeThrough::Transparency loadTransparencyPreference();
 
-void saveSeeThroughListsPreference(bool seeThrough);
+void saveTransparencyPreference(const SeeThrough::Transparency &transparency);
 
 void saveDarkTerminalColorScheme(const QString &scheme);
 

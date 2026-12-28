@@ -260,7 +260,7 @@ RdpPage::RdpPage(const RdpConnectionSettings &settings, QWidget *parent)
                                        : 30000);
     connect(m_pasteStallTimer, &QTimer::timeout, this, [this] {
         endPaste(TransferList::State::Failed,
-                 QStringLiteral("The remote computer stopped copying the files (nothing asked for 30 seconds)."));
+                 QStringLiteral("The remote computer stopped copying the files (nothing asked for 30 s)."));
     });
     connect(m_session, &RdpSession::localFilesWithdrawn, this, [this] {
         endPaste(TransferList::State::Failed,

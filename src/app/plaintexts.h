@@ -24,6 +24,10 @@ namespace PlainTexts {
 // shown as it is, to find one of our own that did not say so.
 void install();
 
+// Tooltips in the colours of the look; after each change of it (before a
+// tooltip shows it is made sure again).
+void colourTips();
+
 // widget's tooltips are formatted texts of our own.
 void allowFormattedTips(QWidget *widget);
 

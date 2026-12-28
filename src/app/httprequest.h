@@ -15,6 +15,8 @@
 #include <QStringList>
 #include <QUrl>
 
+#include <functional>
+
 class QSslSocket;
 class QTimer;
 
@@ -71,6 +73,7 @@ struct HttpResponse
     qint64 firstByteMs = -1;
     qint64 totalMs = -1;
     QHostAddress address;
+    QString through; // the server that made the connection, if not this computer
     quint16 port = 0;
     // TLS
     bool tls = false;
@@ -91,6 +94,13 @@ public:
     explicit HttpRequester(QObject *parent = nullptr);
     ~HttpRequester() override;
 
+    // Connections are made by this instead (Network Tools: from a server);
+    // through: its name, empty for this computer (then connections are made
+    // here).
+    using Connected = std::function<void(QSslSocket *socket, const QString &error, double milliseconds)>;
+    using Connector = std::function<void(const QString &host, quint16 port, QObject *context, Connected connected)>;
+    void setConnector(const QString &through, Connector connector);
+
     void send(const HttpRequestSpec &spec);
     void cancel();
     bool busy() const { return m_busy; }
@@ -104,6 +114,8 @@ signals:
 private:
     void start(const QUrl &url);
     void connectTo(const QHostAddress &address);
+    void takeSocket(QSslSocket *socket);
+    void startTls();
     void sendRequest();
     void readSocket();
     bool parseHead();
@@ -111,6 +123,9 @@ private:
     void complete(const QString &error);
     void cleanup();
 
+    QString m_through;
+    Connector m_connector;
+    QObject *m_link = nullptr; // a connection being made by m_connector
     HttpRequestSpec m_spec;
     QUrl m_url;
     QString m_method;

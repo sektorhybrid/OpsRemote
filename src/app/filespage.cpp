@@ -2,6 +2,9 @@
 // SPDX-FileCopyrightText: 2026 Thanos Athanasopoulos
 
 #include "filespage.h"
+
+#include "growthlimits.h"
+#include "panelmenu.h"
 #include "statusindicators.h"
 
 #include "jumphost.h"
@@ -27,7 +30,6 @@
 #include <QVBoxLayout>
 
 namespace {
-constexpr int MaximumLogLines = 5000;
 }
 
 FilesPage::FilesPage(const FtpConnectionSettings &settings, bool canSavePassword, QWidget *parent)
@@ -88,11 +90,12 @@ void FilesPage::build(const QString &user, const QString &host, bool log)
         barLayout->addWidget(m_logButton);
         m_log = new QPlainTextEdit(splitter);
         m_log->setReadOnly(true);
-        m_log->setMaximumBlockCount(MaximumLogLines);
+        m_log->setMaximumBlockCount(Limits::load().textLines);
         m_log->setLineWrapMode(QPlainTextEdit::NoWrap);
         m_log->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
         m_log->setVisible(false);
         splitter->addWidget(m_log);
+        new PanelMenu(m_log, [this] { return QStringList{QStringLiteral("ftp"), m_ftpSettings.host}; });
         splitter->setStretchFactor(0, 3);
         splitter->setStretchFactor(1, 1);
         connect(m_logButton, &QToolButton::toggled, m_log, &QWidget::setVisible);

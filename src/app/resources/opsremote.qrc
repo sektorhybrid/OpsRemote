@@ -11,4 +11,7 @@
         <file alias="opsremote-128.png">icons/opsremote-128.png</file>
         <file alias="opsremote-256.png">icons/opsremote-256.png</file>
     </qresource>
+    <qresource prefix="/">
+        <file alias="words.txt">../../../third_party/bip39-words/english.txt</file>
+    </qresource>
 </RCC>

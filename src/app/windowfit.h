@@ -4,18 +4,25 @@
 #pragma once
 
 #include <QObject>
+#include <QRect>
 
+class QScreen;
 class QScrollArea;
 class QTabWidget;
 class QWidget;
 
 // Every window opens within the free area of its screen: one that would be
 // taller or wider than it is made smaller, and one partly off the screen is
-// moved onto it (once, when it first opens; the user can resize it after).
+// moved onto it (once, when it first opens; the user can resize it after). It
+// opens in the middle of the window it was opened from, or of the screen when
+// OpsRemote shows none.
 // Content that can't shrink that far belongs in a scroll area
 // (scrollablePage); OPSREMOTE_TEST_WINDOW_FIT=1 logs the windows whose
 // smallest size is still bigger than the screen, to find them.
 namespace WindowFit {
+
+// The part of the screen windows may use: without a taskbar, menu bar or Dock.
+QRect freeArea(const QScreen *screen);
 
 // Watches the whole application; call once, after QApplication exists.
 void install();

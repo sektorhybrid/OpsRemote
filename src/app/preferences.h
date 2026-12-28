@@ -214,6 +214,10 @@ struct LoggingPreferences
     bool timestamps = true;
     bool plainText = true; // strips colours and other escape sequences
     bool record = false; // also records every session as an asciinema .cast
+    int maxTotalMb = 200; // all logs together, the oldest are deleted; 0: no limit
+    // The user knows of the limit: chose it, or was asked when the logs first
+    // were over it. Nothing is deleted before.
+    bool limitKnown = false;
 
     bool operator==(const LoggingPreferences &) const = default;
 };

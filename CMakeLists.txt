@@ -27,6 +27,26 @@ include(CheckPIESupported)
 check_pie_supported()
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
+# Protections against faults in memory, for OpsRemote and what is built with
+# it: a damaged stack or an overflowing copy ends the program instead of
+# running foreign code, and the table of library functions is read-only. The
+# libraries of the build images get the same in packaging/*/Dockerfile and
+# build-deps-macos.sh. Not in the memory check, which looks for itself.
+if(NOT CMAKE_CXX_FLAGS MATCHES "-fsanitize")
+    # Copies are only checked in optimised code.
+    add_compile_options(-fstack-protector-strong
+        "$<$<CONFIG:Release,RelWithDebInfo>:-U_FORTIFY_SOURCE;-D_FORTIFY_SOURCE=2>")
+    if(MINGW)
+        add_link_options(-fstack-protector-strong)
+    elseif(NOT APPLE)
+        add_compile_options(-fstack-clash-protection)
+        add_link_options(-Wl,-z,relro,-z,now)
+    endif()
+endif()
+# Builds for tests stop at an index outside a list of the C++ library;
+# packages (Release) go on, as users would only see a crash.
+add_compile_definitions("$<$<NOT:$<CONFIG:Release>>:_GLIBCXX_ASSERTIONS>")
+
 find_package(Qt6 6.4 REQUIRED COMPONENTS Widgets Network Svg SerialPort)
 find_package(yaml-cpp REQUIRED)
 # yaml-cpp before 0.8 exports its target without a namespace.
@@ -106,12 +126,63 @@ add_test(NAME tcp-socket COMMAND tcp-socket-test)
 # Labels, message boxes and tooltips show texts as they are.
 add_executable(plain-texts-test EXCLUDE_FROM_ALL
     tests/plaintextstest.cpp
+    src/app/longwords.cpp
     src/app/plaintexts.cpp
 )
 target_include_directories(plain-texts-test PRIVATE src/app)
 target_link_libraries(plain-texts-test PRIVATE Qt6::Widgets)
 add_test(NAME plain-texts COMMAND plain-texts-test)
 set_tests_properties(plain-texts PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+# A very long word does not hold up a text box.
+add_executable(long-words-test EXCLUDE_FROM_ALL
+    tests/longwordstest.cpp
+    src/app/longwords.cpp
+)
+target_include_directories(long-words-test PRIVATE src/app)
+target_link_libraries(long-words-test PRIVATE Qt6::Widgets)
+add_test(NAME long-words COMMAND long-words-test)
+set_tests_properties(long-words PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+# Tables as CSV: quotes, no formulas.
+add_executable(csv-test EXCLUDE_FROM_ALL
+    tests/csvtest.cpp
+    src/app/csv.cpp
+)
+target_include_directories(csv-test PRIVATE src/app)
+target_link_libraries(csv-test PRIVATE Qt6::Core)
+add_test(NAME csv COMMAND csv-test)
+# Which session logs are deleted, and input a server does not take.
+add_executable(limits-test EXCLUDE_FROM_ALL
+    tests/limitstest.cpp
+    src/app/sessionlogs.cpp
+)
+target_include_directories(limits-test PRIVATE src/app)
+target_link_libraries(limits-test PRIVATE Qt6::Core)
+add_test(NAME limits COMMAND limits-test)
+# Damaged and forged answers from the network (DNS, SNMP, TLS, SSH, STARTTLS,
+# and what the programs on a server print).
+add_executable(messages-test EXCLUDE_FROM_ALL
+    tests/messagestest.cpp
+    src/app/nettools/dnsmessage.cpp
+    src/app/nettools/greetings.cpp
+    src/app/nettools/snmpmessage.cpp
+    src/platform/programreaders.cpp
+)
+target_include_directories(messages-test PRIVATE src/app/nettools src/platform)
+target_link_libraries(messages-test PRIVATE Qt6::Network PkgConfig::LIBCRYPTO PkgConfig::SODIUM)
+add_test(NAME messages COMMAND messages-test)
+# Web servers whose answer never ends: tests the Qt it runs with, not in ctest
+# (private/2-change/patches.md).
+add_executable(endless-answer-test EXCLUDE_FROM_ALL tests/endlessanswertest.cpp)
+target_link_libraries(endless-answer-test PRIVATE Qt6::Network)
+# Choosing files and folders.
+add_executable(file-dialogs-test EXCLUDE_FROM_ALL
+    tests/filedialogstest.cpp
+    src/app/filedialogs.cpp
+)
+target_include_directories(file-dialogs-test PRIVATE src/app)
+target_link_libraries(file-dialogs-test PRIVATE Qt6::Widgets)
+add_test(NAME file-dialogs COMMAND file-dialogs-test)
+set_tests_properties(file-dialogs PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 # Server certificates: issuer, name, dates, chain.
 add_executable(system-trust-test EXCLUDE_FROM_ALL
     tests/systemtrusttest.cpp
@@ -222,8 +293,44 @@ qt_add_executable(opsremote
     src/app/keymanager.cpp
     src/app/kvantumthemes.cpp
     src/app/kvantumthemes.h
-    src/app/networktools.cpp
-    src/app/networktools.h
+    src/app/nettools/computerpages.cpp
+    src/app/nettools/dnsclient.cpp
+    src/app/nettools/dnsclient.h
+    src/app/nettools/dnsmessage.cpp
+    src/app/nettools/dnsmessage.h
+    src/app/nettools/greetings.cpp
+    src/app/nettools/greetings.h
+    src/app/nettools/namepages.cpp
+    src/app/nettools/nettoolstest.cpp
+    src/app/nettools/nettoolstest.h
+    src/app/nettools/networktools.cpp
+    src/app/nettools/networktools.h
+    src/app/nettools/reachpages.cpp
+    src/app/nettools/servicepages.cpp
+    src/app/nettools/snmpmessage.cpp
+    src/app/nettools/snmpmessage.h
+    src/app/nettools/textpages.cpp
+    src/app/nettools/statuspanel.cpp
+    src/app/nettools/statuspanel.h
+    src/app/nettools/toollogic.cpp
+    src/app/nettools/toollogic.h
+    src/app/nettools/toolpage.cpp
+    src/app/nettools/toolpage.h
+    src/app/nettools/toolplace.cpp
+    src/app/nettools/toolplace.h
+    src/app/nettools/toolpreferences.cpp
+    src/app/nettools/toolpreferences.h
+    src/app/nettools/tooltasks.cpp
+    src/app/nettools/tooltasks.h
+    src/app/nettools/transferpages.cpp
+    src/platform/icmp.h
+    src/platform/networktables.h
+    src/platform/programreaders.cpp
+    src/platform/programreaders.h
+    src/app/lineicons.cpp
+    src/app/tablebox.cpp
+    src/app/tabletest.cpp
+    src/app/tabletest.h
     src/app/looks.cpp
     src/app/looks.h
     src/app/opsremotestyle.cpp
@@ -236,8 +343,17 @@ qt_add_executable(opsremote
     src/platform/taskbarpin.h
     src/app/systemtrust.cpp
     src/app/systemtrust.h
+    src/app/longwords.cpp
+    src/app/longwords.h
     src/app/plaintexts.cpp
     src/app/plaintexts.h
+    src/app/accentbutton.cpp
+    src/app/picturecolours.cpp
+    src/app/seethrough.cpp
+    src/app/seethroughtest.cpp
+    src/app/themetest.cpp
+    src/app/panelmenu.cpp
+    src/app/panelmenu.h
     src/app/portforward.cpp
     src/app/proxy.cpp
     src/app/proxy.h
@@ -278,11 +394,18 @@ qt_add_executable(opsremote
     src/app/sshfiles.h
     src/app/ftpclient.cpp
     src/app/ftpclient.h
+    src/app/growthlimits.cpp
+    src/app/growthlimits.h
     src/app/listenaddress.cpp
     src/app/newentry.cpp
+    src/app/csv.cpp
+    src/app/csv.h
+    src/app/hostlookup.h
     src/app/httprequest.cpp
     src/app/httprequestpage.cpp
     src/app/runcommand.cpp
+    src/app/sessionlogs.cpp
+    src/app/sessionlogs.h
     src/app/listenaddress.h
     src/app/ftpoptions.cpp
     src/app/ftpoptions.h
@@ -361,7 +484,7 @@ if(WIN32)
     # The executable's own icon (Explorer, shortcuts).
     target_sources(opsremote PRIVATE src/app/resources/opsremote.rc)
     # Sockets for SSH connections through jump hosts.
-    target_link_libraries(opsremote PRIVATE ws2_32 psapi)
+    target_link_libraries(opsremote PRIVATE ws2_32 psapi iphlpapi)
 endif()
 
 option(OPSREMOTE_BUNDLE
@@ -439,11 +562,13 @@ add_dependencies(opsremote-data opsremote)
 # Operating-system services (src/platform): one file per system for the
 # parts that call its APIs; everything else stays in src/app.
 # src/app too: platform files use a few of its headers (conpty.h: streamconnection.h).
-target_include_directories(opsremote PRIVATE src/platform src/app)
+target_include_directories(opsremote PRIVATE src/platform src/app src/app/nettools)
 if(WIN32)
     target_sources(opsremote PRIVATE
         src/platform/appdirs_windows.cpp
         src/platform/commandline_windows.cpp
+        src/platform/icmp_windows.cpp
+        src/platform/networktables_windows.cpp
         src/platform/pageant_windows.cpp
         src/platform/programoutput_windows.cpp
         src/platform/stayactive_none.cpp
@@ -457,6 +582,7 @@ else()
     target_sources(opsremote PRIVATE
         src/platform/appdirs_unix.cpp
         src/platform/commandline_unix.cpp
+        src/platform/icmp_unix.cpp
         src/platform/pageant_none.cpp
         src/platform/programoutput_unix.cpp
         src/platform/taskbarpin_none.cpp
@@ -465,6 +591,7 @@ else()
     if(APPLE)
         target_sources(opsremote PRIVATE
             src/platform/appdirs_macos.cpp
+            src/platform/networktables_macos.cpp
             src/platform/processinfo_libproc.cpp
             src/platform/stayactive_macos.cpp
             src/platform/systemcredentials_keychain.cpp
@@ -472,6 +599,8 @@ else()
         target_link_libraries(opsremote PRIVATE "-framework Security" "-framework CoreFoundation")
     else()
         target_sources(opsremote PRIVATE
+            src/platform/compositing_linux.cpp
+            src/platform/networktables_linux.cpp
             src/platform/processinfo_proc.cpp
             src/platform/stayactive_none.cpp
             src/platform/systemcredentials_libsecret.cpp

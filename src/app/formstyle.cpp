@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Thanos Athanasopoulos
 
 #include "formstyle.h"
+#include "seethroughstyle.h"
 
 #include <QFormLayout>
 #include <QProxyStyle>
@@ -9,7 +10,7 @@
 
 namespace {
 
-class CommonFormRules final : public QProxyStyle
+class CommonFormRules : public QProxyStyle
 {
 public:
     explicit CommonFormRules(QStyle *style) : QProxyStyle(style) { setObjectName(style->objectName()); }
@@ -35,7 +36,7 @@ public:
 
 QStyle *withCommonFormRules(QStyle *style)
 {
-    return style->styleHint(QStyle::SH_FormLayoutFieldGrowthPolicy) == QFormLayout::AllNonFixedFieldsGrow
-               ? style
-               : new CommonFormRules(style);
+    const bool complete = style->styleHint(QStyle::SH_FormLayoutFieldGrowthPolicy) == QFormLayout::AllNonFixedFieldsGrow
+                          && dynamic_cast<SeeThroughLayer *>(style);
+    return complete ? style : new SeeThroughStyle<CommonFormRules>(style);
 }

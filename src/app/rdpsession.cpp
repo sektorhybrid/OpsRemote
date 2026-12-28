@@ -3,6 +3,8 @@
 
 #include "rdpsession.h"
 
+#include "growthlimits.h"
+
 #include "sessionthread.h"
 #include "reconnect.h"
 #include "appdirs.h"
@@ -801,7 +803,15 @@ void RdpSession::queueInput(const InputEvent &event)
 {
     {
         QMutexLocker locker(&m_inputMutex);
-        m_inputQueue.append(event);
+        using WaitingInput::Kind;
+        const bool moves = event.type == InputEvent::Mouse && event.flags == PTR_FLAGS_MOVE;
+        const bool key = event.type == InputEvent::Key || event.type == InputEvent::Unicode;
+        const bool button = (event.type == InputEvent::Mouse && (event.flags & (PTR_FLAGS_BUTTON1 | PTR_FLAGS_BUTTON2 | PTR_FLAGS_BUTTON3)))
+                            || event.type == InputEvent::ExtendedMouse;
+        const Kind kind = moves ? Kind::Move
+                          : event.type == InputEvent::Resize || event.type == InputEvent::Synchronize ? Kind::Newest
+                          : (key && !event.down) || (button && !(event.flags & PTR_FLAGS_DOWN)) ? Kind::Release : Kind::Press;
+        WaitingInput::add(m_inputQueue, event, kind, [](const InputEvent &a, const InputEvent &b) { return a.type == b.type && a.flags == b.flags; });
     }
     SetEvent(m_inputEvent);
 }

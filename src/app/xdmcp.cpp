@@ -2,6 +2,9 @@
 // SPDX-FileCopyrightText: 2026 Thanos Athanasopoulos
 
 #include "xdmcp.h"
+
+#include "growthlimits.h"
+#include "panelmenu.h"
 #include "formcard.h"
 #include "inheritance.h"
 #include "preferences.h"
@@ -50,6 +53,7 @@ int freeDisplay()
     return 99;
 }
 
+#ifdef Q_OS_WIN
 QString windowsXServer(const QString &kind)
 {
     const QStringList roots{qEnvironmentVariable("ProgramFiles"), qEnvironmentVariable("ProgramFiles(x86)"),
@@ -65,6 +69,7 @@ QString windowsXServer(const QString &kind)
     }
     return QStandardPaths::findExecutable(QFileInfo(relative).fileName());
 }
+#endif
 }
 
 XdmcpOptions XdmcpOptions::overriddenBy(const XdmcpOptions &session) const
@@ -369,13 +374,14 @@ XdmcpPage::XdmcpPage(const QString &name, const QString &host, quint16 port, con
     logTitle->setForegroundRole(QPalette::PlaceholderText);
     m_log = new QPlainTextEdit(this);
     m_log->setReadOnly(true);
-    m_log->setMaximumBlockCount(2000);
+    m_log->setMaximumBlockCount(Limits::load().textLines);
     m_log->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
     layout->addWidget(title);
     layout->addWidget(m_state);
     layout->addLayout(buttons);
     layout->addWidget(logTitle);
     layout->addWidget(m_log, 1);
+    new PanelMenu(m_log, [] { return QStringList{QStringLiteral("x-server")}; });
     connect(m_restart, &QPushButton::clicked, this, &XdmcpPage::start);
     connect(m_stop, &QPushButton::clicked, this, &XdmcpPage::stop);
     start();

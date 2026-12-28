@@ -2,6 +2,10 @@
 // SPDX-FileCopyrightText: 2026 Thanos Athanasopoulos
 
 #include "sftpsync.h"
+
+#include "growthlimits.h"
+#include "panelmenu.h"
+#include "tablebox.h"
 #include "filedialogs.h"
 
 #include <QCheckBox>
@@ -19,6 +23,7 @@
 #include <QLineEdit>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QSet>
 #include <QTreeWidget>
 #include <QVBoxLayout>
 
@@ -83,8 +88,10 @@ SftpSyncDialog::SftpSyncDialog(RemoteFileSession *session, const QString &remote
     m_list = new QTreeWidget(this);
     m_list->setRootIsDecorated(false);
     m_list->setHeaderLabels({QStringLiteral("Action"), QStringLiteral("Path"), QStringLiteral("Size")});
+    m_list->header()->setStretchLastSection(false);
     m_list->header()->setSectionResizeMode(1, QHeaderView::Stretch);
-    layout->addWidget(m_list, 1);
+    layout->addWidget(new TableBox(m_list), 1);
+    new PanelMenu(m_list, [] { return QStringList{QStringLiteral("sync-preview")}; });
     m_status = new QLabel(QStringLiteral("Choose the folders, then Preview to see what would change."), this);
     m_status->setWordWrap(true);
     layout->addWidget(m_status);
@@ -222,24 +229,39 @@ void SftpSyncDialog::compare(const QList<SftpTreeEntry> &remoteEntries)
         }
         extra.sort();
         // A folder that goes takes its contents with it.
+        // Its folders are looked up, not the whole list gone through for each
+        // path: that took 6 s for 12,000 files, with the window frozen.
+        QSet<QString> gone;
         for (const auto &path : std::as_const(extra)) {
-            const bool inside = std::any_of(m_plan.deletions.cbegin(), m_plan.deletions.cend(),
-                                            [&path](const QString &folder) {
-                                                return path.startsWith(folder + QLatin1Char('/'));
-                                            });
-            if (!inside)
+            bool inside = false;
+            for (qsizetype slash = path.lastIndexOf(QLatin1Char('/')); slash > 0 && !inside; slash = path.lastIndexOf(QLatin1Char('/'), slash - 1))
+                inside = gone.contains(path.left(slash));
+            if (!inside) {
+                gone.insert(path);
                 m_plan.deletions.append(path);
+            }
         }
     }
 
-    for (const auto &path : std::as_const(m_plan.folders))
-        new QTreeWidgetItem(m_list, {QStringLiteral("Create folder"), path, QString()});
-    for (const auto &path : std::as_const(m_plan.copies)) {
-        new QTreeWidgetItem(m_list, {target.contains(path) ? QStringLiteral("Update") : QStringLiteral("Copy"),
-                                     path, sizeText(source.value(path).size)});
-    }
+    // Deletions first: they are what one wants to see. Sync does the whole
+    // plan, shown or not.
+    const int most = Limits::load().tableRows;
+    QList<QTreeWidgetItem *> lines;
+    const auto show = [&](const QString &action, const QString &path, const QString &size) {
+        if (most == 0 || lines.size() < most)
+            lines << new QTreeWidgetItem({action, path, size});
+    };
     for (const auto &path : std::as_const(m_plan.deletions))
-        new QTreeWidgetItem(m_list, {QStringLiteral("Delete"), path, QString()});
+        show(QStringLiteral("Delete"), path, QString());
+    for (const auto &path : std::as_const(m_plan.folders))
+        show(QStringLiteral("Create folder"), path, QString());
+    for (const auto &path : std::as_const(m_plan.copies))
+        show(target.contains(path) ? QStringLiteral("Update") : QStringLiteral("Copy"), path, sizeText(source.value(path).size));
+    m_list->addTopLevelItems(lines);
+    const qsizetype all = m_plan.deletions.size() + m_plan.folders.size() + m_plan.copies.size();
+    const QString shown = all <= lines.size() ? QString()
+                                              : QStringLiteral(" The first %1 of %2 are shown (Preferences → Tools → Limits); Sync does all of them.")
+                                                    .arg(Limits::number(lines.size()), Limits::number(all));
     m_planReady = !m_plan.folders.isEmpty() || !m_plan.copies.isEmpty() || !m_plan.deletions.isEmpty();
     setBusy(false, m_planReady
                        ? QStringLiteral("%1 file(s) to copy (%2), %3 folder(s) to create, %4 to delete. "
@@ -247,7 +269,7 @@ void SftpSyncDialog::compare(const QList<SftpTreeEntry> &remoteEntries)
                              .arg(m_plan.copies.size())
                              .arg(sizeText(m_plan.bytes))
                              .arg(m_plan.folders.size())
-                             .arg(m_plan.deletions.size())
+                             .arg(m_plan.deletions.size()) + shown
                        : QStringLiteral("Already in sync: nothing to do."));
 }
 

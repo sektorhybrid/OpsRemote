@@ -409,21 +409,15 @@ void saveCornerRadiusPreference(int radius)
     savePreferencesSection("ui", ui);
 }
 
-bool loadSeeThroughListsPreference()
+SeeThrough::Transparency loadTransparencyPreference()
 {
-    try {
-        if (const auto ui = loadPreferencesSection("ui"); ui["see_through_lists"])
-            return ui["see_through_lists"].as<bool>();
-    } catch (const YAML::Exception &) {
-        // An invalid value uses the default.
-    }
-    return Look().seeThroughLists;
+    return SeeThrough::fromYaml(loadPreferencesSection("ui")["transparency"]);
 }
 
-void saveSeeThroughListsPreference(bool seeThrough)
+void saveTransparencyPreference(const SeeThrough::Transparency &transparency)
 {
     auto ui = loadPreferencesSection("ui");
-    ui["see_through_lists"] = seeThrough;
+    ui["transparency"] = SeeThrough::toYaml(transparency);
     savePreferencesSection("ui", ui);
 }
 

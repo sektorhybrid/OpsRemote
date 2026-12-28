@@ -20,8 +20,14 @@ QString openFileName(QWidget *parent, const QString &caption = QString(), const 
                      const QString &filter = QString());
 QStringList openFileNames(QWidget *parent, const QString &caption = QString(),
                           const QString &folder = QString(), const QString &filter = QString());
-QString saveFileName(QWidget *parent, const QString &caption = QString(), const QString &folder = QString(),
+// name: what is proposed (proposedName); without a folder in the one last
+// saved in, at first Documents. Typed without an ending, it gets the proposed
+// one's.
+QString saveFileName(QWidget *parent, const QString &caption, const QString &name,
                      const QString &filter = QString());
+// "ping_server.example.com_2026-12-27_17-05-09.txt": the parts that are not
+// empty, without what a file name cannot have, and when. ending: "txt".
+QString proposedName(const QStringList &parts, const QString &ending);
 QString existingDirectory(QWidget *parent, const QString &caption = QString(),
                           const QString &folder = QString());
 

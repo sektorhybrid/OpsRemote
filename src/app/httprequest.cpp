@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Thanos Athanasopoulos
 
 #include "httprequest.h"
+#include "hostlookup.h"
 #include "tcpconnected.h"
 
 #include <QHostInfo>
@@ -11,7 +12,14 @@
 
 #include <zlib.h>
 
+#include <utility>
+
 namespace {
+
+// What a server may send before it is too much.
+constexpr qsizetype MaximumHead = 256 * 1024;
+constexpr qsizetype MaximumChunkLine = 8192;
+constexpr qsizetype MaximumUnpacked = 512LL * 1024 * 1024; // of a compressed body
 
 bool isIpAddress(const QString &host)
 {
@@ -100,7 +108,7 @@ QByteArray HttpRequester::decompress(const QByteArray &data, const QByteArray &e
         if (result != Z_OK && result != Z_STREAM_END)
             break;
         output.append(buffer, int(sizeof buffer - stream.avail_out));
-        if (output.size() > 512LL * 1024 * 1024)
+        if (output.size() > MaximumUnpacked)
             break; // a decompression bomb
     }
     inflateEnd(&stream);
@@ -119,6 +127,8 @@ QByteArray HttpRequester::decompress(const QByteArray &data, const QByteArray &e
             if (result != Z_OK && result != Z_STREAM_END)
                 break;
             output.append(buffer, int(sizeof buffer - raw.avail_out));
+            if (output.size() > MaximumUnpacked)
+                break;
         }
         inflateEnd(&raw);
     }
@@ -139,6 +149,12 @@ void HttpRequester::send(const HttpRequestSpec &spec)
     m_timeout->start(qMax(1, spec.timeoutSeconds) * 1000);
     QUrl url = QUrl::fromUserInput(spec.url.trimmed());
     start(url);
+}
+
+void HttpRequester::setConnector(const QString &through, Connector connector)
+{
+    m_through = through;
+    m_connector = through.isEmpty() ? nullptr : std::move(connector);
 }
 
 void HttpRequester::cancel()
@@ -183,6 +199,25 @@ void HttpRequester::start(const QUrl &url)
             m_connectPort = port;
     }
     m_response.port = m_connectPort;
+    if (m_connector) {
+        m_response.through = m_through;
+        m_link = new QObject(this);
+        m_connector(m_connectHost, m_connectPort, m_link, [this, generation](QSslSocket *socket, const QString &error, double milliseconds) {
+            if (generation != m_generation)
+                return;
+            if (!socket) {
+                complete(error);
+                return;
+            }
+            m_response.connectMs = qint64(milliseconds);
+            takeSocket(socket);
+            if (m_response.tls)
+                startTls();
+            else
+                sendRequest();
+        });
+        return;
+    }
     if (isIpAddress(m_connectHost)) {
         connectTo(QHostAddress(m_connectHost));
         return;
@@ -196,7 +231,7 @@ void HttpRequester::start(const QUrl &url)
         m_lookupId = -1;
         m_response.dnsMs = lookup.elapsed();
         if (info.error() != QHostInfo::NoError || info.addresses().isEmpty()) {
-            complete(QStringLiteral("%1 could not be found: %2").arg(m_connectHost, info.errorString()));
+            complete(lookupProblem(m_connectHost, info));
             return;
         }
         // IPv4 first: the one most networks reach.
@@ -214,18 +249,30 @@ void HttpRequester::start(const QUrl &url)
 void HttpRequester::connectTo(const QHostAddress &address)
 {
     m_response.address = address;
-    m_socket = new QSslSocket(this);
+    auto *socket = new QSslSocket(this);
     QElapsedTimer step;
     step.start();
-    const int generation = m_generation;
-    onTcpConnected(m_socket, this, [this, step]() mutable {
+    onTcpConnected(socket, this, [this, step] {
         m_response.connectMs = step.elapsed();
-        step.restart();
-        if (!m_response.tls)
+        if (m_response.tls)
+            startTls();
+        else
             sendRequest();
     });
+    takeSocket(socket);
+    socket->connectToHost(address, m_connectPort);
+}
+
+// The name sent in the TLS handshake (SNI) and checked on the certificate:
+// the one asked for, or the URL's host. An address sends none.
+void HttpRequester::startTls()
+{
+    const QString name = m_overridesApply && !m_spec.sni.trimmed().isEmpty() ? m_spec.sni.trimmed() : m_url.host();
+    m_response.sniSent = isIpAddress(name) ? QString() : name;
+    QElapsedTimer step;
+    step.start();
     connect(m_socket, &QSslSocket::encrypted, this, [this, step] {
-        m_response.tlsMs = step.elapsed() - qMax<qint64>(0, m_response.connectMs);
+        m_response.tlsMs = step.elapsed();
         m_response.tlsProtocol = [](QSsl::SslProtocol protocol) {
             switch (protocol) {
             case QSsl::TlsV1_2: return QStringLiteral("TLS 1.2");
@@ -237,6 +284,15 @@ void HttpRequester::connectTo(const QHostAddress &address)
         m_response.certificates = m_socket->peerCertificateChain();
         sendRequest();
     });
+    m_socket->setPeerVerifyName(name);
+    m_socket->startClientEncryption();
+}
+
+// What a connection says while the request runs.
+void HttpRequester::takeSocket(QSslSocket *socket)
+{
+    m_socket = socket;
+    const int generation = m_generation;
     connect(m_socket, &QSslSocket::sslErrors, this, [this](const QList<QSslError> &errors) {
         for (const auto &error : errors)
             m_response.certificateProblems << error.errorString();
@@ -269,19 +325,10 @@ void HttpRequester::connectTo(const QHostAddress &address)
                          .arg(m_response.certificateProblems.join(QStringLiteral("; "))));
             return;
         }
-        complete(m_socket->errorString());
+        complete(error == QAbstractSocket::ConnectionRefusedError
+                     ? QStringLiteral("%1 refused the connection on port %2").arg(m_connectHost).arg(m_connectPort)
+                     : m_socket->errorString());
     });
-    if (m_response.tls) {
-        // The name sent in the TLS handshake (SNI) and checked on the
-        // certificate: the one asked for, or the URL's host. An address
-        // sends none.
-        QString name = m_overridesApply && !m_spec.sni.trimmed().isEmpty() ? m_spec.sni.trimmed() : m_url.host();
-        m_response.sniSent = isIpAddress(name) ? QString() : name;
-        m_socket->setPeerVerifyName(name);
-        m_socket->connectToHostEncrypted(address.toString(), m_connectPort, name);
-    } else {
-        m_socket->connectToHost(address, m_connectPort);
-    }
 }
 
 void HttpRequester::sendRequest()
@@ -356,7 +403,7 @@ bool HttpRequester::parseHead()
     for (;;) {
         const qsizetype end = m_buffer.indexOf("\r\n\r\n");
         if (end < 0) {
-            if (m_buffer.size() > 256 * 1024)
+            if (m_buffer.size() > MaximumHead)
                 complete(QStringLiteral("The answer's headers are too long."));
             return false;
         }
@@ -372,6 +419,10 @@ bool HttpRequester::parseHead()
         // 100 Continue and other interim answers come before the real one.
         if (status >= 100 && status < 200 && status != 101) {
             m_response.responseHead += head + "\r\n\r\n";
+            if (m_response.responseHead.size() > MaximumHead) {
+                complete(QStringLiteral("The answer's headers are too long."));
+                return false;
+            }
             continue;
         }
         m_response.responseHead += head;
@@ -412,8 +463,13 @@ bool HttpRequester::parseBody(bool closed)
         for (;;) {
             if (m_chunkLeft < 0) {
                 const qsizetype lineEnd = m_buffer.indexOf("\r\n");
-                if (lineEnd < 0)
+                if (lineEnd < 0) {
+                    if (m_buffer.size() > MaximumChunkLine) {
+                        complete(QStringLiteral("The chunked body is malformed."));
+                        return true;
+                    }
                     break;
+                }
                 bool ok = false;
                 const qint64 size = m_buffer.left(lineEnd).split(';').value(0).trimmed().toLongLong(&ok, 16);
                 if (!ok || size < 0) {
@@ -427,15 +483,21 @@ bool HttpRequester::parseBody(bool closed)
                 }
                 m_chunkLeft = size;
             }
-            if (m_buffer.size() < m_chunkLeft + 2)
-                break;
-            take(m_buffer.left(m_chunkLeft));
-            m_buffer.remove(0, m_chunkLeft + 2);
-            m_chunkLeft = -1;
+            // As it comes, not when the chunk is whole: a server may announce
+            // one of any size, and it would all be kept.
+            const qint64 here = qMin<qint64>(m_chunkLeft, m_buffer.size());
+            take(m_buffer.left(here));
+            m_buffer.remove(0, here);
+            m_chunkLeft -= here;
             if (m_response.bodyTruncated) {
                 complete(QString());
                 return true;
             }
+            // Its own line end follows.
+            if (m_chunkLeft > 0 || m_buffer.size() < 2)
+                break;
+            m_buffer.remove(0, 2);
+            m_chunkLeft = -1;
         }
         // Closed before the last chunk: incomplete.
         return !closed;
@@ -506,6 +568,9 @@ void HttpRequester::complete(const QString &error)
 
 void HttpRequester::cleanup()
 {
+    // Later: it owns the connection, which may be telling us its answer now.
+    if (m_link)
+        std::exchange(m_link, nullptr)->deleteLater();
     ++m_generation;
     if (m_lookupId >= 0) {
         QHostInfo::abortHostLookup(m_lookupId);

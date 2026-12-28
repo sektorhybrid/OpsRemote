@@ -221,6 +221,31 @@ int main(int argc, char **argv)
     run(cases, "0.7.0.yaml", "icons-broken", [](const YAML::Node &s, const QStringList &) {
         check("0.7.0/icons-broken", "left as it is", s["ui"]["icon_theme"].IsSequence());
     });
+    run(cases, "0.7.1.yaml", "lists-on", [](const YAML::Node &s, const QStringList &) {
+        const auto ui = s["ui"];
+        check("0.7.1/lists-on", "on stays, as 12 % of the lists alone",
+              is(ui["transparency"]["enabled"], true) && is(ui["transparency"]["messages_lists"], 49) && ui["transparency"].size() == 2 && !ui["see_through_lists"]);
+        check("0.7.1/lists-on", "other settings kept", is(ui["corner_radius"], 4));
+    });
+    run(cases, "0.7.1.yaml", "lists-off", [](const YAML::Node &s, const QStringList &) {
+        check("0.7.1/lists-off", "nothing written: the default (off) applies", !s["ui"]["transparency"] && !s["ui"]["see_through_lists"] && is(s["ui"]["corner_radius"], 4));
+    });
+    run(cases, "0.7.1.yaml", "lists-broken", [](const YAML::Node &s, const QStringList &) {
+        check("0.7.1/lists-broken", "removed, the default applies", !s["ui"]["transparency"] && !s["ui"]["see_through_lists"]);
+    });
+    {
+        const auto file = YAML::LoadFile(QDir(cases).filePath(QStringLiteral("0.7.1.yaml")).toStdString());
+        auto looks = YAML::Clone(file["looks"]), look = YAML::Clone(file["look-file"]);
+        migrateLooksDocument(looks);
+        migrateLooksDocument(look);
+        check("0.7.1/looks", "each saved look keeps its choice",
+              is(looks["looks"][0]["transparency"]["messages_lists"], 49) && !looks["looks"][1]["transparency"] && !looks["looks"][0]["see_through_lists"]
+                  && !looks["looks"][1]["see_through_lists"] && is(looks["version"], CurrentLooksVersion));
+        check("0.7.1/look-file", "an exported look too", is(look["opsremote_look"]["transparency"]["enabled"], true) && is(look["version"], CurrentLooksVersion));
+        auto newer = YAML::Load("{version: 99, looks: [{see_through_lists: true}]}");
+        migrateLooksDocument(newer);
+        check("looks/newer", "left as it is", is(newer["version"], 99) && is(newer["looks"][0]["see_through_lists"], true));
+    }
     run(cases, "current-and-newer.yaml", "newer", [](const YAML::Node &s, const QStringList &report) {
         check("current-and-newer/newer", "left as it is", is(s["settings_version"], 99) && is(s["behaviour"]["copy_on_select"], true)
                                             && is(s["behaviour"]["something_new"], 1));

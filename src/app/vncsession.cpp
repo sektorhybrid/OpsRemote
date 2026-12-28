@@ -3,6 +3,8 @@
 
 #include "vncsession.h"
 
+#include "growthlimits.h"
+
 #include "sessionthread.h"
 #include "systemtrust.h"
 
@@ -476,11 +478,13 @@ void VncSession::run(VncConnectionSettings settings)
         // With an ID only the repeater knows which server it is.
         if (options.repeaterId.isEmpty() && m_serverName.isEmpty())
             m_serverName = settings.host;
+        std::free(client->serverHost); // libvncclient starts with an empty name of its own
         client->serverHost = strdup(repeaterHost.constData());
         client->serverPort = repeaterPort;
         client->destHost = strdup(repeaterTarget.constData());
         client->destPort = options.repeaterId.isEmpty() ? settings.port : 0;
     } else {
+        std::free(client->serverHost);
         client->serverHost = strdup(host.constData());
         client->serverPort = settings.port;
     }
@@ -570,10 +574,14 @@ void VncSession::run(VncConnectionSettings settings)
     finish(reason, error && !m_stopping);
 }
 
-void VncSession::queueInput(InputEvent event)
+void VncSession::queueInput(const InputEvent &event)
 {
     QMutexLocker locker(&m_inputMutex);
-    m_inputQueue.append(std::move(event));
+    using WaitingInput::Kind;
+    const Kind kind = event.type == InputEvent::Pointer ? Kind::Move
+                      : event.type != InputEvent::Key ? Kind::Newest
+                      : event.down ? Kind::Press : Kind::Release;
+    WaitingInput::add(m_inputQueue, event, kind, [](const InputEvent &a, const InputEvent &b) { return a.type == b.type && a.buttons == b.buttons; });
 }
 
 void VncSession::flushInput(void *clientPointer)

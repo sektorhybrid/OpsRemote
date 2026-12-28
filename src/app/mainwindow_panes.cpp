@@ -673,20 +673,17 @@ void MainWindow::hideNoticeLater(QWidget *page, const QDateTime &time)
         return;
     m_noticeTimers.insert(key);
     const QPointer<QWidget> pane(page);
-    auto check = std::make_shared<std::function<void()>>();
-    *check = [this, pane, time, key, check] {
-        if (!pane) {
-            m_noticeTimers.remove(key);
-            return;
-        }
-        if (!pane->isVisible()) {
-            QTimer::singleShot(8000, this, *check);
-            return;
-        }
+    auto *timer = new QTimer(this);
+    connect(timer, &QTimer::timeout, this, [this, pane, time, key, timer] {
+        if (pane && !pane->isVisible())
+            return; // 8 seconds more
+        timer->deleteLater();
+        timer->stop();
         m_noticeTimers.remove(key);
-        tabLog(pane)->markRead(time);
-    };
-    QTimer::singleShot(8000, this, *check);
+        if (pane)
+            tabLog(pane)->markRead(time);
+    });
+    timer->start(8000);
 }
 
 // Where a transfer comes from, for the lists: its tab's title, or the

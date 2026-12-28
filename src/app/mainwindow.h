@@ -18,6 +18,7 @@
 #include "runcommand.h"
 #include "sshsession.h"
 #include "tunnels.h"
+#include "seethrough.h"
 
 #include <QMainWindow>
 #include <functional>
@@ -138,6 +139,7 @@ public:
     void addScriptMenu(QMenu *menu, TerminalPage *page);
     void sendSnippet(const Snippet &snippet, bool toMultiExec, bool withoutEnter);
     void showNetworkTools();
+    NetworkToolsWindow *networkTools();
     bool resolveJumpHosts(const SessionDefinition &session,
                           std::vector<SshConnectionSettings> *jumps);
     explicit MainWindow(QWidget *parent = nullptr);
@@ -170,6 +172,8 @@ public:
     QString uiStyleLabel(const QString &styleKey) const;
     // Looks: built-in and saved combinations of the appearance settings.
     QList<Look> looks() const;
+    QString missingForLook(const Look &look) const;
+    void tellMissingLook();
     Look currentLook() const;
     QString matchingLookId() const;
     void applyLook(const Look &look);
@@ -185,7 +189,8 @@ public:
     // Adds a copy (a duplicate, an imported file) as one of your own looks
     // under a new id; false if the limit is reached.
     bool addLook(Look look);
-    QStringList availableUiStyles() const;
+    static QStringList availableUiStyles();
+    static QStyle *newUiStyle(const QString &key);
     void setUiStyle(const QString &styleKey);
     QString colorTheme() const { return m_colorThemeKey; }
     QList<QPair<QString, QString>> colorThemeChoices() const;
@@ -204,8 +209,7 @@ public:
     int cornerRadius() const;
     void setCornerRadius(int radius);
     // The Messages and Transfers lists: slightly see-through, or solid.
-    bool seeThroughLists() const;
-    void setSeeThroughLists(bool seeThrough);
+    void setTransparency(const SeeThrough::Transparency &transparency);
     TerminalAppearance defaultTerminalAppearance() const { return m_terminalAppearance; }
     void setDefaultTerminalAppearance(const TerminalAppearance &appearance);
     QString darkTerminalColorScheme() const { return m_darkTerminalColorScheme; }
@@ -479,6 +483,10 @@ private:
     QHash<QString, QAction *> m_shortcutActions;
     SecurityPreferences m_security;
     LoggingPreferences m_logging;
+    // Deletes the oldest session logs over the limit; the first time it asks.
+    void fitLogs();
+    QTimer *m_fitLogs = nullptr;
+    bool m_logQuestion = false; // asked in this run
     ConnectionInfoPreferences m_connectionInfo;
     PresentationPreferences m_presentation;
     SessionListPreferences m_sessionList;

@@ -1,0 +1,75 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Thanos Athanasopoulos
+
+#pragma once
+
+#include <QAbstractButton>
+
+#include <functional>
+
+class QAbstractScrollArea;
+class QMenu;
+class QPlainTextEdit;
+class TableBox;
+
+// The menu of one box (a table, a list, a text): Copy Selected, Copy All,
+// Save…, and for tables both as CSV too. A small handle floats in the box's
+// top right corner and takes no room: faint, clearer with the mouse over the
+// box. A table in a TableBox has it beside its titles, and a menu for each of
+// its lines. A click on the handle opens the menu, and so does a right-click
+// in the box. In a table the title row has "Copy This Column", and Ctrl+C
+// copies what is selected. A table of settings (TableBox) has Copy only, with
+// the right button, and no handle.
+class PanelMenu final : public QAbstractButton
+{
+    Q_OBJECT
+
+public:
+    // name: the parts of the file name Save… proposes (FileDialogs::proposedName).
+    // None: nothing is saved, a table of settings.
+    explicit PanelMenu(QAbstractScrollArea *box, const std::function<QStringList()> &name = {});
+
+    // Instead of saving the box's text.
+    void setSave(const std::function<void()> &save) { m_save = save; }
+    QAbstractScrollArea *box() const { return m_box; }
+    // Selected cells only: the columns that have one, empty where none is.
+    // Tick boxes and drop-down lists are left out.
+    static QList<QStringList> rows(const QAbstractScrollArea *box, bool selectedOnly, bool titles);
+    // The rows, tabs between the cells, the column titles first (not with
+    // selectedOnly); or the text.
+    static QString text(const QAbstractScrollArea *box, bool selectedOnly = false);
+    // Shows whole, or of a long text the start (1 MB, and the lines of
+    // Preferences → Tools → Limits): more would hold up the window. text(), Copy
+    // All and Save… still give all of it. Returns what is shown ("the first
+    // 1 MB"), empty when it is everything.
+    static QString showStart(QPlainTextEdit *edit, const QString &whole);
+
+    QSize sizeHint() const override;
+
+signals:
+    // What was done, for the window's status.
+    void said(const QString &headline, const QString &detail, bool good);
+
+protected:
+    void paintEvent(QPaintEvent *event) override;
+    void enterEvent(QEnterEvent *event) override;
+    void leaveEvent(QEvent *event) override;
+    bool eventFilter(QObject *object, QEvent *event) override;
+
+private:
+    void open(const QPoint &where); // null: at the handle
+    void openLine(const QPoint &where);
+    void openTitle(int column, const QPoint &where);
+    void addSelected(QMenu *menu, const QString &what); // copy and save them, as text and as CSV
+    QMenu *newMenu();
+    void copy(bool selectedOnly);
+    void save(const QByteArray &content, const QString &ending, const QString &filter);
+    void failed(const QString &detail);
+    void place();
+
+    QAbstractScrollArea *m_box;
+    TableBox *m_table; // around the box, or null
+    std::function<QStringList()> m_name;
+    std::function<void()> m_save;
+    bool m_near = false; // the mouse is over the box
+};

@@ -360,6 +360,9 @@ LoggingPreferences loadLoggingPreferences()
     read(node, "timestamps", value.timestamps);
     read(node, "plain_text", value.plainText);
     read(node, "record", value.record);
+    read(node, "max_total_mb", value.maxTotalMb);
+    value.maxTotalMb = qBound(0, value.maxTotalMb, 1024 * 1024);
+    read(node, "limit_known", value.limitKnown);
     return value;
 }
 
@@ -371,6 +374,8 @@ void saveLoggingPreferences(const LoggingPreferences &value)
     node["timestamps"] = value.timestamps;
     node["plain_text"] = value.plainText;
     node["record"] = value.record;
+    node["max_total_mb"] = value.maxTotalMb;
+    node["limit_known"] = value.limitKnown;
     saveSection("logging", node);
 }
 

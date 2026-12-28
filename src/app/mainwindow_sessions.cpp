@@ -3,7 +3,10 @@
 
 // MainWindow: the session list: sessions.yaml, folders, import and export, recent sessions, filtering and fitting the side panel, host status.
 
+#include "growthlimits.h"
 #include "mainwindow_p.h"
+
+#include "toolpreferences.h"
 #include "yamlfile.h"
 #include <limits>
 
@@ -48,7 +51,7 @@ QByteArray settingsSnapshot()
     saveInterfaceFont(loadInterfaceFont());
     saveWindowBorderPreference(loadWindowBorderPreference());
     saveCornerRadiusPreference(loadCornerRadiusPreference());
-    saveSeeThroughListsPreference(loadSeeThroughListsPreference());
+    saveTransparencyPreference(loadTransparencyPreference());
     saveFolderExpansionStates({});
     saveTerminalAppearance(loadTerminalAppearance());
     saveDarkTerminalColorScheme(loadDarkTerminalColorScheme());
@@ -70,6 +73,8 @@ QByteArray settingsSnapshot()
     saveBackupPreferences(loadBackupPreferences());
     saveRunCommandPreferences(loadRunCommandPreferences());
     saveHttpRequestPreferences(loadHttpRequestPreferences());
+    ToolPreferences::save(ToolPreferences::load());
+    Limits::save(Limits::load());
     saveCommandsPreferences(loadCommandsPreferences());
     saveSnippets(loadSnippets());
     saveHighlightRules(loadHighlightRules());
@@ -518,18 +523,18 @@ void MainWindow::importResult(const QString &source, const SessionImport::Result
 
 void MainWindow::exportSessions()
 {
-    const auto filePath = FileDialogs::saveFileName(
-        this, QStringLiteral("Export YAML Sessions"), QStringLiteral("sessions.yaml"),
-        QStringLiteral("YAML files (*.yaml *.yml)"));
-    if (filePath.isEmpty())
-        return;
-
     // The selected folder (or the one holding the selected session), or everything.
-    YAML::Node document;
     const auto *selected = selectedItem();
     const auto *folder = selected && isFolder(selected) ? selected
                          : selected                     ? selected->parent()
                                                         : nullptr;
+    const auto filePath = FileDialogs::saveFileName(
+        this, QStringLiteral("Export YAML Sessions"), FileDialogs::proposedName({QStringLiteral("opsremote-sessions"), folder ? folder->text(0) : QString()}, QStringLiteral("yaml")),
+        QStringLiteral("YAML files (*.yaml *.yml)"));
+    if (filePath.isEmpty())
+        return;
+
+    YAML::Node document;
     if (folder) {
         YAML::Node folders(YAML::NodeType::Sequence);
         folders.push_back(folderToYaml(folder, m_sessions));

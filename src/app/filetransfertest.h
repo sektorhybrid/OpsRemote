@@ -32,10 +32,10 @@ int runTunnelRunnerTest(const QString &spec);
 // Testing: OPSREMOTE_TEST_SSHCONFIG=file prints the tunnels an ssh config gives.
 int runSshConfigTest(const QString &path);
 
-// Testing: OPSREMOTE_TEST_RUNCOMMAND=ssh://user:password@host:port?known_hosts=file&second=port&down=port
+// Testing: OPSREMOTE_TEST_RUNCOMMAND=ssh://user:password@host:port?known_hosts=file&second=port&down=port[&csv=file]
 // drives a Run on Hosts window on that server, the second port and a port
 // that refuses connections: output on both streams, an exit status, the
-// time limit, Stop, output past the limit, with and without a terminal.
+// time limit, Stop, output past the limit, with and without a terminal; csv: Save as CSV.
 int runRunCommandTest(const QString &spec);
 
 // Testing: OPSREMOTE_TEST_STREAM=rlogin://user:password@host[:port] logs in

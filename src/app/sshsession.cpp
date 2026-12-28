@@ -72,6 +72,9 @@ constexpr qsizetype MaximumHttpProxyRequest = 16 * 1024;
 namespace {
 constexpr int MaximumPasswordAttempts = 3;
 constexpr long ConnectTimeoutSeconds = 15;
+// Received and not yet taken, by the program at a tunnel's connection or by
+// the terminal: the rest stays with the server until this has gone down.
+constexpr qint64 MaximumWaiting = 4 * 1024 * 1024;
 constexpr qsizetype MaximumReadBatch = 256 * 1024;
 constexpr qint64 SftpQuietPeriodMs = 250;
 constexpr qint64 SftpMaximumDrainMs = 2000;
@@ -315,8 +318,15 @@ public:
     void probe(int id, const QString &host, quint16 port);
     void runCommand(int id, QByteArray command, bool terminal, int timeoutMs, int outputLimit,
                     QByteArray file, bool keepFile);
+    // Side channels (SshSession::openStream, startProgram): opened, read and
+    // closed without waiting, so the shell goes on meanwhile.
+    void openSide(int id, const QString &host, quint16 port, const QByteArray &script);
+    void writeSide(int id, const QByteArray &data);
+    void closeSide(int id);
     // From any thread: ends a command under way (its result says so).
     void cancelCommands() { m_cancelCommands = true; }
+    // From any thread: so much of what dataReceived brought was dealt with.
+    void taken(qsizetype bytes);
 
 signals:
     void statusMessage(const QString &message);
@@ -337,6 +347,9 @@ signals:
     void probeFinished(int id, bool reachable, const QString &message, int milliseconds);
     void commandFinished(int id, int exitStatus, const QByteArray &output, bool truncated,
                          const QString &error, int milliseconds);
+    void sideOpened(int id);
+    void sideData(int id, const QByteArray &data);
+    void sideClosed(int id, int exitStatus, const QString &error);
     void dataReceived(const QByteArray &data);
     void disconnected(const QString &reason, bool error);
 
@@ -361,6 +374,7 @@ private:
     // Files over SFTP; false if the server does not offer it (reason in error).
     bool startSftp(QString *error);
     void schedulePump();
+    void show(const QByteArray &output);
     void verifyHostKey();
     void beginAuthentication();
     void continueAuthentication();
@@ -396,6 +410,10 @@ private:
     void pumpX11Forwards();
     void closeX11Forward(ssh_channel channel);
     void pumpForwards();
+    struct Side;
+    void pumpSides();
+    // One step of a side channel; false when it is over (reported).
+    bool pumpSide(Side &side, bool *moved);
     void closeForward(QTcpSocket *socket);
     // The local end closed: what it sent last goes on, then the channel closes.
     void endForward(QTcpSocket *socket);
@@ -426,6 +444,8 @@ private:
     QByteArray m_folderOutput;
     // What the query under way is for, and a drop query waiting for it.
     bool m_folderForDrop = false;
+    std::atomic<qint64> m_shown{0}; // sent to the terminal, not yet taken()
+    std::atomic<bool> m_showWaits{false}; // the terminal does not keep up
     bool m_dropQueued = false;
     QSocketNotifier *m_notifier = nullptr;
     // One SSH channel per forwarded connection. A SOCKS connection has no
@@ -440,6 +460,8 @@ private:
         int socksStage = -1;
         QByteArray pending; // request bytes not yet parsed
         bool http = false; // an HTTP proxy client (else SOCKS)
+        // Not read for now: the program at the socket does not keep up.
+        bool waits = false, watched = false;
         // Reverse SOCKS: the request comes from the server over channel; the
         // socket connects here once it is read.
         bool reverse = false;
@@ -489,6 +511,21 @@ private:
         ssh_channel channel = nullptr;
     };
     QList<X11Forward> m_x11Forwards;
+    enum class SideStage { Opening, Executing, Running };
+    struct Side
+    {
+        int id = 0;
+        ssh_channel channel = nullptr;
+        SideStage stage = SideStage::Opening;
+        QByteArray host; // a connection to host:port; empty: a program
+        quint16 port = 0;
+        QByteArray script;
+        // Closed while the server still opens it: kept until its answer is
+        // in, then closed, so nothing stays open on the server.
+        bool abandoned = false;
+    };
+    QList<Side> m_sides;
+    QTimer *m_sidePoll = nullptr;
     SshHostKeyStatus m_hostKeyStatus = SshHostKeyStatus::Unknown;
     QString m_hostKeyType;        // for connectionInfo()
     QString m_hostKeyFingerprint;
@@ -1488,7 +1525,10 @@ void SshWorker::pumpAgentForwards()
             }
             if (forward.socket) {
                 forward.socket->write(buffer, count);
-                continue;
+                if (forward.socket->bytesToWrite() <= MaximumWaiting)
+                    continue;
+                ended.append(forward.channel); // no agent request is as long
+                break;
             }
             // Pageant answers whole messages: 4-byte length, then the body.
             forward.pending.append(buffer, count);
@@ -1615,6 +1655,11 @@ void SshWorker::startX11Forwards()
             continue;
         }
         m_x11Forwards.append({socket, channel});
+        connect(socket, &QIODevice::bytesWritten, this, [this, socket](qint64 bytes) {
+            // Only where it went below: the pump may have stopped there.
+            if (socket->bytesToWrite() < MaximumWaiting && socket->bytesToWrite() + bytes >= MaximumWaiting)
+                schedulePump();
+        });
         connect(socket, &QIODevice::readyRead, this, [this, socket, channel] {
             const QByteArray data = socket->readAll();
             if (!data.isEmpty()
@@ -1632,6 +1677,8 @@ void SshWorker::pumpX11Forwards()
     QList<ssh_channel> ended;
     for (const auto &forward : std::as_const(m_x11Forwards)) {
         for (;;) {
+            if (forward.socket->bytesToWrite() >= MaximumWaiting)
+                break; // goes on from its bytesWritten
             const int count = ssh_channel_read_nonblocking(forward.channel, buffer, sizeof buffer, 0);
             if (count <= 0) {
                 if (count == SSH_ERROR)
@@ -1640,7 +1687,9 @@ void SshWorker::pumpX11Forwards()
             }
             forward.socket->write(buffer, count);
         }
-        if (ssh_channel_is_eof(forward.channel) || ssh_channel_is_closed(forward.channel))
+        if (forward.socket->bytesToWrite() >= MaximumWaiting)
+            ssh_channel_poll(forward.channel, 0);
+        else if (ssh_channel_is_eof(forward.channel) || ssh_channel_is_closed(forward.channel))
             ended.append(forward.channel);
     }
     for (ssh_channel channel : std::as_const(ended))
@@ -1927,6 +1976,145 @@ void SshWorker::runCommand(int id, QByteArray command, bool terminal, int timeou
     emit commandFinished(id, status, output, truncated, error, int(timer.elapsed()));
 }
 
+void SshWorker::openSide(int id, const QString &host, quint16 port, const QByteArray &script)
+{
+    ssh_channel channel = m_session && !m_finished ? ssh_channel_new(m_session) : nullptr;
+    if (!channel) {
+        emit sideClosed(id, -1, QStringLiteral("The SSH connection is not open."));
+        return;
+    }
+    m_sides.append({id, channel, SideStage::Opening, host.toUtf8(), port, script, false});
+    if (!m_sidePoll) {
+        // libssh takes in the packets of all channels while one is read, so
+        // the socket notifier alone would miss some.
+        m_sidePoll = new QTimer(this);
+        m_sidePoll->setInterval(25);
+        connect(m_sidePoll, &QTimer::timeout, this, &SshWorker::schedulePump);
+    }
+    m_sidePoll->start();
+    schedulePump();
+}
+
+void SshWorker::writeSide(int id, const QByteArray &data)
+{
+    for (const auto &side : std::as_const(m_sides)) {
+        if (side.id == id && !side.abandoned && side.stage == SideStage::Running) {
+            ssh_channel_write(side.channel, data.constData(), uint32_t(data.size()));
+            schedulePump();
+            return;
+        }
+    }
+}
+
+void SshWorker::closeSide(int id)
+{
+    for (auto &side : m_sides) {
+        if (side.id == id)
+            side.abandoned = true;
+    }
+    schedulePump();
+}
+
+bool SshWorker::pumpSide(Side &side, bool *moved)
+{
+    const auto over = [&](int status, const QString &error) {
+        if (!side.abandoned)
+            emit sideClosed(side.id, status, error);
+        return false;
+    };
+    if (side.stage == SideStage::Opening) {
+        const int rc = side.host.isEmpty()
+                           ? ssh_channel_open_session(side.channel)
+                           : ssh_channel_open_forward(side.channel, side.host.constData(), side.port, "127.0.0.1", 0);
+        if (rc == SSH_AGAIN)
+            return true;
+        if (rc != SSH_OK)
+            return over(-1, lastError());
+        side.stage = side.host.isEmpty() ? SideStage::Executing : SideStage::Running;
+        if (side.stage == SideStage::Running && !side.abandoned)
+            emit sideOpened(side.id);
+    }
+    if (side.abandoned) {
+        // The program sees its output closed; ask it to end as well.
+        if (side.host.isEmpty() && side.stage == SideStage::Running)
+            ssh_channel_request_send_signal(side.channel, "TERM");
+        ssh_channel_close(side.channel);
+        return false;
+    }
+    if (side.stage == SideStage::Executing) {
+        const int rc = ssh_channel_request_exec(side.channel, side.script.constData());
+        if (rc == SSH_AGAIN)
+            return true;
+        if (rc != SSH_OK)
+            return over(-1, QStringLiteral("The server refused to run a program: %1").arg(lastError()));
+        side.stage = SideStage::Running;
+        emit sideOpened(side.id);
+    }
+    char buffer[16384];
+    // Both streams, and only so much at a time: the shell has its turn too.
+    for (const int stream : {1, 0}) {
+        for (int batch = 0; batch < 16; ++batch) {
+            const int count = ssh_channel_read_nonblocking(side.channel, buffer, sizeof buffer, stream);
+            if (count == SSH_ERROR)
+                return over(-1, lastError());
+            if (count <= 0)
+                break;
+            *moved = true;
+            emit sideData(side.id, QByteArray(buffer, count));
+        }
+    }
+    if (ssh_channel_poll(side.channel, 0) > 0 || ssh_channel_poll(side.channel, 1) > 0) {
+        *moved = true;
+        return true;
+    }
+    if (!ssh_channel_is_eof(side.channel) && !ssh_channel_is_closed(side.channel))
+        return true;
+    // A program's exit status can come after its last output.
+    int status = -1;
+    if (side.host.isEmpty()) {
+#if LIBSSH_VERSION_INT >= SSH_VERSION_INT(0, 11, 0)
+        uint32_t code = 0;
+        char *signal = nullptr;
+        int core = 0;
+        const int rc = ssh_channel_get_exit_state(side.channel, &code, &signal, &core);
+        const bool signalled = signal != nullptr;
+        ssh_string_free_char(signal);
+        if (rc == SSH_AGAIN && !ssh_channel_is_closed(side.channel))
+            return true;
+        if (rc == SSH_OK && !signalled)
+            status = int(code);
+#else
+        status = ssh_channel_get_exit_status(side.channel);
+#endif
+    }
+    ssh_channel_close(side.channel);
+    return over(status, QString());
+}
+
+void SshWorker::pumpSides()
+{
+    const int blocking = ssh_is_blocking(m_session);
+    ssh_set_blocking(m_session, 0);
+    bool moved = false;
+    // By index: a slot of a signal runs in another thread, nothing is added
+    // meanwhile.
+    for (int index = 0; index < m_sides.size();) {
+        if (pumpSide(m_sides[index], &moved)) {
+            ++index;
+            continue;
+        }
+        ssh_channel_free(m_sides.takeAt(index).channel);
+        moved = true;
+    }
+    // What the reads queued (window adjustments) goes out.
+    ssh_blocking_flush(m_session, 0);
+    ssh_set_blocking(m_session, blocking);
+    if (m_sides.isEmpty() && m_sidePoll)
+        m_sidePoll->stop();
+    if (moved)
+        schedulePump();
+}
+
 void SshWorker::acceptForwardConnections(QTcpServer *server, int index)
 {
     const auto rule = m_rules.value(index);
@@ -2198,7 +2386,7 @@ void SshWorker::pumpForwards()
     QList<QTcpSocket *> ended;
     QList<QTcpSocket *> halfClosed;
     bool moved = false;
-    for (const auto &forward : std::as_const(m_forwards)) {
+    for (auto &forward : m_forwards) {
         if (forward.localEnded) {
             // Nothing more to deliver: drop what still comes, until it closes.
             while (forward.channel && ssh_channel_read_nonblocking(forward.channel, buffer, sizeof buffer, 0) > 0) {
@@ -2211,7 +2399,21 @@ void SshWorker::pumpForwards()
         // the local connection is up.
         if (!forward.channel || forward.socket->state() != QAbstractSocket::ConnectedState)
             continue;
-        for (;;) {
+        while (!forward.waits) {
+            if (forward.socket->bytesToWrite() >= MaximumWaiting) {
+                forward.waits = true;
+                // Once per connection: it stays for the next time.
+                if (!forward.watched)
+                    connect(forward.socket, &QTcpSocket::bytesWritten, this, [this, socket = forward.socket] {
+                        auto *waiting = forwardFor(socket);
+                        if (!waiting || !waiting->waits || socket->bytesToWrite() > MaximumWaiting / 2)
+                            return;
+                        waiting->waits = false;
+                        schedulePump();
+                    });
+                forward.watched = true;
+                break;
+            }
             const int count = ssh_channel_read_nonblocking(forward.channel, buffer, sizeof buffer, 0);
             if (count == SSH_ERROR) {
                 finish(QStringLiteral("Connection lost: %1").arg(lastError()), true);
@@ -2226,6 +2428,12 @@ void SshWorker::pumpForwards()
                 counters.received += count;
                 counters.changed = true;
             }
+        }
+        if (forward.waits) {
+            // Its end comes after what is still there. Off the socket, or
+            // its notifier would call without a pause.
+            ssh_channel_poll(forward.channel, 0);
+            continue;
         }
         if (ssh_channel_is_closed(forward.channel)) {
             ended.append(forward.socket);
@@ -2263,7 +2471,7 @@ void SshWorker::pumpForwards()
         ssh_blocking_flush(m_session, 1000);
     bool pending = moved;
     for (const auto &forward : std::as_const(m_forwards)) {
-        if (pending || !forward.channel || forward.reverse)
+        if (pending || !forward.channel || forward.reverse || forward.waits)
             continue;
         if (forward.localEnded) {
             pending = ssh_channel_is_eof(forward.channel) || ssh_channel_is_closed(forward.channel);
@@ -2356,6 +2564,8 @@ void SshWorker::readAvailable()
         acceptRemoteForwards();
     if (!m_forwards.isEmpty())
         pumpForwards();
+    if (!m_finished && !m_sides.isEmpty())
+        pumpSides();
     // A file session has no terminal channel whose reads would notice the
     // server going away (only the keepalive, a minute later): polling the
     // SFTP channel takes in what arrived (the SFTP replies stay for their
@@ -2377,11 +2587,21 @@ void SshWorker::readAvailable()
     // with no notification left (a prompt that showed only after Enter).
     for (const int stream : {1, 0}) {
         for (;;) {
+            if (m_shown >= MaximumWaiting) {
+                m_showWaits = true;
+                if (m_shown < MaximumWaiting) { // taken meanwhile
+                    m_showWaits = false;
+                    continue;
+                }
+                // Off the socket, or its notifier would call without a pause;
+                // the server sends no more than libssh allowed it.
+                ssh_channel_poll(m_channel, stream);
+                break;
+            }
             const int count = ssh_channel_read_nonblocking(m_channel, buffer, sizeof buffer,
                                                            stream);
             if (count == SSH_ERROR) {
-                if (!output.isEmpty())
-                    emit dataReceived(output);
+                show(output);
                 finish(QStringLiteral("Connection lost: %1").arg(lastError()), true);
                 return;
             }
@@ -2389,11 +2609,12 @@ void SshWorker::readAvailable()
                 break;
             output.append(buffer, count);
             if (output.size() >= MaximumReadBatch)
-                emit dataReceived(std::exchange(output, QByteArray()));
+                show(std::exchange(output, QByteArray()));
         }
     }
-    if (!output.isEmpty())
-        emit dataReceived(output);
+    show(output);
+    if (m_showWaits)
+        return; // its end comes after what is still there
 
     if (ssh_channel_is_eof(m_channel) || ssh_channel_is_closed(m_channel)) {
         uint32_t exitCode = 0;
@@ -2453,6 +2674,17 @@ void SshWorker::finish(const QString &reason, bool error)
 void SshWorker::closeSession()
 {
     finishShellFolder(false);
+    if (m_sidePoll)
+        m_sidePoll->stop();
+    for (const auto &side : std::exchange(m_sides, {})) {
+        if (m_session)
+            ssh_set_blocking(m_session, 0);
+        ssh_channel_free(side.channel);
+        if (!side.abandoned)
+            emit sideClosed(side.id, -1, QStringLiteral("The SSH connection ended."));
+    }
+    if (m_session)
+        ssh_set_blocking(m_session, 1);
     delete m_notifier;
     m_notifier = nullptr;
     while (!m_forwards.isEmpty())
@@ -2613,6 +2845,20 @@ bool SshWorker::startSftp(QString *error)
 // data buffered inside libssh without the socket becoming readable again;
 // drain it from the event loop (never from inside a file operation, which a
 // dropped connection would pull the backend out from under).
+void SshWorker::show(const QByteArray &output)
+{
+    if (output.isEmpty())
+        return;
+    m_shown += output.size();
+    emit dataReceived(output);
+}
+
+void SshWorker::taken(qsizetype bytes)
+{
+    if ((m_shown -= bytes) <= MaximumWaiting / 2 && m_showWaits.exchange(false))
+        QMetaObject::invokeMethod(this, &SshWorker::schedulePump, Qt::QueuedConnection);
+}
+
 void SshWorker::schedulePump()
 {
     if (std::exchange(m_pumpScheduled, true))
@@ -2827,7 +3073,13 @@ SshSession::SshSession(QObject *parent)
     connect(m_worker, &SshWorker::forwardStats, this, &SshSession::forwardStats);
     connect(m_worker, &SshWorker::probeFinished, this, &SshSession::probeFinished);
     connect(m_worker, &SshWorker::commandFinished, this, &SshSession::commandFinished);
-    connect(m_worker, &SshWorker::dataReceived, this, &SshSession::dataReceived);
+    connect(m_worker, &SshWorker::sideOpened, this, &SshSession::sideOpened);
+    connect(m_worker, &SshWorker::sideData, this, &SshSession::sideData);
+    connect(m_worker, &SshWorker::sideClosed, this, &SshSession::sideClosed);
+    connect(m_worker, &SshWorker::dataReceived, this, [this](const QByteArray &data) {
+        emit dataReceived(data);
+        m_worker->taken(data.size());
+    });
     connect(m_worker, &SshWorker::disconnected, this, &SshSession::disconnected);
     connect(m_worker, &SshWorker::sftpReady, this,
             [this](const QString &homePath, const QString &protocol) {
@@ -2927,6 +3179,39 @@ void SshSession::cancelCommands()
 {
     // Read by the worker while it waits for a command.
     m_worker->cancelCommands();
+}
+
+int SshSession::openStream(const QString &host, quint16 port)
+{
+    const int id = m_nextJobId++;
+    QMetaObject::invokeMethod(m_worker, [worker = m_worker, id, host, port] {
+        worker->openSide(id, host, port, {});
+    }, Qt::QueuedConnection);
+    return id;
+}
+
+int SshSession::startProgram(const QString &script)
+{
+    const int id = m_nextJobId++;
+    // Through sh, whatever the account's login shell is.
+    QString quoted = script;
+    quoted.replace(QLatin1Char('\''), QStringLiteral("'\\''"));
+    QMetaObject::invokeMethod(m_worker, [worker = m_worker, id, command = QStringLiteral("exec sh -c '%1'").arg(quoted).toUtf8()] {
+        worker->openSide(id, {}, 0, command);
+    }, Qt::QueuedConnection);
+    return id;
+}
+
+void SshSession::writeSide(int id, const QByteArray &data)
+{
+    QMetaObject::invokeMethod(m_worker, [worker = m_worker, id, data] { worker->writeSide(id, data); },
+                              Qt::QueuedConnection);
+}
+
+void SshSession::closeSide(int id)
+{
+    QMetaObject::invokeMethod(m_worker, [worker = m_worker, id] { worker->closeSide(id); },
+                              Qt::QueuedConnection);
 }
 
 void SshSession::probe(int id, const QString &host, quint16 port)

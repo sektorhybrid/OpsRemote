@@ -14,12 +14,14 @@
 #include "streamconnection.h"
 #include "xdmcp.h"
 #include "httprequestpage.h"
+#include "nettools/toolpage.h"
 #include "sftppanel.h"
 #include "terminalpage.h"
 #include "terminalappearance.h"
 
 #include <QApplication>
 #include <QLabel>
+#include <QLineEdit>
 #include <QProcess>
 #include <QRegularExpression>
 #include <QCheckBox>
@@ -34,6 +36,7 @@
 #include <QElapsedTimer>
 #include <QEventLoop>
 #include <QCoreApplication>
+#include <QFileDialog>
 #include <QFile>
 #include <QRandomGenerator>
 #include <QTemporaryDir>
@@ -621,6 +624,22 @@ int runRunCommandTest(const QString &spec)
         if (button->text() == QStringLiteral("Copy Results"))
             button->click();
     say(QApplication::clipboard()->text().trimmed());
+    if (const QString csv = query.queryItemValue(QStringLiteral("csv")); !csv.isEmpty()) {
+        terminal->setChecked(false);
+        go(QStringLiteral("printf '=1+1, \"two\"\\nΑθήνα\\n'"), QStringLiteral("for the CSV file"), 30000);
+        QTimer::singleShot(500, window, [csv] {
+            auto *files = qobject_cast<QFileDialog *>(QApplication::activeModalWidget());
+            if (!files)
+                return;
+            say(QStringLiteral("proposed: %1").arg(files->findChild<QLineEdit *>(QStringLiteral("fileNameEdit"))->text()));
+            files->setDirectory(QFileInfo(csv).absolutePath());
+            files->findChild<QLineEdit *>()->setText(QFileInfo(csv).fileName());
+            static_cast<QDialog *>(files)->accept(); // public there
+        });
+        for (auto *button : window->findChildren<QPushButton *>())
+            if (button->text() == QStringLiteral("Save as CSV…"))
+                button->click();
+    }
     say(QStringLiteral("recent: %1").arg(loadRunCommandPreferences().recent.mid(0, 3).join(QStringLiteral(" || "))));
     if (const auto picture = qEnvironmentVariable("OPSREMOTE_TEST_SCREENSHOT"); !picture.isEmpty()) {
         table->setCurrentItem(table->topLevelItem(0));
@@ -819,14 +838,14 @@ int runHttpTest()
     say(QStringLiteral("   body tail: %1").arg(QString::fromUtf8(last.body.right(40))));
 
     // The tab: Send, then Repeat 30 times, 5 at once.
-    auto *page = new HttpRequestPage;
-    page->setUrl(plain + QStringLiteral("/echo"));
+    ToolPlace here(nullptr);
+    auto *page = ToolPages::httpRequest(&here, nullptr);
+    page->findChild<QLineEdit *>(QStringLiteral("url"))->setText(plain + QStringLiteral("/echo"));
     page->resize(1100, 800);
     page->show();
-    QPushButton *sendButton = nullptr, *repeatButton = nullptr;
+    auto *sendButton = page->findChild<QPushButton *>(QStringLiteral("start"));
+    QPushButton *repeatButton = nullptr;
     for (auto *button : page->findChildren<QPushButton *>()) {
-        if (button->text() == QStringLiteral("Send"))
-            sendButton = button;
         if (button->text() == QStringLiteral("Run"))
             repeatButton = button;
     }
@@ -837,7 +856,7 @@ int runHttpTest()
             QCoreApplication::processEvents(QEventLoop::WaitForMoreEvents, 50);
     };
     sendButton->click();
-    waitFor([&] { return sendButton->text() == QStringLiteral("Send"); }, 10000);
+    waitFor([&] { return !page->running(); }, 10000);
     for (auto *label : page->findChildren<QLabel *>()) {
         if (label->text().contains(QStringLiteral("ms")))
             say(QStringLiteral("tab status: %1").arg(label->text()));

@@ -103,6 +103,18 @@ EOF
         echo "Libraries above still load from outside the bundle." >&2
         return 1
     fi
+    # What we compile ourselves has stack protection (CMakeLists.txt,
+    # build-deps-macos.sh).
+    local name bare=0
+    for name in MacOS/OpsRemote Frameworks/libfreerdp3.3.dylib Frameworks/libfreerdp-client3.3.dylib \
+        Frameworks/libwinpr3.3.dylib Frameworks/libvncclient.1.dylib Frameworks/libssh.4.dylib \
+        Frameworks/libqtermwidget6.2.dylib Frameworks/libcrypto.3.dylib Frameworks/libssl.3.dylib; do
+        if ! nm -u "${app}/Contents/${name}" | grep "___stack_chk_fail" > /dev/null; then
+            echo "missing or compiled without stack protection: ${name}" >&2
+            bare=1
+        fi
+    done
+    ((bare == 0)) || return 1
     # Every file runs on the oldest macOS the app promises.
     local file needs wrong=0
     while IFS= read -r -d '' file; do

@@ -20,7 +20,8 @@ class QTimer;
 // Writes a terminal's output as an asciinema v2 recording (.cast): a JSON
 // header line, then one [seconds, "o", text] line per output and
 // [seconds, "r", "COLSxROWS"] per resize. Plays in asciinema and in
-// OpsRemote (CastPlayer).
+// OpsRemote (CastPlayer). Longer than CastPlayer can play it goes on in a new
+// file: name.cast, name-2.cast…
 class CastRecorder final
 {
 public:
@@ -40,7 +41,11 @@ public:
 private:
     void writeEvent(const char *type, const QString &text);
     bool write(const QByteArray &line);
+    bool writeHeader(QString *error);
+    void nextPart();
 
+    int m_columns = 0, m_rows = 0, m_events = 0, m_part = 1;
+    QString m_title, m_base; // of the first part: its path without the ending
     QFile *m_file = nullptr;
     QString m_path;
     QString m_failure;

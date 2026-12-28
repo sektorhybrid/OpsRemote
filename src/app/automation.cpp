@@ -2,6 +2,8 @@
 // SPDX-FileCopyrightText: 2026 Thanos Athanasopoulos
 
 #include "automation.h"
+#include "panelmenu.h"
+#include "tablebox.h"
 #include "formcard.h"
 #include "preferences.h"
 #include "windowfit.h"
@@ -465,7 +467,8 @@ TriggerTable::TriggerTable(const QList<OutputTrigger> &value, QWidget *parent) :
     m_table->horizontalHeader()->setSectionResizeMode(3, QHeaderView::Stretch);
     for (const auto &trigger : value)
         addRow(trigger);
-    layout->addWidget(m_table);
+    layout->addWidget(new TableBox(m_table, TableBox::Rows::Settings));
+    new PanelMenu(m_table);
     layout->addLayout(rowButtons(m_table, [this] { addRow({}); }, this));
     connect(m_table, &QTableWidget::itemChanged, this, &TriggerTable::changed);
     connect(m_table->model(), &QAbstractItemModel::rowsRemoved, this, &TriggerTable::changed);
@@ -535,7 +538,8 @@ AutomationEditor::AutomationEditor(const AutomationOptions &value, const QString
     m_steps->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);
     for (const auto &step : value.loginScript)
         addStep(step);
-    own->addWidget(m_steps);
+    own->addWidget(new TableBox(m_steps, TableBox::Rows::Settings));
+    new PanelMenu(m_steps);
     own->addLayout(rowButtons(m_steps, [this] { addStep({}); }, m_own));
     own->addWidget(new QLabel(QStringLiteral("Triggers: while the tab is open, when the output "
                                              "shows a text, do something."), m_own));

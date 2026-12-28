@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Thanos Athanasopoulos
 
 #include "formcard.h"
+#include "seethrough.h"
 
 #include "windowfit.h"
 
@@ -21,7 +22,7 @@ QFrame *card(const QString &title, QWidget *parent, QVBoxLayout **inside)
 {
     auto *card = new QFrame(parent);
     card->setObjectName(QStringLiteral("formCard"));
-    card->setStyleSheet(QStringLiteral("#formCard { border: 1px solid palette(mid); border-radius: 6px; }"));
+    SeeThrough::card(card, {.ground = QPalette::NoRole, .line = SeeThrough::middleLine});
     auto *layout = new QVBoxLayout(card);
     layout->setContentsMargins(8, 4, 8, 6);
     layout->setSpacing(2);

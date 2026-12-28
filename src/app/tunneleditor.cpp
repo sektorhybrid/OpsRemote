@@ -9,6 +9,7 @@
 #include "filedialogs.h"
 #include "icons.h"
 #include "jumphost.h"
+#include "seethrough.h"
 
 #include <QAbstractItemView>
 #include <QAction>
@@ -315,11 +316,8 @@ void InfoIcon::paintEvent(QPaintEvent *)
 TunnelCard::TunnelCard(QWidget *parent) : QFrame(parent)
 {
     setObjectName(QStringLiteral("tunnelCard"));
-    setStyleSheet(QStringLiteral("#tunnelCard { border: 1px solid palette(mid); border-radius: 8px; "
-                                 "background: palette(base); }"
-                                 "#tunnelStatus { border: 0; border-top: 1px solid rgba(128, 128, 128, 90); "
-                                 "border-bottom-left-radius: 7px; border-bottom-right-radius: 7px; "
-                                 "background: palette(alternate-base); }"));
+    setStyleSheet(QStringLiteral("#tunnelStatus { border: 0; border-top: 1px solid rgba(128, 128, 128, 90); }"));
+    SeeThrough::card(this, {.line = SeeThrough::middleLine});
     auto *layout = new QVBoxLayout(this);
     layout->setContentsMargins(1, 1, 1, 1);
     layout->setSpacing(0);
@@ -340,6 +338,8 @@ TunnelCard::TunnelCard(QWidget *parent) : QFrame(parent)
     layout->addLayout(upper, 1);
     m_strip = new QFrame(this);
     m_strip->setObjectName(QStringLiteral("tunnelStatus"));
+    SeeThrough::card(m_strip, {.ground = QPalette::AlternateBase, .corners = SeeThrough::Corners::Inside,
+                               .round = SeeThrough::AllEdges & ~Qt::Edges(Qt::TopEdge)});
     auto *lines = new QVBoxLayout(m_strip);
     lines->setContentsMargins(12, 5, 12, 5);
     lines->setSpacing(0);
@@ -601,8 +601,8 @@ TunnelEditor::TunnelEditor(TunnelsWindow::SessionChoices sessions, NewEntry::Ses
 
     auto *result = new QFrame(this);
     result->setObjectName(QStringLiteral("tunnelSummary"));
-    result->setStyleSheet(QStringLiteral("#tunnelSummary { border: 1px solid palette(midlight); "
-                                         "border-radius: 8px; background: palette(alternate-base); }"));
+    SeeThrough::card(result, {.ground = QPalette::AlternateBase,
+                              .line = [](const QPalette &palette) { return palette.color(QPalette::Midlight); }});
     auto *resultLayout = new QVBoxLayout(result);
     resultLayout->setContentsMargins(12, 8, 12, 8);
     m_summary = new QLabel(result);
@@ -671,13 +671,12 @@ void TunnelEditor::buildTop(QGridLayout *grid)
     m_forwardBox = new QFrame(this);
     m_forwardBox->setObjectName(QStringLiteral("forwardBox"));
     m_forwardBox->setStyleSheet(QStringLiteral(
-        "#forwardBox { border: 1px solid palette(mid); border-radius: 6px; background: palette(base); }"
-        "#forwardButtons { border: 0; border-left: 1px solid rgba(128, 128, 128, 90); border-top-right-radius: 5px; "
-        "border-bottom-right-radius: 5px; background: palette(alternate-base); }"
+        "#forwardButtons { border: 0; border-left: 1px solid rgba(128, 128, 128, 90); }"
         "#forwardButtons QToolButton { border: 0; background: transparent; font-size: 17px; }"
         "#forwardButtons QToolButton:hover:enabled { background: palette(midlight); }"
         "#forwardButtons QToolButton:disabled { color: rgba(128, 128, 128, 150); }"
         "#forwardButtons #addForward { border-bottom: 1px solid rgba(128, 128, 128, 90); }"));
+    SeeThrough::card(m_forwardBox, {.line = SeeThrough::middleLine});
     auto *box = new QHBoxLayout(m_forwardBox);
     box->setContentsMargins(1, 1, 1, 1);
     box->setSpacing(0);
@@ -692,6 +691,8 @@ void TunnelEditor::buildTop(QGridLayout *grid)
     m_forwardList->setMinimumHeight(0);
     auto *strip = new QFrame(m_forwardBox);
     strip->setObjectName(QStringLiteral("forwardButtons"));
+    SeeThrough::card(strip, {.ground = QPalette::AlternateBase, .corners = SeeThrough::Corners::Inside,
+                             .round = SeeThrough::AllEdges & ~Qt::Edges(Qt::LeftEdge)});
     auto *buttons = new QVBoxLayout(strip);
     buttons->setContentsMargins(0, 0, 0, 0);
     buttons->setSpacing(0);
@@ -826,8 +827,7 @@ void TunnelEditor::buildMore()
 {
     m_more = new QFrame(this);
     m_more->setObjectName(QStringLiteral("tunnelMore"));
-    m_more->setStyleSheet(QStringLiteral("#tunnelMore { border: 1px solid palette(mid); border-radius: 8px; "
-                                         "background: palette(base); }"));
+    SeeThrough::card(m_more, {.part = {}, .line = SeeThrough::middleLine}); // over other fields: solid
     auto *shadow = new QGraphicsDropShadowEffect(m_more);
     shadow->setBlurRadius(18);
     shadow->setOffset(0, 3);

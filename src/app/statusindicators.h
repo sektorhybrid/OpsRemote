@@ -160,10 +160,6 @@ int panelRowHeight(const QWidget *context);
 // with empty room above and below it.
 bool usesMacStyle();
 
-// Whether the Messages and Transfers lists let the window show through
-// (Preferences → Appearance → Looks); solid by default.
-bool seeThroughLists();
-void setSeeThroughLists(bool seeThrough);
 
 // A list of messages above (or below) anchor, the newest first: new ones in
 // the text colour, read ones grey; Clear all calls clearAll.

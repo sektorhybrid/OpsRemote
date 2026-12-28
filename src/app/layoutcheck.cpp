@@ -5,6 +5,7 @@
 
 #include "elidedcombobox.h"
 #include "mainwindow.h"
+#include "picturecolours.h"
 #include "statusline.h"
 
 #include <QAbstractButton>
@@ -42,6 +43,7 @@
 #include <QTabWidget>
 #include <QTextEdit>
 #include <QTimer>
+#include <QToolTip>
 
 #include <qtermwidget.h>
 
@@ -65,6 +67,7 @@ struct Totals
     int empty = 0;
     int cut = 0;
     int pictures = 0;
+    int bars = 0;
 };
 
 class MacFormRule final : public QProxyStyle
@@ -332,6 +335,34 @@ void inspectSideways(QWidget *page, const QString &name, Totals &totals)
     }
 }
 
+// A scroll bar has its own place, never over the content (slim bars of the
+// Mojave looks lay over the lines' ends, 2026-12-27). macOS's own bars float.
+void inspectBars(QWidget *page, const QString &name, Totals &totals)
+{
+#ifndef Q_OS_MACOS
+    auto areas = page->findChildren<QAbstractScrollArea *>();
+    if (auto *own = qobject_cast<QAbstractScrollArea *>(page))
+        areas.prepend(own);
+    for (auto *area : areas) {
+        for (auto *bar : {area->verticalScrollBar(), area->horizontalScrollBar()}) {
+            const auto *place = bar->parentWidget();
+            if (!bar->isVisible() || !place || place->parentWidget() != area)
+                continue;
+            ++totals.bars;
+            const QRect over = place->geometry() & area->viewport()->geometry();
+            if (over.isEmpty())
+                continue;
+            ++totals.cut;
+            say(QStringLiteral("layout OVER %1: the scroll bar of %2 \"%3\" lies over %4x%5 px of its content")
+                    .arg(name, QString::fromLatin1(area->metaObject()->className()), area->objectName())
+                    .arg(over.width()).arg(over.height()));
+        }
+    }
+#else
+    Q_UNUSED(page) Q_UNUSED(name) Q_UNUSED(totals)
+#endif
+}
+
 void inspect(QWidget *page, const QString &name, Totals &totals)
 {
     ++totals.pages;
@@ -345,6 +376,7 @@ void inspect(QWidget *page, const QString &name, Totals &totals)
         if (inspectField(widget, page, name, totals))
             ++fields;
     inspectSideways(page, name, totals);
+    inspectBars(page, name, totals);
     say(QStringLiteral("layout page %1: %2 fields").arg(name).arg(fields));
 }
 
@@ -372,6 +404,19 @@ void inspectAround(QWidget *window, QTabWidget *tabs, const QString &name, Total
 // Every shown tab of the window's outermost tab rows.
 void inspectTabs(QWidget *window, const QString &name, Totals &totals)
 {
+    // Network Tools: every tool.
+    if (auto *tools = window->findChild<QListWidget *>(QStringLiteral("toolList"))) {
+        for (int row = 0; row < tools->count(); ++row) {
+            if (tools->item(row)->isHidden() || !tools->item(row)->flags().testFlag(Qt::ItemIsSelectable))
+                continue;
+            tools->setCurrentRow(row);
+            settle();
+            const auto title = name + QStringLiteral(" / ") + tools->item(row)->text().trimmed();
+            inspect(window, title, totals);
+            picture(window, title, totals);
+        }
+        return;
+    }
     bool any = false;
     for (auto *tabs : window->findChildren<QTabWidget *>()) {
         if (!tabs->isVisible())
@@ -563,6 +608,36 @@ void checkColours()
         say(QStringLiteral("layout COLOUR panels and alternate rows stand out too much"));
 }
 
+// A tooltip as it is seen: its text must be easy to read on its background
+// (black on dark grey in the dark Kvantum looks, 2026-12-27).
+void checkTooltip(QWidget *window)
+{
+    // Hovered as by a user: the colours are made sure just before it shows.
+    QWidget hovered(window);
+    hovered.setToolTip(QStringLiteral("Copy or save this line"));
+    hovered.setGeometry(50, 50, 40, 40);
+    hovered.show();
+    QHelpEvent hover(QEvent::ToolTip, QPoint(5, 5), hovered.mapToGlobal(QPoint(5, 5)));
+    QApplication::sendEvent(&hovered, &hover);
+    settle(400);
+    for (auto *top : QApplication::topLevelWidgets()) {
+        if (!top->inherits("QTipLabel") || !top->isVisible())
+            continue;
+        const auto shot = top->grab();
+        shot.save(QDir(qEnvironmentVariable("OPSREMOTE_TEST_LAYOUT_CHECK")).filePath(QStringLiteral("Tooltip.png")));
+        const auto image = shot.toImage().convertToFormat(QImage::Format_RGB32);
+        const auto behind = mainColour(image);
+        const auto text = clearestColour(image.copy(image.rect().adjusted(4, 4, -4, -4)), behind);
+        const double contrast = contrastOf(text, behind);
+        say(QStringLiteral("layout tooltip: %1 on %2, contrast %3").arg(text.name(), behind.name()).arg(contrast, 0, 'f', 1));
+        if (contrast < 4.5)
+            say(QStringLiteral("layout COLOUR a tooltip's text is hard to read (contrast %1)").arg(contrast, 0, 'f', 1));
+        QToolTip::hideText();
+        return;
+    }
+    say(QStringLiteral("layout NOT SHOWN a tooltip"));
+}
+
 // The main window with its panes, then every window the menus open ("…").
 void checkOtherWindows(MainWindow &window, Totals &totals)
 {
@@ -650,6 +725,7 @@ void startLayoutCheck(MainWindow &window)
     QTimer::singleShot(500, &window, [&window, folder] {
         QDir().mkpath(folder);
         checkColours();
+        checkTooltip(&window);
         Totals preferences;
         checkPreferences(window, preferences);
         Totals sessions;
@@ -667,6 +743,9 @@ void startLayoutCheck(MainWindow &window)
                            "%3 pictures: %4 empty, %5 cut, %6 not shown")
                 .arg(others.pages).arg(others.fields).arg(others.pictures)
                 .arg(others.empty).arg(others.cut).arg(others.notShown));
+        const QScrollBar any;
+        say(QStringLiteral("layout bars: %1 looked at, %2").arg(preferences.bars + sessions.bars + others.bars)
+                .arg(any.style()->styleHint(QStyle::SH_ScrollBar_Transient, nullptr, &any) ? QStringLiteral("slim") : QStringLiteral("ordinary")));
         say(QStringLiteral("layout done: %1 of %2 Preferences pages, %3 session types with %4 tabs, %5 fields, "
                            "%6 pictures: %7 empty, %8 cut, %9 not shown")
                 .arg(preferences.pages - preferences.notShown).arg(preferences.pages).arg(types)

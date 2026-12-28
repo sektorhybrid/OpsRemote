@@ -65,6 +65,8 @@ private:
     void buildVncPage();
     void buildFtpPage();
     void buildRunCommandPage();
+    void buildNetworkToolsPage();
+    void buildLimitsPage();
     void buildHttpRequestPage();
     void buildTelnetPage();
     void buildRshPage();
@@ -81,6 +83,7 @@ private:
     void buildSnippetsPage();
     void buildHighlightsPage();
     void buildPresentationPage();
+    void buildEffectsPage();
     void buildSessionListPage();
     void buildDataPage();
     void buildAboutPage();

@@ -37,6 +37,8 @@ on_exit_run() {
 }
 _on_exit() {
     local status=$? step
+    # A second Ctrl+C or stop signal would end the clean-up halfway.
+    trap '' INT TERM
     # ${a[@]+…}: bash 3.2 (macOS) calls an empty array unbound under set -u.
     for step in ${_run_on_exit[@]+"${_run_on_exit[@]}"}; do
         "${step}" || echo "warning: clean-up step ${step} failed" >&2

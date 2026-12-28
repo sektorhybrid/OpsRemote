@@ -2,7 +2,9 @@
 // SPDX-FileCopyrightText: 2026 Thanos Athanasopoulos
 
 #include "roundedcorners.h"
+#include "seethrough.h"
 
+#include <QApplication>
 #include <QEvent>
 #include <QFrame>
 #include <QPainter>
@@ -17,6 +19,11 @@ enum Corner { TopLeft, TopRight, BottomLeft, BottomRight };
 
 int cornerRadius = 0;
 QList<QPointer<RoundedCorners>> everyCorners;
+
+bool nearly(const QColor &a, const QColor &b)
+{
+    return qAbs(a.red() - b.red()) < 3 && qAbs(a.green() - b.green()) < 3 && qAbs(a.blue() - b.blue()) < 3;
+}
 
 class CornerPiece final : public QWidget
 {
@@ -41,7 +48,7 @@ protected:
         inside.addEllipse(centre, side, side);
         QPainter painter(this);
         painter.setRenderHint(QPainter::Antialiasing);
-        painter.fillPath(outside.subtracted(inside), parentWidget()->palette().color(QPalette::Window));
+        SeeThrough::fill(painter, this, outside.subtracted(inside), SeeThrough::windowColour(window()), SeeThrough::Part::Background);
         if (border.isValid()) {
             // Meets the straight border lines (1 px, on the area's edge) at the
             // square's sides.
@@ -79,6 +86,9 @@ void RoundedCorners::setRadius(int radius)
     everyCorners.removeAll(nullptr);
     for (const auto &corners : std::as_const(everyCorners))
         corners->setArea(corners->m_area);
+    // Table outlines and the like read it when they are drawn.
+    for (auto *widget : QApplication::allWidgets())
+        widget->update();
 }
 
 void RoundedCorners::follow(QWidget *target)
@@ -110,9 +120,10 @@ bool RoundedCorners::eventFilter(QObject *watched, QEvent *event)
     return QObject::eventFilter(watched, event);
 }
 
-void RoundedCorners::setArea(const QRect &area)
+void RoundedCorners::setArea(const QRect &whole)
 {
-    m_area = area;
+    m_area = whole;
+    const QRect area = whole.adjusted(m_inset, m_inset, -m_inset, -m_inset);
     const int side = radius();
     const bool shown = side > 0 && area.width() > 2 * side && area.height() > 2 * side;
     const QPoint at[4] = {area.topLeft(), {area.right() + 1 - side, area.top()},
@@ -133,7 +144,18 @@ void RoundedCorners::setArea(const QRect &area)
             auto *frame = qobject_cast<QFrame *>(m_target.data());
             if (!frame || !frame->isVisible())
                 return;
-            const QColor border = frame->grab(QRect(0, frame->height() / 2, 1, 1)).toImage().pixelColor(0, 0);
+            // Some themes draw it a pixel or two inside the list's edge.
+            const auto edge = frame->grab(QRect(0, frame->height() / 2, frame->frameWidth(), 1)).toImage();
+            const QColor outside = SeeThrough::windowColour(frame->window());
+            int inset = 0;
+            while (inset < edge.width() - 1 && nearly(edge.pixelColor(inset, 0), outside))
+                ++inset;
+            const QColor border = edge.pixelColor(inset, 0);
+            inset = qRound(inset / edge.devicePixelRatio());
+            if (inset != m_inset) {
+                m_inset = inset;
+                setArea(m_area);
+            }
             for (auto *piece : m_pieces) {
                 auto *corner = static_cast<CornerPiece *>(piece);
                 if (corner->border != border) {

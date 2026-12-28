@@ -1,0 +1,25 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Thanos Athanasopoulos
+
+#pragma once
+
+#include <QColor>
+
+class QImage;
+
+// Colours as the eye tells them apart, and those found in a picture.
+
+// How bright a colour looks, 0 to 1 (WCAG's luminance).
+double lightOf(const QColor &colour);
+
+// From 1 (the same) to 21; text is easy to read from 4.5 on.
+double contrastOf(const QColor &a, const QColor &b);
+
+// The colour most of this part of a picture has.
+QColor mainColour(const QImage &image);
+
+// The colour in this part of a picture that differs most from what is behind.
+QColor clearestColour(const QImage &image, const QColor &behind);
+
+// front laid over back, part of it (0 to 1) covering.
+QColor mixed(const QColor &back, const QColor &front, double part);

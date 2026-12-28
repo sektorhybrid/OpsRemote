@@ -2,6 +2,8 @@
 // SPDX-FileCopyrightText: 2026 Thanos Athanasopoulos
 
 #include "localsessions.h"
+
+#include "growthlimits.h"
 #include "programoutput.h"
 #include "appdirs.h"
 #include "capabilities.h"
@@ -1185,9 +1187,21 @@ void LocalSessionEditor::fillFrom(QComboBox *target, const QString &program, con
         auto *process = new QProcess(this);
         if (!written.isEmpty())
             connect(process, &QObject::destroyed, [written] { QFile::remove(written); });
+        // Names to choose from: more than this is no such list.
+        connect(process, &QProcess::readyReadStandardOutput, process, [process] {
+            if (process->bytesAvailable() > Limits::bytes(8 * 1024 * 1024)) {
+                process->setProperty("tooMuch", true);
+                process->kill();
+            }
+        });
         connect(process, &QProcess::finished, this,
                 [process, show, timeout, name = QFileInfo(program).fileName()](int exitCode, QProcess::ExitStatus status) {
             const auto output = process->readAllStandardOutput();
+            if (process->property("tooMuch").toBool()) {
+                show({}, QStringLiteral("%1 answered with more than 8 MB, which is no list to choose from.").arg(name));
+                process->deleteLater();
+                return;
+            }
             auto error = programOutput(process->readAllStandardError()).trimmed();
             if (status == QProcess::CrashExit)
                 error = QStringLiteral("%1 did not answer within %2 seconds (Preferences → Connections: List "

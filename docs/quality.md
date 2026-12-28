@@ -40,9 +40,12 @@ The largest set of automated tests runs on Linux. The main scenarios are then re
 ## Security checks
 
 - **Our own code** is reviewed for security before a release: how passwords are handled, how certificates are checked, and what a server could send to do harm.
-- **Bundled libraries** are checked against published vulnerabilities. Each one found is judged for whether it affects OpsRemote, then handled by an update or a patch where needed.
+- **Three analysis programs** (Clang's analyzer, Clazy and the compiler's own warnings) read all of the code; every message is looked at.
+- **Made-up answers:** the parts that read what a server sends (DNS, SNMP, TLS, SSH) are fed millions of damaged and forged messages.
+- **Bundled libraries** are checked against published vulnerabilities, from a complete list of what each package contains. Each one found is judged for whether it affects OpsRemote, then handled by an update or a patch where needed.
 - **Library updates** are verified with their authors' signing keys before they are used.
 - **Memory errors:** the automated tests also run on a build with AddressSanitizer and UndefinedBehaviorSanitizer, which report memory errors where they happen.
+- **Found something?** [How to report it](../SECURITY.md).
 - **Changes to other projects' code** are public, with the reason for each: see [Third-party components](../THIRD_PARTY.md).
 
 ## The package

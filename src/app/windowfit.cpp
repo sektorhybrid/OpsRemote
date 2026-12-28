@@ -4,12 +4,14 @@
 #include "windowfit.h"
 
 #include <QApplication>
+#include <QDateTime>
 #include <QDialog>
 #include <QEvent>
 #include <QFrame>
 #include <QMainWindow>
 #include <QResizeEvent>
 #include <QScreen>
+#include <QRegularExpression>
 #include <QScrollArea>
 #include <QStyle>
 #include <QVBoxLayout>
@@ -21,18 +23,9 @@ namespace WindowFit {
 namespace {
 
 constexpr char FittedProperty[] = "opsremoteWindowFitted";
-
-// The part of the screen windows may use: without a taskbar or Dock.
-// OPSREMOTE_TEST_FREE_AREA=1088x729 stands for a small desktop on a test
-// machine with a larger one (its Dock showing).
-QRect freeArea(const QScreen *screen)
-{
-    QRect area = screen->availableGeometry();
-    static const QStringList test = qEnvironmentVariable("OPSREMOTE_TEST_FREE_AREA").split(QLatin1Char('x'));
-    if (test.size() == 2)
-        area.setSize(QSize(test[0].toInt(), test[1].toInt()).boundedTo(area.size()));
-    return area;
-}
+// Until when a new window is kept in the middle.
+constexpr char SettledProperty[] = "opsremoteWindowSettled";
+constexpr qint64 SettleMs = 1000;
 
 // Space the window manager adds around a window that is not shown yet
 // (a title bar above, thin borders): its real frame once it has one.
@@ -43,14 +36,53 @@ QMargins frameMargins(const QWidget *window)
     if (frame != inner)
         return {inner.left() - frame.left(), inner.top() - frame.top(), frame.right() - inner.right(),
                 frame.bottom() - inner.bottom()};
-    return {8, 32, 8, 8};
+    return window->windowFlags().testFlag(Qt::FramelessWindowHint) ? QMargins() : QMargins(8, 32, 8, 8);
+}
+
+// X11: the window manager adds the frame once the window shows; until then
+// move() places the content, and the frame came out a title bar too high.
+bool frameUnknown(const QWidget *window)
+{
+    return window->frameGeometry() == window->geometry();
+}
+
+// The window a new one opens over: the one it belongs to, else the one in
+// front, else any main window; none while OpsRemote shows nothing yet.
+QWidget *windowBehind(const QWidget *window)
+{
+    const auto usable = [window](const QWidget *other) {
+        return other && other != window && other->isVisible() && !other->isMinimized();
+    };
+    if (auto *parent = window->parentWidget(); parent && usable(parent->window()))
+        return parent->window();
+    if (auto *active = QApplication::activeWindow(); usable(active))
+        return active;
+    for (auto *top : QApplication::topLevelWidgets())
+        if (qobject_cast<QMainWindow *>(top) && usable(top))
+            return top;
+    return nullptr;
+}
+
+// Whether window has only just opened: its size and place may still change.
+bool settling(const QWidget *window)
+{
+    const QVariant settled = window->property(SettledProperty);
+    return settled.isValid() && QDateTime::currentMSecsSinceEpoch() < settled.toLongLong();
+}
+
+// The screen window belongs on: a new one's is that of the window behind it,
+// whatever it says itself before it has its place (the first screen).
+QScreen *screenOf(const QWidget *window)
+{
+    const QWidget *behind = settling(window) ? windowBehind(window) : nullptr;
+    return behind ? behind->screen() : window->screen();
 }
 
 // natural: the size the content asks for (the window was not sized by
 // hand or by saved settings), else its current size; both within the room.
 void fit(QWidget *window, bool natural)
 {
-    QScreen *screen = window->screen();
+    const QScreen *screen = screenOf(window);
     if (!screen)
         return;
     const QRect available = freeArea(screen);
@@ -90,6 +122,27 @@ void fit(QWidget *window, bool natural)
     position.setY(qBound(available.top(), position.y(), available.bottom() + 1 - qMin(tallest, available.height())));
     if (position != window->pos())
         window->move(position);
+}
+
+// Into the middle of the window behind it, or of the screen; all of it within
+// the free area. (Wayland: the desktop alone decides, move() does nothing.)
+void centre(QWidget *window)
+{
+    const QScreen *screen = screenOf(window);
+    if (!screen || window->isMaximized() || window->isFullScreen())
+        return;
+    const QRect available = freeArea(screen);
+    const QWidget *behind = windowBehind(window);
+    const QMargins margins = frameMargins(window);
+    const QSize frame = window->size().grownBy(margins);
+    QRect place(QPoint(), frame);
+    place.moveCenter(behind ? behind->frameGeometry().center() : available.center());
+    QPoint position(
+        qBound(available.left(), place.left(), available.right() + 1 - qMin(frame.width(), available.width())),
+        qBound(available.top(), place.top(), available.bottom() + 1 - qMin(frame.height(), available.height())));
+    if (frameUnknown(window))
+        position += QPoint(margins.left(), margins.top());
+    window->move(position);
 }
 
 // Asks for its page's whole size (QScrollArea's own hint stops at about 24
@@ -167,6 +220,8 @@ public:
 protected:
     bool eventFilter(QObject *object, QEvent *event) override
     {
+        if (event->type() == QEvent::Resize && object->isWidgetType())
+            keepCentred(static_cast<QWidget *>(object));
         if (event->type() != QEvent::Show || !object->isWidgetType())
             return false;
         auto *widget = static_cast<QWidget *>(object);
@@ -181,13 +236,46 @@ protected:
         if (qobject_cast<QMainWindow *>(widget))
             return false;
         widget->setProperty(FittedProperty, true);
+        // A window without a place of its own counts as being at 0,0 until the
+        // system gives it one: fit() then moved it below macOS's menu bar, into
+        // the corner, and there it stayed (2026-12-27).
+        const bool placed = widget->testAttribute(Qt::WA_Moved) || type == Qt::Sheet;
+        if (!placed)
+            widget->setProperty(SettledProperty, QDateTime::currentMSecsSinceEpoch() + SettleMs);
         // Qt sized it itself unless it was resized before showing.
         fit(widget, !widget->testAttribute(Qt::WA_Resized));
+        if (!placed)
+            centre(widget);
         return false;
+    }
+
+private:
+    // Some windows get their final size just after they open (Preferences, New
+    // Session; macOS even moves the latter aside while it grows as tall as the
+    // screen). After that moment a window stays where it is.
+    static void keepCentred(QWidget *widget)
+    {
+        if (widget->isWindow() && settling(widget))
+            centre(widget);
     }
 };
 
 } // namespace
+
+// OPSREMOTE_TEST_FREE_AREA=1088x729 stands for a small desktop on a test
+// machine with a larger one (its Dock showing); 1366x743+0+25 also for a menu
+// bar or taskbar at the top or left.
+QRect freeArea(const QScreen *screen)
+{
+    QRect area = screen->availableGeometry();
+    static const QStringList test = qEnvironmentVariable("OPSREMOTE_TEST_FREE_AREA")
+                                        .split(QRegularExpression(QStringLiteral("[x+]")));
+    if (test.size() == 4)
+        area.translate(test[2].toInt(), test[3].toInt());
+    if (test.size() >= 2)
+        area.setSize(QSize(test[0].toInt(), test[1].toInt()).boundedTo(area.size()));
+    return area;
+}
 
 void install()
 {
@@ -204,7 +292,7 @@ void grow(QWidget *window)
 {
     if (!window->isVisible() || window->isMaximized() || window->isFullScreen())
         return;
-    QScreen *screen = window->screen();
+    const QScreen *screen = screenOf(window);
     if (!screen)
         return;
     const QMargins margins = frameMargins(window);
@@ -222,7 +310,7 @@ void grow(QWidget *window)
 
 int tallest(const QWidget *window)
 {
-    const QScreen *screen = window->screen();
+    const QScreen *screen = screenOf(window);
     if (!screen)
         return QWIDGETSIZE_MAX;
     const QMargins margins = frameMargins(window);

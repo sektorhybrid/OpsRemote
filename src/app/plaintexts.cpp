@@ -2,10 +2,12 @@
 // SPDX-FileCopyrightText: 2026 Thanos Athanasopoulos
 
 #include "plaintexts.h"
+#include "longwords.h"
 
 #include <QApplication>
 #include <QEvent>
 #include <QLabel>
+#include <QPalette>
 #include <QTextDocument>
 #include <QToolTip>
 
@@ -30,6 +32,7 @@ void tellTip(QLabel *tip)
 
 void expectTip(bool formatted)
 {
+    PlainTexts::colourTips();
     formattedTip = formatted;
     // One still on screen takes the next text as it is; a new one is told
     // when it is made (Polish, below: before it has its text).
@@ -51,6 +54,7 @@ protected:
         if (event->type() == QEvent::ToolTip && object->isWidgetType()) {
             expectTip(object->property(FormattedTipsProperty).toBool());
         } else if (event->type() == QEvent::Polish) {
+            LongWords::watch(object);
             // Before a label is measured or drawn for the first time, which is
             // when a formatted text opens its files.
             auto *label = qobject_cast<QLabel *>(object);
@@ -74,6 +78,24 @@ void install()
 {
     static auto *watcher = new Watcher(qApp);
     qApp->installEventFilter(watcher);
+}
+
+// Some desktops (GNOME) give tooltips colours of their own, also again when
+// they turn light or dark: black text on the dark background of a look
+// (2026-12-27).
+void colourTips()
+{
+    const QPalette look = QApplication::palette();
+    QPalette tips = QToolTip::palette();
+    bool same = true;
+    for (const auto role : {QPalette::ToolTipBase, QPalette::ToolTipText}) {
+        const QColor colour = look.color(QPalette::Inactive, role);
+        same = same && tips.isBrushSet(QPalette::Inactive, role) && tips.color(QPalette::Inactive, role) == colour;
+        // Set one by one: a tooltip takes only what was set for it.
+        tips.setColor(role, colour);
+    }
+    if (!same)
+        QToolTip::setPalette(tips);
 }
 
 void allowFormattedTips(QWidget *widget)

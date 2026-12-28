@@ -1,0 +1,30 @@
+# Settings files of OpsRemote 0.7.1 (settings version 8), one case each
+# (see 0.6.1.yaml); the looks at the end are looks.yaml and an exported look.
+
+lists-on:
+  # See-through lists switched on by hand.
+  settings_version: 8
+  ui:
+    see_through_lists: true
+    corner_radius: 4
+
+lists-off:
+  # The default, saved as always.
+  settings_version: 8
+  ui:
+    see_through_lists: false
+    corner_radius: 4
+
+lists-broken:
+  # Not a switch (edited by hand).
+  settings_version: 8
+  ui:
+    see_through_lists: [1, 2]
+
+looks:
+  looks:
+    - {id: "user:1", name: Glass, style: opsremote, see_through_lists: true}
+    - {id: "user:2", name: Plain, style: opsremote, see_through_lists: false}
+
+look-file:
+  opsremote_look: {name: Glass, style: opsremote, see_through_lists: true}

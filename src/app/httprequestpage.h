@@ -11,6 +11,7 @@
 
 class QCheckBox;
 class QComboBox;
+class QHBoxLayout;
 class QLabel;
 class QLineEdit;
 class QPlainTextEdit;
@@ -43,14 +44,32 @@ class HttpRequestPage final : public QWidget
     Q_OBJECT
 
 public:
-    explicit HttpRequestPage(QWidget *parent = nullptr);
+    // Where its fields go: the URL and the rows of the tool's top part.
+    struct Top
+    {
+        QLineEdit *url;
+        QHBoxLayout *options, *saved, *connection;
+    };
+    HttpRequestPage(const Top &top, QWidget *parent);
 
-    void setUrl(const QString &url);
+    // Where requests are sent from (HttpRequester::setConnector).
+    void setConnector(const QString &through, const HttpRequester::Connector &connector);
+    // The last answer as text: its status, headers and body.
+    QString report() const;
+    void send();
+    bool busy() const; // a request or a repeat is under way
+    void stop();
+
+    enum class Tone { Busy, Good, Doubtful, Failed, Refused }; // refused: not even tried
+
+signals:
+    // Its status, for the window's status panel; the first sentence matters most.
+    void said(const QString &text, HttpRequestPage::Tone tone);
 
 private:
     HttpRequestSpec currentSpec(QString *problem) const;
     void showSpec(const SavedHttpRequest &request);
-    void send();
+    void say(const QString &text, Tone tone);
     void showResponse(const HttpResponse &response);
     void addHeaderRow(const HttpRequestSpec::Header &header);
     void fillSaved(const QString &select);
@@ -59,11 +78,12 @@ private:
     void repeatFinished();
     void updateBodyType();
 
+    QString m_through;
+    HttpRequester::Connector m_connector;
     HttpRequester *m_requester = nullptr;
     QComboBox *m_saved = nullptr;
     QComboBox *m_method = nullptr;
     QLineEdit *m_url = nullptr;
-    QPushButton *m_send = nullptr;
     QLineEdit *m_connectTo = nullptr;
     QLineEdit *m_sni = nullptr;
     QLineEdit *m_hostHeader = nullptr;
@@ -75,7 +95,7 @@ private:
     QPlainTextEdit *m_body = nullptr;
     QLineEdit *m_bodyFile = nullptr;
     QPushButton *m_bodyBrowse = nullptr;
-    QLabel *m_status = nullptr;
+    QString m_status;
     QTabWidget *m_responseTabs = nullptr;
     QPlainTextEdit *m_responseBody = nullptr;
     QCheckBox *m_pretty = nullptr;
@@ -95,6 +115,7 @@ private:
     QList<HttpRequester *> m_repeaters;
     int m_repeatStarted = 0;
     int m_repeatDone = 0;
+    int m_repeatLimit = 0;
     QList<qint64> m_repeatTimes;
     QMap<QString, int> m_repeatOutcomes;
     QElapsedTimer m_repeatClock;

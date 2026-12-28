@@ -255,6 +255,26 @@ void useReadableIcons(YAML::Node &settings)
     }
 }
 
+// 0.7.1 → 0.7.2: the switch for see-through Messages and Transfers lists
+// became one of the parts of transparency, each with its level. On was
+// 12 % (level 49) and chosen by hand: it stays so, with transparency switched on for it.
+// Off was the default and is again.
+void moveSeeThroughLists(YAML::Node appearance)
+{
+    if (!appearance || !appearance.IsMap() || !appearance["see_through_lists"])
+        return;
+    if (!appearance["transparency"] && readBool(appearance["see_through_lists"], false)) {
+        appearance["transparency"]["enabled"] = true;
+        appearance["transparency"]["messages_lists"] = 49;
+    }
+    appearance.remove("see_through_lists");
+}
+
+void moveSeeThroughListsSetting(YAML::Node &settings)
+{
+    moveSeeThroughLists(section(settings, "ui"));
+}
+
 const Step steps[] = {
     {1, "behaviour.copy_on_select split into copy_on_select_linux and copy_on_select_windows",
      splitCopyOnSelect},
@@ -270,6 +290,7 @@ const Step steps[] = {
      turnOnRuntimeRemoval},
     {7, "session_list.fit_panel became panel_width (on: open, off: manual)", renameFitPanel},
     {8, "ui.icon_theme of the looks OpsRemote and Windows 11: the readable icon themes", useReadableIcons},
+    {9, "ui.see_through_lists became ui.transparency (messages_lists: 49, as see-through as before)", moveSeeThroughListsSetting},
 };
 static_assert(sizeof steps / sizeof *steps == CurrentSettingsVersion,
               "one step per settings version");
@@ -350,4 +371,26 @@ QStringList migrateSettings()
     }
     report << QStringLiteral("settings.yaml is now version %1 (was %2)").arg(CurrentSettingsVersion).arg(version);
     return report;
+}
+
+void migrateLooksDocument(YAML::Node &document)
+{
+    if (!document.IsMap())
+        return;
+    int from = 0;
+    try {
+        if (const auto version = document["version"])
+            from = version.as<int>();
+    } catch (const YAML::Exception &) {
+        // Not a number: as without.
+    }
+    if (from >= CurrentLooksVersion)
+        return;
+    // 1: as step 9 of the settings.
+    if (document["looks"] && document["looks"].IsSequence())
+        for (auto look : document["looks"])
+            moveSeeThroughLists(look);
+    if (document["opsremote_look"])
+        moveSeeThroughLists(document["opsremote_look"]);
+    document["version"] = CurrentLooksVersion;
 }

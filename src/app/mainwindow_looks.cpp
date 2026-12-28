@@ -3,9 +3,11 @@
 
 // MainWindow: looks and themes: interface style, colours, fonts, borders, terminal appearance, icons.
 
+#include "seethroughstyle.h"
 #include "formstyle.h"
 #include "layoutcheck.h"
 #include "mainwindow_p.h"
+#include "plaintexts.h"
 
 using namespace mainwindow_p;
 
@@ -74,22 +76,27 @@ QColor halfway(const QColor &a, const QColor &b)
 
 } // namespace
 
-void MainWindow::applyUiStyle(const QString &styleKey)
+// The style of a key, with what OpsRemote adds to all of them; none when its
+// files are missing.
+QStyle *MainWindow::newUiStyle(const QString &key)
 {
-    QString key = styleKey;
-    if (key == QStringLiteral("system"))
-        key = m_systemStyleKey;
-
     QStyle *style = key.compare(OpsRemoteStyle::key(), Qt::CaseInsensitive) == 0
-                        ? new OpsRemoteStyle
+                        ? new SeeThroughStyle<OpsRemoteStyle>
                     : KvantumThemes::isKvantumKey(key) ? KvantumThemes::create(key)
                                                         : QStyleFactory::create(key);
+    return style ? withCommonFormRules(withTestFormRule(style)) : nullptr;
+}
+
+void MainWindow::applyUiStyle(const QString &styleKey)
+{
+    const QString key = styleKey == QStringLiteral("system") ? m_systemStyleKey : styleKey;
+    QStyle *style = newUiStyle(key);
     if (!style && key.compare(m_systemStyleKey, Qt::CaseInsensitive) != 0)
-        style = QStyleFactory::create(m_systemStyleKey);
+        style = newUiStyle(m_systemStyleKey);
     if (!style)
         return;
 
-    QApplication::setStyle(withCommonFormRules(withTestFormRule(style)));
+    QApplication::setStyle(style);
     applyColorTheme(m_colorThemeKey);
 }
 
@@ -116,6 +123,8 @@ void MainWindow::applyColorTheme(const QString &requestedKey)
                                                           : Qt::ColorScheme::Light);
 #endif
     QApplication::setPalette(palette);
+    PlainTexts::colourTips();
+    SeeThrough::refresh();
 }
 
 // An inactive button's text halfway between its text and its background, so
@@ -183,6 +192,8 @@ QPalette MainWindow::paletteFor(const QString &requestedKey,
         palette.setColor(QPalette::WindowText, QColor(30, 30, 30));
         palette.setColor(QPalette::Base, Qt::white);
         palette.setColor(QPalette::AlternateBase, QColor(238, 238, 238));
+        palette.setColor(QPalette::ToolTipBase, Qt::white);
+        palette.setColor(QPalette::ToolTipText, QColor(30, 30, 30));
         palette.setColor(QPalette::Text, QColor(30, 30, 30));
         palette.setColor(QPalette::Button, QColor(245, 245, 245));
         palette.setColor(QPalette::ButtonText, QColor(30, 30, 30));
@@ -202,6 +213,8 @@ QPalette MainWindow::paletteFor(const QString &requestedKey,
         palette.setColor(QPalette::WindowText, text);
         palette.setColor(QPalette::Base, base);
         palette.setColor(QPalette::AlternateBase, window.darker(108));
+        palette.setColor(QPalette::ToolTipBase, base);
+        palette.setColor(QPalette::ToolTipText, text);
         palette.setColor(QPalette::Text, text);
         palette.setColor(QPalette::Button, window);
         palette.setColor(QPalette::ButtonText, text);
@@ -253,7 +266,7 @@ void MainWindow::editCustomColors()
 // ---- Preferences API (used by the View menu and the Preferences window) ----
 
 // Our own style first; the classic "Windows" (95) style is left out.
-QStringList MainWindow::availableUiStyles() const
+QStringList MainWindow::availableUiStyles()
 {
     QStringList styles{OpsRemoteStyle::key()};
     for (const auto &key : QStyleFactory::keys()) {
@@ -280,6 +293,28 @@ QList<Look> MainWindow::looks() const
     return builtInLooks() + m_userLooks;
 }
 
+// Why a look cannot be shown here: its Kvantum theme's files are not there.
+// Empty when it can. (Missing icons alone do not count: the built-in ones
+// stand in for them.)
+QString MainWindow::missingForLook(const Look &look) const
+{
+    if (!KvantumThemes::isKvantumKey(look.style))
+        return {};
+    const QString theme = look.style.mid(KvantumThemes::Prefix.size());
+    if (KvantumThemes::available().contains(theme))
+        return {};
+    return QStringLiteral("Its theme files are missing: data/Kvantum/%1 in OpsRemote's folder. The packages contain them.").arg(theme);
+}
+
+// Said once at the start: the saved look lost its files, and the window looks
+// like the system's instead.
+void MainWindow::tellMissingLook()
+{
+    const Look current = currentLook();
+    if (const QString missing = missingForLook(current); !missing.isEmpty())
+        notify(QStringLiteral("The look \"%1\" cannot be shown. %2").arg(uiStyleLabel(current.style), missing), true);
+}
+
 Look MainWindow::currentLook() const
 {
     Look look;
@@ -296,7 +331,7 @@ Look MainWindow::currentLook() const
     look.interfaceFontSize = font.pointSize;
     look.windowBorder = windowBordersEnabled();
     look.cornerRadius = RoundedCorners::radius();
-    look.seeThroughLists = ::seeThroughLists();
+    look.transparency = SeeThrough::current();
     return look;
 }
 
@@ -326,7 +361,10 @@ void MainWindow::applyLook(const Look &look)
         setInterfaceFont(look.interfaceFontFamily, look.interfaceFontSize);
         setWindowBorders(look.windowBorder);
         setCornerRadius(look.cornerRadius);
-        setSeeThroughLists(look.seeThroughLists);
+        // Without: switched off, the user's own percentages kept.
+        auto transparency = look.transparency.enabled ? look.transparency : SeeThrough::current();
+        transparency.enabled = look.transparency.enabled;
+        setTransparency(transparency);
         TerminalAppearance terminal;
         terminal.colorScheme = look.terminalScheme;
         terminal.fontFamily = look.terminalFontFamily;
@@ -518,15 +556,10 @@ void MainWindow::setCornerRadius(int radius)
     emit appearanceChanged();
 }
 
-bool MainWindow::seeThroughLists() const
+void MainWindow::setTransparency(const SeeThrough::Transparency &transparency)
 {
-    return ::seeThroughLists();
-}
-
-void MainWindow::setSeeThroughLists(bool seeThrough)
-{
-    saveSeeThroughListsPreference(seeThrough);
-    ::setSeeThroughLists(seeThrough);
+    saveTransparencyPreference(transparency);
+    SeeThrough::set(transparency);
     emit appearanceChanged();
 }
 

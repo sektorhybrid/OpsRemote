@@ -232,7 +232,8 @@ fi
 # The package's native launcher (OpsRemote; legacy/OpsRemote.sh stays as a fallback).
 echo "==> Building the Linux launcher"
 mkdir -p "${DIST_DIR}/tools"
-gcc -O2 -Wall -Wextra -o "${DIST_DIR}/tools/launcher-linux-x86_64" \
+gcc -O2 -Wall -Wextra -fPIE -pie -fstack-protector-strong -fstack-clash-protection -D_FORTIFY_SOURCE=2 \
+    -Wl,-z,relro,-z,now -o "${DIST_DIR}/tools/launcher-linux-x86_64" \
     "${PROJECT_DIR}/packaging/launchers/native/launcher-linux.c"
 strip --strip-unneeded "${DIST_DIR}/tools/launcher-linux-x86_64"
 
@@ -374,6 +375,16 @@ if ! readelf -h "${BUNDLE}/opsremote" | grep -q 'Type:.*DYN'; then
     echo "  the executable is not position independent (PIE)" >&2
     problems=1
 fi
+# What we compile ourselves has the protections of CMakeLists.txt and the
+# Dockerfile (AlmaLinux's own packages come with them).
+for name in opsremote lib/libfreerdp3.so.3 lib/libfreerdp-client3.so.3 lib/libwinpr3.so.3 \
+    lib/libvncclient.so.1 lib/libssh.so.4 lib/libqtermwidget6.so.2; do
+    if ! readelf --dyn-syms -W "${BUNDLE}/${name}" | grep "__stack_chk_fail" > /dev/null \
+        || ! readelf -dW "${BUNDLE}/${name}" | grep -E "BIND_NOW|Flags:.* NOW" > /dev/null; then
+        echo "  compiled without stack protection or binding at start: ${name}" >&2
+        problems=1
+    fi
+done
 # Every dependency of every bundled file must be either a system library or
 # present in lib/ (ldd on a single library resolves through the system, so
 # only names are compared here).

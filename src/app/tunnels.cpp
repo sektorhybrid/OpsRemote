@@ -2,6 +2,8 @@
 // SPDX-FileCopyrightText: 2026 Thanos Athanasopoulos
 
 #include "tunnels.h"
+#include "panelmenu.h"
+#include "tablebox.h"
 #include "filedialogs.h"
 #include "appdirs.h"
 #include "jumphost.h"
@@ -902,22 +904,20 @@ TunnelsWindow::TunnelsWindow(ServerResolver resolver, SessionChoices sessions,
     m_list = new QTreeWidget(upper);
     m_side = new QWidget(upper);
     buildSide(m_side);
-    upperLayout->addWidget(m_list, 1);
-    upperLayout->addWidget(m_side);
     m_list->setRootIsDecorated(false);
     m_list->setUniformRowHeights(true);
     m_list->setContextMenuPolicy(Qt::CustomContextMenu);
     m_list->setHeaderLabels({QStringLiteral("State"), QStringLiteral("Name"), QStringLiteral("Kind"),
                              QStringLiteral("Listens on"), QStringLiteral("Reaches"), QStringLiteral("Through")});
     // The server takes the room left; what is cut shows whole on hover.
-    m_list->header()->setStretchLastSection(true);
     m_list->header()->setMinimumSectionSize(40);
     m_list->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    m_list->viewport()->installEventFilter(this);
-    connect(m_list->header(), &QHeaderView::sectionResized, this, [this] {
-        if (QApplication::mouseButtons() != Qt::NoButton)
-            m_columnsMoved = true;
-    });
+    auto *box = new TableBox(m_list);
+    box->keepRightClick(); // showMenu()
+    upperLayout->addWidget(box, 1);
+    upperLayout->addWidget(m_side);
+    new PanelMenu(m_list, [] { return QStringList{QStringLiteral("tunnels")}; });
+    m_list->viewport()->installEventFilter(this); // after the box: asked first
     auto *scroll = new QScrollArea(splitter);
     scroll->setWidgetResizable(true);
     scroll->setFrameShape(QFrame::NoFrame);
@@ -1109,12 +1109,10 @@ void TunnelsWindow::alignSide()
         m_side->setFixedWidth(width);
 }
 
-// Columns as wide as their texts, unless the user moved them; a long name or
+// Columns as wide as their texts (one the user moved stays: TableBox); a long name or
 // address leaves room for the server.
 void TunnelsWindow::fitColumns()
 {
-    if (m_columnsMoved)
-        return;
     const QFontMetrics metrics(m_list->font());
     QStringList texts;
     for (int row = 0; row < m_list->topLevelItemCount(); ++row)
@@ -1287,7 +1285,8 @@ void TunnelsWindow::refresh()
         const QString search = QStringList{tunnel.name, each, through}.join(QLatin1Char(' '));
         item->setHidden(!filter.isEmpty() && !search.contains(filter, Qt::CaseInsensitive));
     }
-    if (current >= 0 && current < m_list->topLevelItemCount())
+    // Only when it changed: lines the user selected stay selected.
+    if (current >= 0 && current < m_list->topLevelItemCount() && m_list->currentItem() != m_list->topLevelItem(current))
         m_list->setCurrentItem(m_list->topLevelItem(current));
     const bool chosen = current >= 0 && current < m_runners.size();
     const auto state = chosen ? m_runners[current]->state() : TunnelRunner::State::Stopped;
@@ -1369,8 +1368,8 @@ int TunnelsWindow::listHeightFor(int rows) const
 {
     const int row = m_list->sizeHintForRow(0) > 0 ? m_list->sizeHintForRow(0) : fontMetrics().height() + 6;
     // Never less than the buttons beside it need.
-    const int margin = m_list->parentWidget()->layout()->contentsMargins().bottom();
-    return qMax(m_list->header()->sizeHint().height() + rows * row + 2 * m_list->frameWidth() + 2,
+    const int margin = m_side->parentWidget()->layout()->contentsMargins().bottom();
+    return qMax(m_list->header()->sizeHint().height() + rows * row + 4,
                 m_side->minimumSizeHint().height()) + margin;
 }
 
@@ -1664,6 +1663,8 @@ void TunnelsWindow::showMenu(const QPoint &position)
     menu.addAction(QStringLiteral("Duplicate"), this, [this, index] { duplicateTunnel(index); });
     menu.addSeparator();
     menu.addAction(QStringLiteral("Delete…"), this, [this, index] { removeTunnel(index); });
+    menu.addSeparator();
+    menu.addAction(QStringLiteral("Copy Selected"), this, [this] { QApplication::clipboard()->setText(PanelMenu::text(m_list, true)); });
     menu.exec(m_list->viewport()->mapToGlobal(position));
 }
 

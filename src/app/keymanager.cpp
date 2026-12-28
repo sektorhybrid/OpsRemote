@@ -2,6 +2,8 @@
 // SPDX-FileCopyrightText: 2026 Thanos Athanasopoulos
 
 #include "keymanager.h"
+#include "panelmenu.h"
+#include "tablebox.h"
 #include "filedialogs.h"
 #include "appdirs.h"
 #include "jumphost.h"
@@ -39,6 +41,7 @@
 namespace {
 
 // Split in two in the command, so the echoed command line does not match.
+constexpr qsizetype MaximumOutput = 1024 * 1024; // of a log-on that installs a key
 constexpr char InstalledMarker[] = "OPSREMOTE-KEY-INSTALLED";
 
 QString keysFolder()
@@ -182,8 +185,8 @@ KeyManagerDialog::KeyManagerDialog(SessionChoices sessions, SessionResolver reso
     m_list->setHeaderLabels({QStringLiteral("Name"), QStringLiteral("Type"),
                              QStringLiteral("Passphrase"), QStringLiteral("Certificate"),
                              QStringLiteral("Comment")});
-    m_list->header()->setStretchLastSection(true);
-    layout->addWidget(m_list, 1);
+    layout->addWidget(new TableBox(m_list), 1);
+    new PanelMenu(m_list, [] { return QStringList{QStringLiteral("ssh-keys")}; });
     auto *keyButtons = new QHBoxLayout;
     auto *create = new QPushButton(QStringLiteral("New Key…"), this);
     auto *import = new QPushButton(QStringLiteral("Import…"), this);
@@ -699,7 +702,12 @@ void KeyManagerDialog::installThrough(quint16 viaLocalPort)
         m_ssh->write(command.toUtf8());
     });
     connect(m_ssh, &SshSession::dataReceived, this,
-            [this](const QByteArray &data) { m_output += data; });
+            [this](const QByteArray &data) {
+                m_output += data;
+                // The marker is at the end; a server may print without one.
+                if (m_output.size() > MaximumOutput)
+                    m_output.remove(0, m_output.size() - MaximumOutput / 2);
+            });
     connect(m_ssh, &SshSession::disconnected, this, [this](const QString &reason, bool) {
         if (m_output.contains(InstalledMarker))
             finishInstall(QString(), true);

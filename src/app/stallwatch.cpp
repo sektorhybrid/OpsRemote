@@ -355,9 +355,10 @@ void watchGuiStalls(QObject *owner)
     auto *thread = QThread::create(watch);
     thread->setObjectName(QStringLiteral("GUI stall watch"));
     // Ended with the application; it only sleeps and samples.
-    QObject::connect(qApp, &QCoreApplication::aboutToQuit, thread, [thread] {
+    QObject::connect(qApp, &QCoreApplication::aboutToQuit, owner, [thread] {
         thread->requestInterruption();
-        thread->wait(1000);
+        if (thread->wait(1000))
+            delete thread;
     });
     thread->start();
 #ifdef Q_OS_WIN

@@ -23,14 +23,11 @@ source "${PROJECT_DIR}/scripts/internal/lib/macos-target.sh"
 PREFIX="${1:-${HOME}/opsremote-deps}"
 DOCKERFILE="${PROJECT_DIR}/packaging/linux/Dockerfile"
 WINDOWS_DOCKERFILE="${PROJECT_DIR}/packaging/windows/Dockerfile"
-# SHA-256 as published by libsodium and libjpeg-turbo; yaml-cpp publishes none:
-# equal to the one Homebrew pins (compared 2026-12-25).
+# SHA-256 as published by libsodium and libjpeg-turbo.
 JPEG_VERSION=3.2.2
 JPEG_SHA256=6d47c2b56790451c118a7a5d6a905c7a0f0ca51ba7adeaf5321f576d95ed385a
 SODIUM_VERSION=1.0.22
 SODIUM_SHA256=adbdd8f16149e81ac6078a03aca6fc03b592b89ef7b5ed83841c086191be3349
-YAML_VERSION=0.9.0
-YAML_SHA256=25cb043240f828a8c51beb830569634bc7ac603978e0f69d6b63558dadefd49a
 
 pin() { sed -n "s/^ARG $1=//p" "${DOCKERFILE}"; }
 windows_pin() { sed -n "s/^ARG $1=//p" "${WINDOWS_DOCKERFILE}"; }
@@ -54,27 +51,31 @@ fetch() {
 }
 
 main() {
-    local work freerdp_version libvnc_version openssl_version libssh_version patch stamp
+    local work freerdp_version libvnc_version openssl_version libssh_version yaml_version patch stamp
     work="$(mktemp -d)"
     on_exit_remove "${work}"
     export PKG_CONFIG_PATH="${PREFIX}/lib/pkgconfig"
+    # Against faults in memory, as in the Dockerfiles; libsodium's own
+    # configure sets them itself.
+    local protections="-fstack-protector-strong -D_FORTIFY_SOURCE=2"
     local common=(-G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="${PREFIX}"
         -DCMAKE_PREFIX_PATH="${PREFIX}" -DOPENSSL_ROOT_DIR="${PREFIX}"
         -DCMAKE_INSTALL_NAME_DIR="${PREFIX}/lib"
         # Our headers first: compilers search /usr/local/include before the
         # prefix path (2026-12-09: a Mac with Homebrew's OpenSSL 4 there).
-        -DCMAKE_C_FLAGS="-I${PREFIX}/include" -DCMAKE_CXX_FLAGS="-I${PREFIX}/include")
+        -DCMAKE_C_FLAGS="-I${PREFIX}/include ${protections}" -DCMAKE_CXX_FLAGS="-I${PREFIX}/include ${protections}")
 
     openssl_version="$(windows_pin OPENSSL_VERSION)"
     libssh_version="$(pin LIBSSH_VERSION)"
     freerdp_version="$(pin FREERDP_VERSION)"
     libvnc_version="$(pin LIBVNC_VERSION)"
+    yaml_version="$(pin YAML_VERSION)"
     # Built before with the same pins and patches: nothing to do (the
     # package build runs this every time).
     stamp="${PREFIX}/.built-$(cat "${DOCKERFILE}" "${WINDOWS_DOCKERFILE}" "${PROJECT_DIR}"/packaging/libvncserver/patches/*.patch \
         "${PROJECT_DIR}/scripts/internal/lib/macos-target.sh" "${BASH_SOURCE[0]}" | shasum -a 256 | cut -c1-16)"
     if [[ -f "${stamp}" && -d "${PREFIX}/licenses" ]]; then
-        echo "==> libjpeg-turbo ${JPEG_VERSION}, libsodium ${SODIUM_VERSION}, yaml-cpp ${YAML_VERSION}, OpenSSL ${openssl_version}, libssh ${libssh_version}, FreeRDP ${freerdp_version}, LibVNCServer ${libvnc_version}: already built"
+        echo "==> libjpeg-turbo ${JPEG_VERSION}, libsodium ${SODIUM_VERSION}, yaml-cpp ${yaml_version}, OpenSSL ${openssl_version}, libssh ${libssh_version}, FreeRDP ${freerdp_version}, LibVNCServer ${libvnc_version}: already built"
         return 0
     fi
     # A prefix from before holds libraries built against another OpenSSL.
@@ -108,9 +109,9 @@ PC
         && make -j"$(sysctl -n hw.ncpu)" > /dev/null && make install > /dev/null)
     keep_licences "${work}/sodium" libsodium
 
-    echo "==> yaml-cpp ${YAML_VERSION}"
-    fetch "https://github.com/jbeder/yaml-cpp/archive/refs/tags/yaml-cpp-${YAML_VERSION}.tar.gz" \
-        "${YAML_SHA256}" "${work}/yaml"
+    echo "==> yaml-cpp ${yaml_version}"
+    fetch "https://github.com/jbeder/yaml-cpp/archive/refs/tags/yaml-cpp-${yaml_version}.tar.gz" \
+        "$(pin YAML_SHA256)" "${work}/yaml"
     cmake -S "${work}/yaml" -B "${work}/yaml/build" "${common[@]}" -DYAML_BUILD_SHARED_LIBS=ON \
         -DYAML_CPP_BUILD_TESTS=OFF -DYAML_CPP_BUILD_TOOLS=OFF
     cmake --build "${work}/yaml/build"
@@ -121,7 +122,7 @@ PC
     fetch "https://github.com/openssl/openssl/releases/download/openssl-${openssl_version}/openssl-${openssl_version}.tar.gz" \
         "$(windows_pin OPENSSL_SHA256)" "${work}/openssl"
     (cd "${work}/openssl" \
-        && ./Configure darwin64-x86_64-cc shared no-tests --prefix="${PREFIX}" --libdir=lib --openssldir="${PREFIX}/ssl" > /dev/null \
+        && ./Configure darwin64-x86_64-cc shared no-tests --prefix="${PREFIX}" --libdir=lib --openssldir="${PREFIX}/ssl" ${protections} > /dev/null \
         && make -j"$(sysctl -n hw.ncpu)" > /dev/null && make install_sw > /dev/null)
     keep_licences "${work}/openssl" openssl
 

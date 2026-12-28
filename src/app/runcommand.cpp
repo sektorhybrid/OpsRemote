@@ -2,6 +2,10 @@
 // SPDX-FileCopyrightText: 2026 Thanos Athanasopoulos
 
 #include "runcommand.h"
+#include "panelmenu.h"
+#include "tablebox.h"
+
+#include "csv.h"
 #include "filedialogs.h"
 
 #include "jumphost.h"
@@ -123,7 +127,6 @@ RunCommandWindow::RunCommandWindow(const QString &folder, const QList<Host> &hos
     m_table->setAccessibleName(QStringLiteral("Hosts"));
     m_table->setHeaderLabels({QStringLiteral("Host"), QStringLiteral("Result"), QStringLiteral("Exit"),
                               QStringLiteral("Time"), QStringLiteral("Output")});
-    m_table->header()->setStretchLastSection(true);
     m_table->setSortingEnabled(true);
     m_table->sortByColumn(HostColumn, Qt::AscendingOrder);
     for (const auto &host : hosts) {
@@ -137,7 +140,11 @@ RunCommandWindow::RunCommandWindow(const QString &folder, const QList<Host> &hos
     }
     for (int column = HostColumn; column < OutputColumn; ++column)
         m_table->resizeColumnToContents(column);
+    splitter->addWidget(new TableBox(m_table));
+    const auto name = [this] { return QStringList{QStringLiteral("run"), m_folder}; };
+    new PanelMenu(m_table, name);
     m_output = new QPlainTextEdit(splitter);
+    new PanelMenu(m_output, name);
     m_output->setReadOnly(true);
     m_output->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
     m_output->setPlaceholderText(QStringLiteral("Choose a host to see all of its output."));
@@ -183,17 +190,20 @@ RunCommandWindow::RunCommandWindow(const QString &folder, const QList<Host> &hos
     connect(m_table, &QTreeWidget::currentItemChanged, this, &RunCommandWindow::showSelected);
     connect(m_table, &QTreeWidget::itemChanged, this, [this] { updateSummary(); });
     connect(copy, &QPushButton::clicked, this, [this] {
-        QApplication::clipboard()->setText(resultsText(QLatin1Char('\t'), false));
+        QString text;
+        for (auto row : results(false))
+            text += row.replaceInStrings(QStringLiteral("\t"), QStringLiteral(" ")).join(QLatin1Char('\t')) + QLatin1Char('\n');
+        QApplication::clipboard()->setText(text);
     });
     connect(save, &QPushButton::clicked, this, [this] {
         const QString path = FileDialogs::saveFileName(this, QStringLiteral("Save Results"),
-                                                          m_folder + QStringLiteral(".csv"),
+                                                          FileDialogs::proposedName({QStringLiteral("run"), m_folder}, QStringLiteral("csv")),
                                                           QStringLiteral("CSV files (*.csv)"));
         if (path.isEmpty())
             return;
         QSaveFile file(path);
         if (!file.open(QIODevice::WriteOnly)
-            || file.write(resultsText(QLatin1Char(','), true).toUtf8()) < 0 || !file.commit())
+            || file.write(Csv::file(results(true))) < 0 || !file.commit())
             QMessageBox::warning(this, QStringLiteral("Save Results"),
                                  QStringLiteral("Could not save %1: %2").arg(path, file.errorString()));
     });
@@ -568,35 +578,21 @@ void RunCommandWindow::setCommand(const QString &command)
     m_commandEdit->setPlainText(command);
 }
 
-QString RunCommandWindow::resultsText(QChar separator, bool quote) const
+// full: the whole output, else its first line.
+QList<QStringList> RunCommandWindow::results(bool full) const
 {
-    const auto field = [quote, separator](QString text) {
-        text.replace(QLatin1Char('\n'), QLatin1Char(' '));
-        if (!quote) {
-            text.replace(separator, QLatin1Char(' '));
-            return text;
-        }
-        text.replace(QLatin1Char('"'), QStringLiteral("\"\""));
-        // A leading =, +, - or @ would be a formula in a spreadsheet.
-        if (!text.isEmpty() && QStringLiteral("=+-@").contains(text.front()))
-            text.prepend(QLatin1Char('\''));
-        return QStringLiteral("\"%1\"").arg(text);
-    };
-    QStringList lines;
-    lines << QStringList{field(QStringLiteral("Host")), field(QStringLiteral("Address")), field(QStringLiteral("Result")),
-                         field(QStringLiteral("Exit")), field(QStringLiteral("Seconds")), field(QStringLiteral("Output"))}
-                 .join(separator);
+    QList<QStringList> rows{{QStringLiteral("Host"), QStringLiteral("Address"), QStringLiteral("Result"),
+                             QStringLiteral("Exit"), QStringLiteral("Seconds"), QStringLiteral("Output")}};
     for (int row = 0; row < m_table->topLevelItemCount(); ++row) {
         const auto &job = m_jobs[m_table->topLevelItem(row)->data(HostColumn, Qt::UserRole).toInt()];
         if (job.state == State::Idle)
             continue;
-        lines << QStringList{field(job.host.name), field(job.host.address),
-                             field(job.item->text(ResultColumn)),
-                             field(job.exitStatus >= 0 ? QString::number(job.exitStatus) : QString()),
-                             field(job.milliseconds > 0 ? QString::number(double(job.milliseconds) / 1000.0, 'f', 1)
-                                                        : QString()),
-                             field(quote ? QString::fromUtf8(job.output).trimmed() : firstLine(job.output))}
-                     .join(separator);
+        rows << QStringList{job.host.name, job.host.address, job.item->text(ResultColumn),
+                            job.exitStatus >= 0 ? QString::number(job.exitStatus) : QString(),
+                            job.milliseconds > 0 ? QString::number(double(job.milliseconds) / 1000.0, 'f', 1) : QString(),
+                            full ? QString::fromUtf8(job.output).trimmed() : firstLine(job.output)};
+        for (auto &cell : rows.last())
+            cell.replace(QLatin1Char('\n'), QLatin1Char(' '));
     }
-    return lines.join(QLatin1Char('\n')) + QLatin1Char('\n');
+    return rows;
 }

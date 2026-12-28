@@ -71,8 +71,15 @@ PKG_CONFIG_PATH="${HOME}/opsremote-deps/lib/pkgconfig" \
     -DCMAKE_PREFIX_PATH="${HOME}/opsremote-qt;${HOME}/opsremote-deps" \
     -DCMAKE_CXX_FLAGS="-I${HOME}/opsremote-deps/include" -DCMAKE_C_FLAGS="-I${HOME}/opsremote-deps/include" > /dev/null
 ninja -C build/mac
-ninja -C build/mac settings-migration-test credential-vault-test tcp-socket-test system-trust-test plain-texts-test
+# Every test program CMakeLists.txt has: a list written here went out of date
+# (2026-12-28: three were missing, and ctest fails on those).
+tests="$(sed -n 's/^add_executable(\([a-z0-9-]*-test\) EXCLUDE_FROM_ALL.*/\1/p' CMakeLists.txt)"
+[[ -n "${tests}" ]]
+# shellcheck disable=SC2086
+ninja -C build/mac ${tests}
 (cd build/mac && ctest --output-on-failure < /dev/null)
+# Our Qt has its fixes: a web server whose answer never ends is refused.
+build/mac/endless-answer-test
 ./scripts/internal/make-bundle-macos.sh build/mac dist/mac/OpsRemote
 MAC
     arch="$("${remote[@]}" "${host}" uname -m)"

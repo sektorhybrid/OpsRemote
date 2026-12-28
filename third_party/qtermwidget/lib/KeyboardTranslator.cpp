@@ -1,3 +1,4 @@
+// Modified for OpsRemote by Thanos Athanasopoulos, 2026 (see OPSREMOTE-CHANGES.md).
 /*
     This source file is part of Konsole, a terminal emulator.
 
@@ -172,10 +173,15 @@ const KeyboardTranslator* KeyboardTranslatorManager::defaultTranslator()
     const KeyboardTranslator* translator = findTranslator(QLatin1String("default"));
     if (!translator)
     {
-        QBuffer textBuffer;
-        textBuffer.setData(defaultTranslatorText);
-        textBuffer.open(QIODevice::ReadOnly);
-        translator = loadTranslator(&textBuffer,QLatin1String("fallback"));
+        // OpsRemote addition: made once and kept. It was made anew for each
+        // terminal, and nothing ever freed it.
+        static const KeyboardTranslator* fallback = [this] {
+            QBuffer textBuffer;
+            textBuffer.setData(defaultTranslatorText);
+            textBuffer.open(QIODevice::ReadOnly);
+            return loadTranslator(&textBuffer,QLatin1String("fallback"));
+        }();
+        translator = fallback;
     }
     return translator;
 }

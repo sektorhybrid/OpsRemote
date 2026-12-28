@@ -118,8 +118,13 @@ bool shutdownAll(int timeoutMs)
         thread->quit();
     const QDeadlineTimer deadline(timeoutMs);
     bool finished = true;
-    for (auto *thread : std::as_const(threads))
-        finished = thread->wait(deadline) && finished;
+    for (auto *thread : std::as_const(threads)) {
+        // Its deleteLater() would need the event loop, which has ended.
+        if (thread->wait(deadline))
+            delete thread;
+        else
+            finished = false;
+    }
     return finished;
 }
 

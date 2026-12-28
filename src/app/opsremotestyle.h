@@ -10,7 +10,7 @@
 // accent colour, scroll bars are slim pills without arrow buttons, and tabs
 // are flat with an accent line under the current one. Colours come from the
 // palette, so every colour theme applies.
-class OpsRemoteStyle final : public QProxyStyle
+class OpsRemoteStyle : public QProxyStyle
 {
     Q_OBJECT
 

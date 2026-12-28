@@ -6,7 +6,12 @@
 // mainwindow_p.h.
 
 #include "mainwindow_p.h"
+#include "sessionlogs.h"
 #include "yamlfile.h"
+
+#include <QFuture>
+#include <QPromise>
+#include <QThreadPool>
 
 using namespace mainwindow_p;
 
@@ -537,6 +542,7 @@ private:
 MainWindow::~MainWindow()
 {
     setYamlProblemHandler(nullptr);
+    delete m_networkTools; // its tools may be running from a session's server
     disconnect(TabPrompt::hub(), nullptr, this, nullptr);
     disconnect(TransferList::instance(), nullptr, this, nullptr);
     TransferList::ownerName = {};
@@ -579,7 +585,7 @@ MainWindow::MainWindow(QWidget *parent)
     applyInterfaceFont(m_systemFont, loadInterfaceFont());
     setWindowBordersEnabled(loadWindowBorderPreference());
     RoundedCorners::setRadius(loadCornerRadiusPreference());
-    ::setSeeThroughLists(loadSeeThroughListsPreference());
+    SeeThrough::set(loadTransparencyPreference());
     initializeIconThemes();
     m_iconTheme = loadIconThemePreference();
     bool knownIconTheme = false;
@@ -610,6 +616,10 @@ MainWindow::MainWindow(QWidget *parent)
     m_security = loadSecurityPreferences();
     applyVaultKeyStrength();
     m_logging = loadLoggingPreferences();
+    m_fitLogs = new QTimer(this);
+    m_fitLogs->setSingleShot(true);
+    m_fitLogs->setInterval(2000);
+    connect(m_fitLogs, &QTimer::timeout, this, &MainWindow::fitLogs);
     m_connectionInfo = loadConnectionInfoPreferences();
     RemoteScreenPage::setShowFullScreenLock(m_connectionInfo.statusIndicator);
     m_presentation = loadPresentationPreferences();
@@ -986,9 +996,7 @@ MainWindow::MainWindow(QWidget *parent)
         [this](const QString &server, const QStringList &via) { return describeTunnelServer(server, via); },
         [this](const QString &sessionId) { return openTabConnection(sessionId); },
         [this](const QString &host) {
-            if (!m_networkTools)
-                m_networkTools = new NetworkToolsWindow(this);
-            m_networkTools->showPortScan(host);
+            networkTools()->showPortScan(host);
         },
         [this](const SavedTunnel &tunnel, bool passphrase, const QString &secret, bool replaces,
                const std::function<void()> &saved) {
@@ -1027,6 +1035,7 @@ MainWindow::MainWindow(QWidget *parent)
     // splitter has its final size. Fit again after the restored window shows.
     QTimer::singleShot(0, this, &MainWindow::fitSessionPanel);
     QTimer::singleShot(0, this, &MainWindow::rememberStartLook);
+    QTimer::singleShot(0, this, &MainWindow::tellMissingLook);
     // After the window is shown, so a vault prompt has a parent on screen.
     QTimer::singleShot(0, this, &MainWindow::restoreStartupTabs);
 
@@ -1341,6 +1350,7 @@ void MainWindow::createMenus()
 
     // Looks: quick switching here; every setting is in Preferences → Appearance.
     auto *lookMenu = viewMenu->addMenu(QStringLiteral("Look"));
+    lookMenu->setToolTipsVisible(true);
     connect(lookMenu, &QMenu::aboutToShow, this, [this, lookMenu] {
         lookMenu->clear();
         auto *group = new QActionGroup(lookMenu);
@@ -1354,6 +1364,10 @@ void MainWindow::createMenus()
             auto *action = lookMenu->addAction(look.name, this, [this, look] { applyLook(look); });
             action->setCheckable(true);
             action->setChecked(look.id == current);
+            if (const QString missing = missingForLook(look); !missing.isEmpty()) {
+                action->setEnabled(false);
+                action->setToolTip(missing);
+            }
             group->addAction(action);
         }
         lookMenu->addSeparator();
@@ -1522,9 +1536,12 @@ void MainWindow::createToolbar()
 
 bool MainWindow::openTarget(const QString &target, QString *error)
 {
-    const auto session = QuickConnect::parse(target, error);
+    QString password;
+    const auto session = QuickConnect::parse(target, error, &password);
     if (!session)
         return false;
+    if (!password.isEmpty())
+        m_vault.useForNow(session->id, password);
     QuickConnect::remember(target);
     openSession(*session);
     return true;
@@ -1846,6 +1863,7 @@ void MainWindow::lockVaultFor(const QString &reason)
 
 void MainWindow::applyTabSettings(TerminalPage *page, const QString &logName)
 {
+    connect(page, &TerminalPage::logStarted, m_fitLogs, qOverload<>(&QTimer::start), Qt::UniqueConnection);
     page->setLogging(m_logging, logName);
     page->setHighlightRules(m_highlightRules);
     if (m_presentationState.active)
@@ -1870,11 +1888,64 @@ void MainWindow::setLoggingPreferences(const LoggingPreferences &preferences)
 {
     m_logging = preferences;
     saveLoggingPreferences(preferences);
+    m_fitLogs->start();
     // Open tabs start or stop logging now.
     for (int index = 0; index < m_sessionTabs->count(); ++index) {
         for (auto *page : terminalPagesIn(m_sessionTabs->widget(index)))
             page->setLogging(preferences, m_sessionTabs->tabText(index));
     }
+}
+
+void MainWindow::fitLogs()
+{
+    const qint64 limit = qint64(m_logging.maxTotalMb) * 1024 * 1024;
+    if (limit <= 0 || !m_logging.enabled)
+        return;
+    QSet<QString> open;
+    for (const auto *page : findChildren<TerminalPage *>())
+        if (const QString path = page->logPath(); !path.isEmpty())
+            open << path;
+    auto promise = std::make_shared<QPromise<SessionLogs::Result>>();
+    promise->future().then(this, [this, limit](const SessionLogs::Result &result) {
+        if (result.deleted > 0)
+            notify(QStringLiteral("Deleted the %1 oldest session logs (%2 MB): together they were over the limit of %3 MB")
+                       .arg(result.deleted).arg(result.freed / 1024 / 1024).arg(m_logging.maxTotalMb));
+        if (m_logging.limitKnown || m_logQuestion || result.bytes <= limit)
+            return;
+        m_logQuestion = true;
+        auto *box = new QMessageBox(QMessageBox::Question, QStringLiteral("Session Logs"),
+                                    QStringLiteral("The session logs take %1 MB.").arg(result.bytes / 1024 / 1024), QMessageBox::NoButton, this);
+        box->setObjectName(QStringLiteral("sessionLogLimit"));
+        box->setAttribute(Qt::WA_DeleteOnClose);
+        box->setInformativeText(QStringLiteral("OpsRemote can keep them below %1 MB by deleting the oldest files. Recordings are not touched. "
+                                               "Nothing is deleted until you choose. The limit is in Preferences → Terminals → Session logging.")
+                                    .arg(m_logging.maxTotalMb));
+        auto *keep = box->addButton(QStringLiteral("Delete Oldest, Keep %1 MB").arg(m_logging.maxTotalMb), QMessageBox::DestructiveRole);
+        auto *all = box->addButton(QStringLiteral("Keep All, No Limit"), QMessageBox::AcceptRole);
+        auto *other = box->addButton(QStringLiteral("Another Size…"), QMessageBox::ActionRole);
+        auto *later = box->addButton(QStringLiteral("Ask Later"), QMessageBox::RejectRole);
+        box->setDefaultButton(later);
+        box->setEscapeButton(later);
+        connect(box, &QMessageBox::finished, this, [this, box, keep, all, other] {
+            auto preferences = m_logging;
+            if (box->clickedButton() == other) {
+                showPreferences(QStringLiteral("logging"));
+                return;
+            }
+            if (box->clickedButton() == all)
+                preferences.maxTotalMb = 0;
+            else if (box->clickedButton() != keep)
+                return;
+            preferences.limitKnown = true;
+            setLoggingPreferences(preferences);
+        });
+        box->open();
+    });
+    QThreadPool::globalInstance()->start([promise, folder = sessionLogFolder(m_logging), limit, open, deleting = m_logging.limitKnown] {
+        promise->start();
+        promise->addResult(SessionLogs::fit(folder, limit, open, deleting));
+        promise->finish();
+    });
 }
 
 void MainWindow::setPresentationPreferences(const PresentationPreferences &preferences)

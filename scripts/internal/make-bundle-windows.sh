@@ -141,6 +141,7 @@ launcher_dir="${PROJECT_DIR}/packaging/launchers/native"
 x86_64-w64-mingw32-windres "${launcher_dir}/launcher-windows.rc" \
     -O coff -o "${BUILD_DIR}/launcher-windows-res.o"
 x86_64-w64-mingw32-gcc -O2 -Wall -Wextra -municode -mwindows -static \
+    -fstack-protector-strong -D_FORTIFY_SOURCE=2 \
     -o "${DIST_DIR}/tools/launcher-windows-x86_64.exe" \
     "${launcher_dir}/launcher-windows.c" "${BUILD_DIR}/launcher-windows-res.o" -lshell32
 x86_64-w64-mingw32-strip --strip-unneeded "${DIST_DIR}/tools/launcher-windows-x86_64.exe"
@@ -156,6 +157,16 @@ while IFS= read -r -d '' file; do
         fi
     done < <(imported_dlls "${file}")
 done < <(find "${BUNDLE}" -type f \( -iname '*.exe' -o -iname '*.dll' \) -print0)
+# What we compile ourselves has stack protection (CMakeLists.txt, Dockerfile):
+# its message is part of the file then.
+for name in opsremote.exe libfreerdp3.dll libfreerdp-client3.dll libwinpr3.dll libvncclient.dll \
+    libssh.dll libqtermwidget6.dll libcrypto-3-x64.dll libssl-3-x64.dll; do
+    file="$(find "${BUNDLE}" -maxdepth 1 -iname "${name}" -print -quit)"
+    if [[ -z "${file}" ]] || ! grep -a "stack smashing detected" "${file}" > /dev/null; then
+        echo "  missing or compiled without stack protection: ${name}" >&2
+        problems=1
+    fi
+done
 (( problems == 0 )) || { echo "Bundle check failed." >&2; exit 1; }
 
 system_dlls="$(find "${BUNDLE}" -type f \( -iname '*.exe' -o -iname '*.dll' \) -print0 \

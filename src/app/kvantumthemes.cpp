@@ -3,6 +3,7 @@
 
 #include "kvantumthemes.h"
 #include "appdirs.h"
+#include "seethroughstyle.h"
 
 #include <Kvantum.h>
 
@@ -41,6 +42,27 @@ QStringList themesIn(const QString &folder)
     }
     return themes;
 }
+
+// Some themes have slim scroll bars, which Kvantum lays over the content: over
+// the ends of lines and the edges of what is selected (2026-12-27). Here they
+// get a place of their own, inside the frame, as all other bars. For every
+// window and theme at once, without a change in Kvantum itself.
+class ThemeStyle : public Kvantum::Style
+{
+public:
+    ThemeStyle() : Kvantum::Style(false) {}
+
+    int pixelMetric(PixelMetric metric, const QStyleOption *option, const QWidget *widget) const override
+    {
+        return metric == PM_ScrollView_ScrollBarSpacing ? 0 : Kvantum::Style::pixelMetric(metric, option, widget);
+    }
+    int styleHint(StyleHint hint, const QStyleOption *option, const QWidget *widget, QStyleHintReturn *data) const override
+    {
+        if (hint == SH_ScrollView_FrameOnlyAroundContents && Kvantum::Style::styleHint(SH_ScrollBar_Transient, option, widget, nullptr))
+            return 0;
+        return Kvantum::Style::styleHint(hint, option, widget, data);
+    }
+};
 
 }
 
@@ -96,5 +118,5 @@ QStyle *KvantumThemes::create(const QString &styleKey)
         file.write(QStringLiteral("[General]\ntheme=%1\n").arg(theme).toUtf8());
         file.commit();
     }
-    return new Kvantum::Style(false);
+    return new SeeThroughStyle<ThemeStyle>;
 }

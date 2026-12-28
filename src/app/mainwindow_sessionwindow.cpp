@@ -4,6 +4,8 @@
 // MainWindow: the New Session and Edit Session window: its tabs and editors, inherited jump hosts, proxies and automation, tunnel servers, saving passwords.
 
 #include "mainwindow_p.h"
+#include "panelmenu.h"
+#include "tablebox.h"
 
 using namespace mainwindow_p;
 
@@ -1165,7 +1167,8 @@ QString MainWindow::copyPasswords(bool toSystem)
             replaceBoxes.append(nullptr);
         }
     }
-    layout->addWidget(table, 1);
+    layout->addWidget(new TableBox(table), 1);
+    new PanelMenu(table, [] { return QStringList{QStringLiteral("passwords-compared")}; });
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Cancel);
     auto *copy = buttons->addButton(QStringLiteral("Copy"), QDialogButtonBox::AcceptRole);
     if (counts[Entry::Different] > 0) {

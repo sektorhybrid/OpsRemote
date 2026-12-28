@@ -917,9 +917,7 @@ void MainWindow::addRemoteScreenActions(QMenu *menu, RemoteScreenPage *screen)
             tabMessage(screen, QStringLiteral("Nothing to save yet: not connected."));
             return;
         }
-        const QString name = QStringLiteral("%1 %2.png")
-                                 .arg(screen->host(), QDateTime::currentDateTime().toString(
-                                                          QStringLiteral("yyyy-MM-dd HH.mm.ss")));
+        const QString name = FileDialogs::proposedName({screen->host()}, QStringLiteral("png"));
         const QString path = FileDialogs::saveFileName(
             this, QStringLiteral("Save Screenshot"),
             QDir(QStandardPaths::writableLocation(QStandardPaths::PicturesLocation)).filePath(name),

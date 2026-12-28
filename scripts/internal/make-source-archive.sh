@@ -69,6 +69,7 @@ utf8proc="$(arg UTF8PROC_VERSION)"
 libcbor="$(arg LIBCBOR_VERSION)"
 libfido2="$(arg LIBFIDO2_VERSION)"
 openssl="$(arg OPENSSL_VERSION)"
+yaml="$(arg YAML_VERSION)"
 fetch "https://github.com/openssl/openssl/releases/download/openssl-${openssl}/openssl-${openssl}.tar.gz" \
     "$(arg OPENSSL_SHA256)" "openssl-${openssl}.tar.gz"
 fetch "https://github.com/FreeRDP/FreeRDP/releases/download/${freerdp}/freerdp-${freerdp}.tar.gz" \
@@ -85,6 +86,8 @@ fetch "https://github.com/PJK/libcbor/archive/refs/tags/v${libcbor}.tar.gz" \
     "$(arg LIBCBOR_SHA256)" "libcbor-${libcbor}.tar.gz"
 fetch "https://developers.yubico.com/libfido2/Releases/libfido2-${libfido2}.tar.gz" \
     "$(arg LIBFIDO2_SHA256)" "libfido2-${libfido2}.tar.gz"
+fetch "https://github.com/jbeder/yaml-cpp/archive/refs/tags/yaml-cpp-${yaml}.tar.gz" \
+    "$(arg YAML_SHA256)" "yaml-cpp-${yaml}.tar.gz"
 
 cat > "${work}/${NAME}/README.txt" <<TEXT
 OpsRemote ${VERSION}: Corresponding Source
@@ -98,7 +101,8 @@ upstream/    The source archives of the libraries built for the packages,
              packaging/windows/Dockerfile (checksums verified):
                FreeRDP ${freerdp}, zstd ${zstd}, LibVNCServer ${libvnc},
                libssh ${libssh}, utf8proc ${utf8proc} (Windows),
-               libcbor ${libcbor} (Windows), libfido2 ${libfido2} (Windows)
+               libcbor ${libcbor} (Windows), libfido2 ${libfido2} (Windows),
+               OpenSSL ${openssl} (Windows), yaml-cpp ${yaml} (Linux)
 
 The other libraries in the packages come from AlmaLinux 9 (Linux) and
 Fedora's MinGW packages (Windows). Each package lists them with their exact

@@ -252,5 +252,7 @@ cp "${PROJECT_DIR}/third_party/kvantum/COPYING" \
 # files in their own folders under data/icons/).
 mkdir -p "${OUT}/iterm2-color-schemes"
 cp "${PROJECT_DIR}/third_party/iterm2-color-schemes/LICENSE" "${OUT}/iterm2-color-schemes/"
+mkdir -p "${OUT}/bip39-words"
+cp "${PROJECT_DIR}/third_party/bip39-words/LICENSE" "${OUT}/bip39-words/"
 
 echo "==> Licence texts: $(find "${OUT}" -mindepth 1 -maxdepth 1 -type d | wc -l) components in ${OUT}"

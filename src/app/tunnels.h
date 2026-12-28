@@ -277,7 +277,6 @@ private:
     QPushButton *m_startStop = nullptr;
     QPushButton *m_delete = nullptr;
     QString m_fittedColumns; // the texts the columns were fitted to
-    bool m_columnsMoved = false; // by the user: left alone from then on
     QLabel *m_restartNote = nullptr;
     QSpacerItem *m_noteRoom = nullptr;
     QPushButton *m_import = nullptr;

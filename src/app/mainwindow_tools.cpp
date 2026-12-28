@@ -7,11 +7,34 @@
 
 using namespace mainwindow_p;
 
-// Ping, traceroute and port scan, starting with the selected session's host.
+// Its tools can run from the servers of the open SSH sessions, by the names
+// of their sessions.
+NetworkToolsWindow *MainWindow::networkTools()
+{
+    if (m_networkTools)
+        return m_networkTools;
+    m_networkTools = new NetworkToolsWindow([this] {
+        QList<NetworkToolsWindow::Server> servers;
+        QHash<QString, int> uses;
+        for (auto *page : allTerminalPages()) {
+            // Its connection info is known once it is logged on.
+            if (!page->sshSession() || !page->isConnected() || !page->connectionInfo().isKnown())
+                continue;
+            const auto session = m_sessions.constFind(page->property("sessionId").toString().section(QLatin1Char('#'), 0, 0));
+            QString name = session != m_sessions.cend() && !session->name.isEmpty() ? session->name : page->sshSettings().host;
+            if (const int count = ++uses[name]; count > 1)
+                name += QStringLiteral(" %1").arg(count);
+            servers.append({page->sshSession(), name});
+        }
+        return servers;
+    }, this);
+    return m_networkTools;
+}
+
+// Starts with the selected session's host.
 void MainWindow::showNetworkTools()
 {
-    if (!m_networkTools)
-        m_networkTools = new NetworkToolsWindow(this);
+    networkTools();
     if (auto *item = selectedItem(); item && !isFolder(item)) {
         const auto session = m_sessions.constFind(item->data(0, SessionIdRole).toString());
         if (session != m_sessions.cend())

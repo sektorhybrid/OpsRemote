@@ -16,6 +16,8 @@ licence requires changed files to state. The patches are in `patches/`.
 | `0005-CVE-2026-105946-ntlm-1.patch`, `0007-CVE-2026-105946-ntlm-3.patch` | Qt's 6.11 diffs, unchanged | Over-read in NTLM authentication (CVE-2026-105946) |
 | `0006-CVE-2026-105946-ntlm-2.patch` | Qt's 6.11 diff, backported | The same; Qt's test changes left out (they don't match 6.10 and are not built) |
 | `0008-CVE-2026-95620-http2-upload-device.patch` | Qt's 6.11 diff, backported | Use-after-free in HTTP/2 uploads (CVE-2026-95620); the same two lines, placed by hand because a line next to them differs in 6.10 |
+| `0009-CVE-2026-116337-http-status-line.patch` | Qt's 6.12 diff, backported | A web server that never ends its status line could fill the memory (CVE-2026-116337); the limit's constant, new in Qt 6.12, added with its value there; Qt's tests left out |
+| `0010-CVE-2026-116337-http-header-size.patch` | Qt's 6.12 diff, backported | The same for headers that never end; the same lines, the line after them differs; Qt's tests left out |
 
 Qt's advisories: <https://www.qt.io/blog/security-advisory-cve-2026-76151>,
 <https://www.qt.io/blog/security-advisory-cve-2026-78253>,

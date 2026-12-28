@@ -20,7 +20,7 @@ class RoundedCorners final : public QObject
 public:
     explicit RoundedCorners(QWidget *parent);
     // The area, in the parent; empty: no corners.
-    void setArea(const QRect &area);
+    void setArea(const QRect &whole);
     // Of the corners' curve (0: square), for every rounded area at once
     // (Preferences → Appearance → Corners).
     static int radius();
@@ -34,5 +34,6 @@ protected:
 private:
     QWidget *m_pieces[4] = {};
     QRect m_area;
+    int m_inset = 0; // of a framed target's line from its edge
     QPointer<QWidget> m_target; // follow()'s
 };

@@ -1,7 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 Thanos Athanasopoulos
 
+#include "growthlimits.h"
 #include "preferenceswindow.h"
+#include "panelmenu.h"
+#include "tablebox.h"
+
+#include "toolpreferences.h"
 #include "capabilities.h"
 #include "filedialogs.h"
 #include "formcard.h"
@@ -30,6 +35,8 @@
 #include "telnetoptions.h"
 #include "xdmcp.h"
 #include "terminalappearance.h"
+#include "picturecolours.h"
+#include "seethrough.h"
 
 #include <cstdio>
 #include <QApplication>
@@ -66,6 +73,7 @@
 #include <QStandardItemModel>
 #include <QScrollArea>
 #include <QScrollBar>
+#include <QSlider>
 #include <QSpinBox>
 #include <QStackedWidget>
 #include <QStyleHints>
@@ -280,6 +288,9 @@ public:
         : QFrame(parent)
     {
         setObjectName(QStringLiteral("settingsCard"));
+        SeeThrough::card(this, {.line = [](const QPalette &palette) {
+                                   return mixed(palette.color(QPalette::Window), palette.color(QPalette::Text), 0.18);
+                               }});
         m_layout = new QVBoxLayout(this);
         m_layout->setContentsMargins(16, 12, 16, 12);
         m_layout->setSpacing(0);
@@ -324,6 +335,15 @@ public:
         return row;
     }
 
+    // A heading over the next rows, which are its own: no line between.
+    void addGroup(const QString &title, const QString &keywords)
+    {
+        auto *heading = new QLabel(title);
+        setHeadingFont(heading, 1.0);
+        addWideRow(heading, keywords);
+        m_afterHeading = true;
+    }
+
     // Shows the rows matching every word of the search; returns whether any did.
     bool filter(const QStringList &words)
     {
@@ -346,7 +366,7 @@ private:
     void registerRow(QWidget *row, const QString &searchText)
     {
         // A thin divider above every row but the first, hidden with its row.
-        if (!m_rows.isEmpty()) {
+        if (!m_rows.isEmpty() && !std::exchange(m_afterHeading, false)) {
             auto *divider = new QFrame(this);
             divider->setObjectName(QStringLiteral("settingsDivider"));
             divider->setFixedHeight(1);
@@ -360,6 +380,7 @@ private:
 
     QVBoxLayout *m_layout = nullptr;
     QList<QWidget *> m_rows;
+    bool m_afterHeading = false;
 };
 
 // One page: a large title, then cards, scrolling as a whole.
@@ -372,7 +393,7 @@ public:
         setWidgetResizable(true);
         setFrameShape(QFrame::NoFrame);
         auto *content = new QWidget(this);
-        content->setObjectName(QStringLiteral("settingsPageContent"));
+        SeeThrough::card(content, {.ground = QPalette::Window, .part = SeeThrough::Part::Background, .corners = SeeThrough::Corners::Square});
         m_layout = new QVBoxLayout(content);
         m_layout->setContentsMargins(28, 20, 28, 24);
         m_layout->setSpacing(12);
@@ -417,7 +438,7 @@ private:
 class LookDelegate final : public QStyledItemDelegate
 {
 public:
-    enum Role { NameRole = Qt::UserRole + 1, DescriptionRole, InUseRole, ColorsRole };
+    enum Role { NameRole = Qt::UserRole + 1, DescriptionRole, InUseRole, ColorsRole, MissingRole };
     using QStyledItemDelegate::QStyledItemDelegate;
 
     static constexpr int PaddingX = 10;
@@ -439,6 +460,8 @@ public:
         base.icon = QIcon();
         option.widget->style()->drawControl(QStyle::CE_ItemViewItem, &base, painter, option.widget);
         painter->save();
+        if (index.data(MissingRole).toBool())
+            painter->setOpacity(0.5); // its files are missing
         painter->setRenderHint(QPainter::Antialiasing);
         const QRect rect = option.rect.adjusted(PaddingX, PaddingY, -PaddingX, -PaddingY);
         // Preview: window colour, a panel in the base colour with a line of
@@ -544,6 +567,7 @@ void PreferencesWindow::buildPages()
     beginCategory(QStringLiteral("appearance"), QStringLiteral("Appearance"),
                   QStringLiteral("preferences-desktop-theme"), QStyle::SP_DesktopIcon);
     buildAppearancePage();
+    buildEffectsPage();
     buildSessionListPage();
     endCategory();
     beginCategory(QStringLiteral("workspace"), QStringLiteral("Workspace"),
@@ -592,8 +616,10 @@ void PreferencesWindow::buildPages()
     beginCategory(QStringLiteral("tools"), QStringLiteral("Tools"),
                   QStringLiteral("applications-utilities"), QStyle::SP_FileDialogDetailedView);
     buildRunCommandPage();
+    buildNetworkToolsPage();
     buildHttpRequestPage();
     buildScriptsPage();
+    buildLimitsPage();
     endCategory();
     beginCategory(QStringLiteral("data"), QStringLiteral("Data & backup"),
                   QStringLiteral("drive-removable-media"), QStyle::SP_DriveFDIcon);
@@ -712,7 +738,7 @@ void PreferencesWindow::beginCategory(const QString &id, const QString &title,
                                       const QString &iconName, int fallbackIcon)
 {
     auto *container = new QWidget(m_pages);
-    container->setObjectName(QStringLiteral("settingsPageContent"));
+    SeeThrough::card(container, {.ground = QPalette::Window, .part = SeeThrough::Part::Background, .corners = SeeThrough::Corners::Square});
     auto *layout = new QVBoxLayout(container);
     layout->setContentsMargins(28, 20, 28, 0);
     layout->setSpacing(10);
@@ -799,7 +825,7 @@ SettingsPage *PreferencesWindow::buildLooksPage()
     auto *card = page->addCard(QStringLiteral("Looks"));
     // Faded, like the explanations under every setting.
     auto *intro = secondaryLabel(QStringLiteral(
-        "A look sets the interface colours, style, icons and fonts, the window border, the corners, see-through lists and the "
+        "A look sets the interface colours, style, icons and fonts, the window border, the corners, the transparency and the "
         "terminal colours and font together; all of them are below. Changing one by hand makes "
         "the appearance Custom: save it as a new look, into one of your own looks, or go back "
         "to the look it came from."), nullptr);
@@ -885,7 +911,10 @@ SettingsPage *PreferencesWindow::buildLooksPage()
             item->setData(Qt::UserRole, look.id);
             item->setData(LookDelegate::NameRole,
                           look.isBuiltIn() ? look.name : look.name + QStringLiteral("  (yours)"));
-            item->setData(LookDelegate::DescriptionRole, describe(look));
+            const QString missing = mainWindow->missingForLook(look);
+            item->setData(LookDelegate::DescriptionRole, missing.isEmpty() ? describe(look) : missing);
+            item->setData(LookDelegate::MissingRole, !missing.isEmpty());
+            item->setToolTip(missing);
             item->setData(LookDelegate::InUseRole, inUse);
             // A look that follows the OS shows its light and dark variants.
             QVariantList colors;
@@ -935,7 +964,9 @@ SettingsPage *PreferencesWindow::buildLooksPage()
     const auto updateButtons = [=] {
         const auto look = selectedLook();
         const Look now = mainWindow->currentLook();
-        apply->setEnabled(look.has_value());
+        const QString missing = look ? mainWindow->missingForLook(*look) : QString();
+        apply->setEnabled(look && missing.isEmpty());
+        apply->setToolTip(missing);
         rename->setEnabled(look && !look->isBuiltIn());
         remove->setEnabled(look && !look->isBuiltIn());
         exportButton->setEnabled(look.has_value());
@@ -1034,7 +1065,7 @@ SettingsPage *PreferencesWindow::buildLooksPage()
             return;
         const QString path = FileDialogs::saveFileName(
             this, QStringLiteral("Export Look"),
-            QDir::home().filePath(look->name + QStringLiteral(".opsremote-look.yaml")),
+            FileDialogs::proposedName({look->name}, QStringLiteral("opsremote-look.yaml")),
             QStringLiteral("OpsRemote looks (*.opsremote-look.yaml *.yaml)"));
         if (!path.isEmpty() && !exportLook(*look, path))
             QMessageBox::warning(this, QStringLiteral("Export Look"),
@@ -1123,21 +1154,12 @@ void PreferencesWindow::buildAppearancePage()
         corners->addItem(QStringLiteral("%1 px").arg(radius), radius);
     corners->setCurrentIndex(qMax(0, corners->findData(mainWindow->cornerRadius())));
     colours->addRow(QStringLiteral("Rounded corners"),
-                    QStringLiteral("How round the corners of the tabs (with their message strip) and the "
-                                   "session list are."),
+                    QStringLiteral("Of tabs, lists, tables, cards and boxes. Buttons and fields keep the "
+                                   "shape of the look, windows that of your desktop."),
                     corners, QStringLiteral("radius round corner square soft"));
     connect(corners, &QComboBox::activated, this, [mainWindow, corners] {
         mainWindow->setCornerRadius(corners->currentData().toInt());
     });
-    auto *seeThrough = new ToggleSwitch;
-    seeThrough->setChecked(mainWindow->seeThroughLists());
-    colours->addRow(QStringLiteral("See-through lists"),
-                    QStringLiteral("The Messages and Transfers lists let the window behind them show through "
-                                   "a little. Off: solid, also with looks whose colours are see-through."),
-                    seeThrough, QStringLiteral("transparent transparency translucent opacity glass"));
-    connect(seeThrough, &QCheckBox::toggled, this,
-            [mainWindow](bool enabled) { mainWindow->setSeeThroughLists(enabled); });
-
 
     // Icons and text
     auto *iconsAndText = page->addCard(QStringLiteral("Interface: icons & text"));
@@ -2070,7 +2092,6 @@ QTableWidget *editorTable(const QStringList &headers)
     auto *table = new QTableWidget(0, headers.size());
     table->setHorizontalHeaderLabels(headers);
     table->verticalHeader()->hide();
-    table->horizontalHeader()->setStretchLastSection(true);
     table->setSelectionBehavior(QAbstractItemView::SelectRows);
     showRows(table); // five rows, more scroll
     return table;
@@ -2214,7 +2235,9 @@ void PreferencesWindow::buildSshPage()
                        QStringLiteral("Forget a server after it was reinstalled, so its new key is "
                                       "offered again instead of the \"key changed\" warning."),
                        buttons, QStringLiteral("known_hosts fingerprint host key"));
-    knownHosts->addWideRow(table, QStringLiteral("known_hosts fingerprint host key trusted"));
+    auto *box = new TableBox(table, TableBox::Rows::Settings);
+    new PanelMenu(table);
+    knownHosts->addWideRow(box, QStringLiteral("known_hosts fingerprint host key trusted"));
     connect(refresh, &QPushButton::clicked, this, reload);
     connect(remove, &QPushButton::clicked, this, [this, table, reload] {
         QSet<QString> lines;
@@ -2827,10 +2850,10 @@ void PreferencesWindow::buildXdmcpPage()
     connect(mode, &QComboBox::activated, this, [update, mode] {
         update([&](XdmcpOptions &o) { o.mode = mode->currentData().toString(); });
     });
+    const auto programs = xdmcpProgramChoices(); // one list: each call makes a new one
     const bool customPath = !current.program.isEmpty()
-                            && std::none_of(xdmcpProgramChoices().cbegin(), xdmcpProgramChoices().cend(),
-                                            [&](const auto &choice) { return choice.first == current.program; });
-    auto *program = choiceBox(xdmcpProgramChoices(), customPath ? QStringLiteral("custom") : current.program);
+                            && std::none_of(programs.cbegin(), programs.cend(), [&](const auto &choice) { return choice.first == current.program; });
+    auto *program = choiceBox(programs, customPath ? QStringLiteral("custom") : current.program);
     auto *path = new QLineEdit(customPath ? current.program : QString());
 #ifdef Q_OS_WIN
     path->setPlaceholderText(programPathHint(QStringLiteral("vcxsrv")));
@@ -2874,6 +2897,73 @@ void PreferencesWindow::buildXdmcpPage()
     });
 }
 
+void PreferencesWindow::buildNetworkToolsPage()
+{
+    auto *page = addPage(QStringLiteral("network-tools"), QStringLiteral("Network Tools"),
+                         QStringLiteral("network-wired"), QStyle::SP_DriveNetIcon);
+    const auto current = ToolPreferences::load();
+    const auto update = [](auto change) {
+        auto preferences = ToolPreferences::load();
+        change(preferences);
+        ToolPreferences::save(preferences);
+    };
+    auto *passwords = page->addCard(QStringLiteral("Passwords and UUIDs"));
+    auto *seconds = spinBox(0, 3600, current.clipboardSeconds, QStringLiteral(" s"), QStringLiteral("Never"));
+    passwords->addRow(QStringLiteral("Clear the clipboard after"),
+                      QStringLiteral("A password copied there leaves the clipboard again, unless something else was copied since."),
+                      seconds, QStringLiteral("password generator copy timeout"));
+    connect(seconds, &QSpinBox::valueChanged, this,
+            [update](int value) { update([&](ToolPreferences &p) { p.clipboardSeconds = value; }); });
+    auto *addresses = page->addCard(QStringLiteral("My addresses"));
+    auto *service = choiceBox(ToolPreferences::publicAddressServices(), current.publicAddress);
+    addresses->addRow(QStringLiteral("Public address"),
+                      QStringLiteral("Only an outside service can tell which address the internet sees. It is asked by one DNS question, "
+                                     "when My addresses is started, and learns nothing but that address."),
+                      service, QStringLiteral("external ip what is my cloudflare google opendns"));
+    connect(service, &QComboBox::activated, this, [update, service] {
+        update([&](ToolPreferences &p) { p.publicAddress = service->currentData().toString(); });
+    });
+}
+
+// 0 is "No limit"; so few lines that nothing would be seen are not offered.
+static QSpinBox *linesBox(int value)
+{
+    auto *box = spinBox(0, 10000000, value, QStringLiteral(" lines"), QStringLiteral("No limit"));
+    box->setSingleStep(1000);
+    box->setGroupSeparatorShown(true);
+    box->setLocale(QLocale(QLocale::English));
+    return box;
+}
+
+void PreferencesWindow::buildLimitsPage()
+{
+    auto *page = addPage(QStringLiteral("limits"), QStringLiteral("Limits"),
+                         QStringLiteral("view-list-details"), QStyle::SP_FileDialogDetailedView);
+    const auto current = Limits::load();
+    const auto update = [](auto change) {
+        auto limits = Limits::load();
+        change(limits);
+        Limits::save(limits);
+    };
+    auto *card = page->addCard(QStringLiteral("What can grow without end"));
+    auto *rows = linesBox(current.tableRows);
+    card->addRow(QStringLiteral("Tables of results"),
+                 QStringLiteral("Network Tools and the preview of Sync Folders. A table that is full says so. 0 is no limit: "
+                                "a very long table takes memory and makes the window slow."),
+                 rows, QStringLiteral("maximum rows unlimited limiter memory"));
+    connect(rows, &QSpinBox::valueChanged, this, [update](int value) { update([&](Limits &l) { l.tableRows = value; }); });
+    auto *lines = linesBox(current.textLines);
+    card->addRow(QStringLiteral("Logs and texts"),
+                 QStringLiteral("The output of Network Tools, the protocol log of file tabs, and the messages of the local servers "
+                                "and of the X server: the last lines are kept. For windows opened from now on; 0 is no limit."),
+                 lines, QStringLiteral("maximum lines unlimited limiter memory"));
+    connect(lines, &QSpinBox::valueChanged, this, [update](int value) { update([&](Limits &l) { l.textLines = value; }); });
+    auto *elsewhere = page->addCard(QStringLiteral("Set elsewhere"));
+    elsewhere->addRow(QStringLiteral("Lines above the terminal"), QStringLiteral("Terminals → Behaviour, Scrollback."), new QWidget, QStringLiteral("scrollback history"));
+    elsewhere->addRow(QStringLiteral("Session log files"), QStringLiteral("Terminals → Session logging, All logs together."), new QWidget, QStringLiteral("retention size"));
+    elsewhere->addRow(QStringLiteral("Answers in curl"), QStringLiteral("Tools → HTTP requests, Largest answer kept."), new QWidget, QStringLiteral("body size"));
+}
+
 void PreferencesWindow::buildHttpRequestPage()
 {
     auto *page = addPage(QStringLiteral("http-request"), QStringLiteral("HTTP requests"),
@@ -2884,7 +2974,7 @@ void PreferencesWindow::buildHttpRequestPage()
         change(preferences);
         saveHttpRequestPreferences(preferences);
     };
-    auto *card = page->addCard(QStringLiteral("Network Tools → HTTP Request starts with"));
+    auto *card = page->addCard(QStringLiteral("Network Tools → HTTP request starts with"));
     auto *timeout = spinBox(1, 3600, current.timeoutSeconds, QStringLiteral(" s"));
     card->addRow(QStringLiteral("Time limit"), QStringLiteral("For the whole request, redirects included."), timeout,
                  QStringLiteral("timeout"));
@@ -3552,6 +3642,19 @@ void PreferencesWindow::buildLoggingPage()
                                 "well in any text editor."),
                  plain, QStringLiteral("ansi escape strip"));
     bindToggle(this, plain, update, &LoggingPreferences::plainText);
+    auto *total = spinBox(0, 1024 * 1024, current.maxTotalMb, QStringLiteral(" MB"), QStringLiteral("No limit"));
+    total->setSingleStep(50);
+    total->setKeyboardTracking(false); // not at "2" on the way to "200"
+    card->addRow(QStringLiteral("All logs together"),
+                 QStringLiteral("Over this size the oldest log files are deleted; long logs go on in a new file, so that their old "
+                                "parts can go too. Recordings are not counted and never deleted. 0 is no limit."),
+                 total, QStringLiteral("retention maximum size limit delete old rotate"));
+    connect(total, &QSpinBox::valueChanged, this, [update](int value) {
+        update([&](LoggingPreferences &v) {
+            v.maxTotalMb = value;
+            v.limitKnown = true;
+        });
+    });
     auto *open = new QPushButton(QStringLiteral("Open log folder"));
     card->addRow(QStringLiteral("Logs"), QString(), open, QStringLiteral("browse"));
     connect(open, &QPushButton::clicked, this, [mainWindow = m_mainWindow] {
@@ -3620,7 +3723,9 @@ void PreferencesWindow::buildHighlightsPage()
                                 "programs such as vim are left alone. Double-click the colour to "
                                 "change it."),
                  buttons, QStringLiteral("regex keyword color highlight"));
-    card->addWideRow(table, QStringLiteral("highlight rules regex pattern"));
+    auto *box = new TableBox(table, TableBox::Rows::Settings);
+    new PanelMenu(table);
+    card->addWideRow(box, QStringLiteral("highlight rules regex pattern"));
     auto checkItem = [](bool checked) {
         auto *item = new QTableWidgetItem;
         item->setFlags(Qt::ItemIsUserCheckable | Qt::ItemIsEnabled | Qt::ItemIsSelectable);
@@ -3732,6 +3837,106 @@ void PreferencesWindow::buildLocalShellPage()
                   method, QStringLiteral("admin root sudo pkexec polkit"));
     bindChoice(this, method, update, &LocalShellPreferences::linuxElevation);
 #endif
+}
+
+// What is drawn beyond colours; more cards can follow.
+void PreferencesWindow::buildEffectsPage()
+{
+    using namespace SeeThrough;
+    auto *page = addPage(QStringLiteral("appearance-effects"), QStringLiteral("Effects"),
+                         QStringLiteral("preferences-desktop-effects"), QStyle::SP_DesktopIcon);
+    auto *card = page->addCard(QStringLiteral("Transparency"));
+    const QString words = QStringLiteral("see-through transparent translucent opacity glass effect");
+    const QString problem = Platform::problem(Platform::Feature::SeeThroughWindows);
+    auto *enabled = new ToggleSwitch;
+    enabled->setEnabled(problem.isEmpty());
+    card->addRow(QStringLiteral("See-through windows"),
+                 problem.isEmpty() ? QStringLiteral("How much of what is behind shows through each part: 0 is solid, 100 lets half of it through. Text, icons "
+                                                    "and remote desktops always stay solid. Belongs to the look.")
+                                   : problem,
+                 enabled, words);
+
+    struct Row
+    {
+        Part part;
+        const char *title, *description, *group; // group: a heading above it
+    };
+    static constexpr Row rows[] = {
+        {Part::Background, "Background", "Around the cards, with menu bar, toolbar, side panels and status bar.", "Windows"},
+        {Part::Cards, "Cards", "The areas that hold fields, tables and settings.", nullptr},
+        {Part::Messages, "Message boxes", "Questions, warnings and errors.", nullptr},
+        {Part::Buttons, "Buttons and tabs", "Also drop-downs. The main button (Start, Send…) stays solid.", "In the windows"},
+        {Part::Headings, "Table headings", "The title row of every table and list.", nullptr},
+        {Part::Tables, "Tables and lists", "The rows, also the session list.", nullptr},
+        {Part::Fields, "Text fields", "Where you type, and longer texts.", nullptr},
+        {Part::Terminals, "Terminals", "The background of the text.", "Others"},
+        {Part::Lists, "Messages and Transfers lists", "They show the window under them.", nullptr},
+        {Part::Menus, "Menus and tooltips", "Menus, and the hints at the mouse pointer.", nullptr},
+    };
+    static_assert(std::size(rows) == Parts);
+
+    struct Controls
+    {
+        Part part;
+        QSlider *slider;
+        QSpinBox *number;
+    };
+    QList<Controls> all;
+    // Shown at once; saved when the hand rests.
+    auto *save = new QTimer(page);
+    save->setSingleShot(true);
+    save->setInterval(300);
+    connect(save, &QTimer::timeout, this, [this] { m_mainWindow->setTransparency(current()); });
+    for (const auto &row : rows) {
+        if (row.group)
+            card->addGroup(QString::fromUtf8(row.group), words);
+        auto *controls = new QWidget;
+        auto *line = new QHBoxLayout(controls);
+        line->setContentsMargins(0, 0, 0, 0);
+        line->setSpacing(12);
+        auto *slider = new QSlider(Qt::Horizontal, controls);
+        slider->setRange(0, Most);
+        slider->setPageStep(10);
+        slider->setFixedWidth(fontMetrics().averageCharWidth() * 30);
+        slider->setAccessibleName(QString::fromUtf8(row.title));
+        auto *number = new QSpinBox(controls);
+        number->setRange(0, Most);
+        number->setObjectName(QStringLiteral("transparencyLevel"));
+        number->setAccessibleName(QString::fromUtf8(row.title));
+        line->addWidget(slider);
+        line->addWidget(number);
+        card->addRow(QString::fromUtf8(row.title), QString::fromUtf8(row.description), controls, words);
+        connect(slider, &QSlider::valueChanged, number, &QSpinBox::setValue);
+        connect(number, &QSpinBox::valueChanged, slider, &QSlider::setValue);
+        connect(number, &QSpinBox::valueChanged, this, [save, part = row.part](int level) {
+            auto transparency = current();
+            transparency.level[size_t(part)] = level;
+            set(transparency);
+            save->start();
+        });
+        all.append({row.part, slider, number});
+    }
+    // As it is now: at the start, and after another look.
+    const auto show = [enabled, all] {
+        const auto now = current();
+        const bool usable = now.enabled && enabled->isEnabled();
+        const QSignalBlocker quiet(enabled);
+        enabled->setChecked(now.enabled);
+        for (const auto &one : all) {
+            const QSignalBlocker noNumber(one.number), noSlider(one.slider);
+            one.number->setValue(now.of(one.part));
+            one.slider->setValue(now.of(one.part));
+            one.number->setEnabled(usable);
+            one.slider->setEnabled(usable);
+        }
+    };
+    show();
+    connect(m_mainWindow, &MainWindow::appearanceChanged, page, show);
+    connect(enabled, &QCheckBox::toggled, this, [this](bool on) {
+        auto transparency = current();
+        transparency.enabled = on;
+        m_mainWindow->setTransparency(transparency);
+    });
 }
 
 void PreferencesWindow::buildSessionListPage()
@@ -4134,9 +4339,7 @@ void PreferencesWindow::applyStyleSheet()
     const auto hover = mix(window, text, 0.07);
     const auto selected = mix(window, text, 0.11);
     setStyleSheet(QStringLiteral(
-        "#settingsCard { background: palette(base); border: 1px solid %1; border-radius: 8px; }"
         "#settingsDivider { background: %1; border: none; }"
-        "#settingsPageContent { background: palette(window); }"
         "QListWidget#settingsNavigation { border: none; background: transparent; }"
         "QListWidget#settingsNavigation::item { padding: 3px 6px; margin: 1px 0; border-radius: 4px;"
         " border-left: 2px solid transparent;"

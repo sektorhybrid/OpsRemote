@@ -18,7 +18,8 @@ set(ALLOWED
 )
 set(HEADERS "windows|wincred|tlhelp32|psapi|winsock2|ws2tcpip|shellapi|dbghelp|dlfcn|unistd|pwd|termios|signal|execinfo|sys/[a-z_]+")
 
-file(GLOB FILES "${SOURCE}/src/app/*.cpp" "${SOURCE}/src/app/*.h")
+file(GLOB FILES "${SOURCE}/src/app/*.cpp" "${SOURCE}/src/app/*.h"
+     "${SOURCE}/src/app/nettools/*.cpp" "${SOURCE}/src/app/nettools/*.h")
 set(PROBLEMS "")
 foreach(FILE IN LISTS FILES)
     get_filename_component(NAME "${FILE}" NAME)

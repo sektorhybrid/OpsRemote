@@ -5,16 +5,22 @@
 #include "testhooks.h"
 #include "looks.h"
 #include "mainwindow_p.h"
+#include "nettoolstest.h"
+#include "seethroughtest.h"
+#include "tabletest.h"
+#include "themetest.h"
 #include "networktools.h"
 #include "appdirs.h"
 #include "mainwindow.h"
 #include "sessionendedpanel.h"
 #include "sftppanel.h"
+#include "windowfit.h"
 #include "rdppage.h"
 #include <qtermwidget.h>
 #include "filetransfertest.h"
 #include "statusindicators.h"
 #include "panebars.h"
+#include "picturecolours.h"
 #include "preferences.h"
 #include "filespage.h"
 #include "systemcredentials.h"
@@ -266,43 +272,6 @@ void dragMouse(QWidget *widget, QPointF from, QPointF to)
     send(QEvent::MouseButtonRelease, to, Qt::LeftButton, Qt::NoButton);
 }
 
-double lightOf(const QColor &colour)
-{
-    const auto part = [](double c) { return c <= 0.03928 ? c / 12.92 : std::pow((c + 0.055) / 1.055, 2.4); };
-    return 0.2126 * part(colour.redF()) + 0.7152 * part(colour.greenF()) + 0.0722 * part(colour.blueF());
-}
-
-double contrastOf(const QColor &a, const QColor &b)
-{
-    const double one = lightOf(a), other = lightOf(b);
-    return (qMax(one, other) + 0.05) / (qMin(one, other) + 0.05);
-}
-
-// The colour most of this part of a picture has.
-QColor mainColour(const QImage &image)
-{
-    QHash<QRgb, int> found;
-    for (int y = 0; y < image.height(); ++y)
-        for (int x = 0; x < image.width(); ++x)
-            ++found[image.pixel(x, y)];
-    QRgb most = 0;
-    for (auto it = found.cbegin(); it != found.cend(); ++it)
-        if (it.value() > found.value(most))
-            most = it.key();
-    return QColor::fromRgb(most);
-}
-
-// The colour in this part of a picture that differs most from what is behind.
-QColor clearestColour(const QImage &image, const QColor &behind)
-{
-    QColor clearest = behind;
-    for (int y = 0; y < image.height(); ++y)
-        for (int x = 0; x < image.width(); ++x)
-            if (const QColor here = image.pixelColor(x, y); contrastOf(here, behind) > contrastOf(clearest, behind))
-                clearest = here;
-    return clearest;
-}
-
 void judgeLook(int *faults, const QString &what, const QString &seen, bool good)
 {
     *faults += good ? 0 : 1;
@@ -451,7 +420,8 @@ void checkLook(MainWindow &window, const QString &file)
     // and a busy machine draws late. The number of tries is printed.
     constexpr int Tries = 10;
     const auto finish = [=, &window] { showAndMeasureWindow(window, page, terminal, display, file, faults); };
-    auto *step = new std::function<void(int, int)>;
+    static std::function<void(int, int)> steps; // it calls itself: kept, never freed by itself
+    auto *step = &steps;
     *step = [=, &window](int index, int tried) {
         if (index > samples.size()) {
             finish();
@@ -696,6 +666,25 @@ void selectInEveryField()
                                                                     : QStringLiteral("only %1 of %2 fields selected")
                                                                           .arg(selected).arg(fields))
                            .arg(copied);
+}
+
+// Where a window opened, for OPSREMOTE_TEST_WINDOW_FIT_SWEEP.
+void printPlace(const QWidget *top)
+{
+    const QWidget *parent = top->parentWidget() ? top->parentWidget()->window() : nullptr;
+    if (!parent)
+        return;
+    const QRect frame = top->frameGeometry();
+    const QRect area = WindowFit::freeArea(parent->screen()); // on the same screen as its parent
+    const QPoint off = frame.center() - parent->frameGeometry().center();
+    const auto good = [](int distance, bool heldAtStart, bool heldAtEnd) {
+        return qAbs(distance) <= 12 || (distance > 0 && heldAtStart) || (distance < 0 && heldAtEnd);
+    };
+    const bool right = good(off.x(), frame.left() - area.left() <= 12, area.right() - frame.right() <= 12)
+        && area.contains(frame.center()) && good(off.y(), frame.top() - area.top() <= 12, area.bottom() - frame.bottom() <= 12);
+    std::printf("window place: \"%s\" off %d,%d, at %d,%d %dx%d, %s\n", qPrintable(top->windowTitle()), off.x(), off.y(),
+                frame.x(), frame.y(), frame.width(), frame.height(), right ? "good" : "FAULT");
+    std::fflush(stdout);
 }
 
 } // namespace
@@ -1664,7 +1653,11 @@ void installWindowTestHooks(MainWindow &window)
     }
     // OPSREMOTE_TEST_WINDOW_FIT_SWEEP=1: opens the main tool windows one
     // after another (each closed again) so OPSREMOTE_TEST_WINDOW_FIT logs
-    // how each fits the screen, then quits.
+    // how each fits the screen, then quits. Each also prints its place:
+    // "window place: \"<title>\" off <x>,<y>, good|FAULT": how far its middle
+    // is from its parent window's; good within 12 pixels, or where the edge of
+    // the free area (as OPSREMOTE_TEST_FREE_AREA has it) holds it back.
+    // OPSREMOTE_TEST_WINDOW_AT=x,y,w,h: the main window's place first.
     if (qEnvironmentVariableIntValue("OPSREMOTE_TEST_WINDOW_FIT_SWEEP") > 0) {
         const QList<std::function<void()>> openers{
             [&window] { window.showPreferences(); },
@@ -1674,17 +1667,26 @@ void installWindowTestHooks(MainWindow &window)
             [&window] { window.showScripts(); },
             [&window] { window.showNetworkTools(); },
             [&window] {
+                QMetaObject::invokeMethod(&window, "createSessionOver", Q_ARG(QWidget *, &window),
+                                          Q_ARG(QString, QStringLiteral("SSH")));
+            },
+            [&window] { QInputDialog::getText(&window, QStringLiteral("A question"), QStringLiteral("Name:")); },
+            [&window] {
                 if (auto *tree = window.findChild<QTreeWidget *>(); tree && tree->topLevelItemCount() > 0)
                     window.editFolderSettings(tree->topLevelItem(0));
             },
         };
-        auto step = std::make_shared<std::function<void(int)>>();
+        static std::function<void(int)> steps; // it calls itself
+        auto *step = &steps;
         *step = [&window, openers, step](int index) {
             // Closes what the previous step opened (a modal window's
             // exec() returns, so this step's caller goes on).
-            for (auto *top : QApplication::topLevelWidgets())
-                if (top != &window && top->isVisible() && top->isWindow())
-                    top->close();
+            for (auto *top : QApplication::topLevelWidgets()) {
+                if (top == &window || !top->isVisible() || !top->isWindow())
+                    continue;
+                printPlace(top);
+                top->close();
+            }
             if (index >= openers.size()) {
                 QTimer::singleShot(300, qApp, &QCoreApplication::quit);
                 return;
@@ -1692,32 +1694,25 @@ void installWindowTestHooks(MainWindow &window)
             QTimer::singleShot(700, &window, [step, index] { (*step)(index + 1); });
             openers.at(index)();
         };
-        QTimer::singleShot(800, &window, [step] { (*step)(0); });
+        if (const auto at = qEnvironmentVariable("OPSREMOTE_TEST_WINDOW_AT").split(QLatin1Char(',')); at.size() == 4)
+            QTimer::singleShot(400, &window, [&window, at] {
+                window.resize(at[2].toInt(), at[3].toInt());
+                window.move(at[0].toInt(), at[1].toInt());
+            });
+        QTimer::singleShot(1200, &window, [step] { (*step)(0); });
     }
     // OPSREMOTE_TEST_DOWNLOAD=url|folder: Network Tools downloads url into
     // folder (the log line "download: … HTTP/2 …" says which protocol).
     if (const auto download = qEnvironmentVariable("OPSREMOTE_TEST_DOWNLOAD"); !download.isEmpty()) {
         QTimer::singleShot(500, &window, [&window, download] {
             window.showNetworkTools();
-            QTimer::singleShot(500, &window, [download] {
-                QLineEdit *url = nullptr, *custom = nullptr;
-                QComboBox *folder = nullptr;
-                QPushButton *start = nullptr;
-                for (auto *top : QApplication::topLevelWidgets()) {
-                    url = url ? url : top->findChild<QLineEdit *>(QStringLiteral("downloadUrl"));
-                    custom = custom ? custom : top->findChild<QLineEdit *>(QStringLiteral("downloadCustom"));
-                    folder = folder ? folder : top->findChild<QComboBox *>(QStringLiteral("downloadFolder"));
-                    start = start ? start : top->findChild<QPushButton *>(QStringLiteral("downloadStart"));
-                }
-                if (!url || !custom || !folder || !start) {
-                    std::fprintf(stderr, "test download: the download tab was not found\n");
-                    return;
-                }
-                url->setText(download.section(QLatin1Char('|'), 0, 0));
-                folder->setCurrentIndex(folder->findData(QStringLiteral("custom")));
-                custom->setText(download.section(QLatin1Char('|'), 1));
-                start->click();
-            });
+            auto *tools = window.networkTools();
+            tools->showTool(QStringLiteral("download"));
+            if (!NetToolsTest::setField(tools, QStringLiteral("download"), QStringLiteral("url"), download.section(QLatin1Char('|'), 0, 0))
+                || !NetToolsTest::setField(tools, QStringLiteral("download"), QStringLiteral("folder"), QStringLiteral("Another folder"))
+                || !NetToolsTest::setField(tools, QStringLiteral("download"), QStringLiteral("custom"), download.section(QLatin1Char('|'), 1))
+                || !NetToolsTest::press(tools, QStringLiteral("download"), QStringLiteral("start")))
+                std::fprintf(stderr, "test download: the download tool was not found\n");
         });
     }
     // OPSREMOTE_TEST_TERMINAL_MODES=leak|reset|ris: a local terminal where a
@@ -2517,6 +2512,48 @@ void installWindowTestHooks(MainWindow &window)
         });
         poll->start();
     }
+    // OPSREMOTE_TEST_LOG_QUESTION=keep|all|later: what is asked when the session
+    // logs are over their limit: printed, pictured
+    // (OPSREMOTE_TEST_LOG_QUESTION_PICTURE), answered.
+    if (const auto answer = qEnvironmentVariable("OPSREMOTE_TEST_LOG_QUESTION"); !answer.isEmpty()) {
+        auto *poll = new QTimer(&window);
+        QObject::connect(poll, &QTimer::timeout, &window, [&window, poll, answer] {
+            auto *box = window.findChild<QMessageBox *>(QStringLiteral("sessionLogLimit"));
+            if (!box || !box->isVisible())
+                return;
+            poll->stop();
+            std::fprintf(stderr, "log question: %s\n", qPrintable(box->text()));
+            if (const auto picture = qEnvironmentVariable("OPSREMOTE_TEST_LOG_QUESTION_PICTURE"); !picture.isEmpty())
+                box->grab().save(picture);
+            const QString start = answer == QStringLiteral("keep") ? QStringLiteral("Delete") : answer == QStringLiteral("all") ? QStringLiteral("Keep All") : QStringLiteral("Ask");
+            for (auto *button : box->buttons())
+                if (button->text().remove(QLatin1Char('&')).startsWith(start))
+                    button->click();
+        });
+        poll->start(300);
+    }
+    // OPSREMOTE_TEST_SEE_THROUGH=folder: transparency, part by part (seethroughtest.h).
+    if (const auto folder = qEnvironmentVariable("OPSREMOTE_TEST_SEE_THROUGH"); !folder.isEmpty())
+        QTimer::singleShot(1500, &window, [&window, folder] { SeeThroughTest::run(&window, folder); });
+    // OPSREMOTE_TEST_THEMES=folder: every theme can be read (themetest.h).
+    if (const auto folder = qEnvironmentVariable("OPSREMOTE_TEST_THEMES"); !folder.isEmpty())
+        QTimer::singleShot(500, &window, [folder] { ThemeTest::run(folder); });
+    if (qEnvironmentVariableIsSet("OPSREMOTE_TEST_LOOK_MENU"))
+        QTimer::singleShot(1500, &window, [&window] { ThemeTest::listLooks(&window); });
+    // OPSREMOTE_TEST_TABLES=what: uses the tables of a window (tabletest.h).
+    if (const auto what = qEnvironmentVariable("OPSREMOTE_TEST_TABLES"); !what.isEmpty())
+        QTimer::singleShot(500, &window, [&window, what] { TableTest::run(&window, what); });
+    // OPSREMOTE_TEST_NETTOOLS=file: Network Tools runs the cases of this JSON
+    // file and prints what they show (nettoolstest.h), then OpsRemote ends.
+    // OPSREMOTE_TEST_NETTOOLS_SERVERS=ssh://…,ssh://…: opened first, for "from".
+    if (const auto cases = qEnvironmentVariable("OPSREMOTE_TEST_NETTOOLS"); !cases.isEmpty()) {
+        QTimer::singleShot(500, &window, [&window, cases] {
+            for (const auto &target : qEnvironmentVariable("OPSREMOTE_TEST_NETTOOLS_SERVERS").split(QLatin1Char(','), Qt::SkipEmptyParts))
+                window.openTarget(target);
+            window.showNetworkTools();
+            NetToolsTest::run(window.networkTools(), cases, [] { QCoreApplication::quit(); });
+        });
+    }
     // OPSREMOTE_TEST_TOOL=network|tunnels with OPSREMOTE_TEST_TOOL_PICTURE=file:
     // that tool window opens beside the main window and, after
     // OPSREMOTE_TEST_TOOL_MS (12 s), is pictured over it, as on a desktop.
@@ -2536,31 +2573,16 @@ void installWindowTestHooks(MainWindow &window)
             } else {
                 window.showNetworkTools();
             }
-            const auto iperf = qEnvironmentVariable("OPSREMOTE_TEST_IPERF");
-            auto *tools = window.findChild<NetworkToolsWindow *>();
-            const auto scan = qEnvironmentVariable("OPSREMOTE_TEST_SCAN");
-            if (!scan.isEmpty() && tools) {
-                auto *start = tools->findChild<QPushButton *>(QStringLiteral("scanStart"));
-                if (auto *tabs = tools->findChild<QTabWidget *>())
-                    for (int i = 0; i < tabs->count(); ++i)
-                        if (tabs->widget(i)->isAncestorOf(start))
-                            tabs->setCurrentIndex(i);
-                tools->findChild<QLineEdit *>(QStringLiteral("scanHost"))->setText(scan.section(QLatin1Char(','), 0, 0));
-                tools->findChild<QLineEdit *>(QStringLiteral("scanPorts"))->setText(scan.section(QLatin1Char(','), 1));
-                start->click();
-            }
-            if (iperf.isEmpty() || !tools)
-                return;
-            if (auto *tabs = tools->findChild<QTabWidget *>())
-                for (int i = 0; i < tabs->count(); ++i)
-                    if (tabs->tabText(i).startsWith(QStringLiteral("Bandwidth")))
-                        tabs->setCurrentIndex(i);
-            for (auto *field : tools->findChildren<QLineEdit *>())
-                if (field->placeholderText().startsWith(QStringLiteral("host running iperf3")))
-                    field->setText(iperf);
-            for (auto *button : tools->findChildren<QPushButton *>())
-                if (button->text() == QStringLiteral("Start") && button->isVisibleTo(tools))
-                    button->click();
+            const auto run = [&window](const QString &id, const QList<QPair<QString, QString>> &fields) {
+                window.networkTools()->showTool(id);
+                for (const auto &[field, value] : fields)
+                    NetToolsTest::setField(window.networkTools(), id, field, value);
+                NetToolsTest::press(window.networkTools(), id, QStringLiteral("start"));
+            };
+            if (const auto scan = qEnvironmentVariable("OPSREMOTE_TEST_SCAN"); !scan.isEmpty())
+                run(QStringLiteral("ports"), {{QStringLiteral("host"), scan.section(QLatin1Char(','), 0, 0)}, {QStringLiteral("ports"), scan.section(QLatin1Char(','), 1)}});
+            if (const auto iperf = qEnvironmentVariable("OPSREMOTE_TEST_IPERF"); !iperf.isEmpty())
+                run(QStringLiteral("bandwidth"), {{QStringLiteral("host"), iperf}});
         });
         const int at = qEnvironmentVariableIntValue("OPSREMOTE_TEST_TOOL_MS");
         QTimer::singleShot(at > 0 ? at : 12000, &window, [&window, tool, picture] {

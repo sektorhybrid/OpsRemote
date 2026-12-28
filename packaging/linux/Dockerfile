@@ -25,6 +25,14 @@ RUN dnf -y install epel-release dnf-plugins-core \
 # cards (PC/SC) for remote desktop redirection.
 RUN dnf -y install pulseaudio-libs-devel cups-devel pcsc-lite-devel patchelf && dnf clean all
 
+# Protections against faults in memory for every library built below, as
+# AlmaLinux's own packages and OpsRemote (CMakeLists.txt) have them. Only while
+# the image is built: CMake takes them from here. With -O2: checked copies warn
+# without it, and the libraries' own questions about the compiler then fail.
+ARG CFLAGS="-O2 -fstack-protector-strong -fstack-clash-protection -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=2"
+ARG CXXFLAGS="-O2 -fstack-protector-strong -fstack-clash-protection -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=2"
+ARG LDFLAGS="-Wl,-z,relro,-z,now"
+
 # FreeRDP 3 (Apache-2.0) for remote desktop tabs: the core and client libraries
 # with WinPR and the built-in channels, without client programs, servers, or
 # media codecs. The pinned
@@ -78,7 +86,7 @@ RUN curl -fsSLo /tmp/zstd.tar.gz \
 # SHA-256 of the GitHub release archive as downloaded when it was set.
 ARG LIBVNC_VERSION=0.9.15
 ARG LIBVNC_SHA256=62352c7795e231dfce044beb96156065a05a05c974e5de9e023d688d8ff675d7
-# Three upstream security fixes no LibVNCServer release has yet (Tight and
+# Four upstream security fixes no LibVNCServer release has yet (Tight and
 # UltraZip decoding), and our own for certificates checked by IP address; see
 # libvncserver/OPSREMOTE-CHANGES.md. A patch that no longer applies stops the
 # build.
@@ -153,6 +161,27 @@ RUN dnf -y remove libssh-devel && dnf -y install krb5-devel libfido2-devel && dn
     && cmake --install /tmp/libssh/build \
     && ldconfig \
     && rm -rf /tmp/libssh /tmp/libssh.tar.xz
+
+# yaml-cpp (MIT), built here instead of AlmaLinux's 0.6.3, which never finishes
+# reading some short texts ("[a:]"): a settings or session file with one froze
+# OpsRemote. The project publishes no checksums; this pin equals the one
+# Homebrew has (compared 2026-12-25). build-deps-macos.sh takes it from here.
+ARG YAML_VERSION=0.9.0
+ARG YAML_SHA256=25cb043240f828a8c51beb830569634bc7ac603978e0f69d6b63558dadefd49a
+RUN dnf -y remove yaml-cpp-devel yaml-cpp && dnf clean all \
+    && curl -fsSLo /tmp/yaml.tar.gz \
+        "https://github.com/jbeder/yaml-cpp/archive/refs/tags/yaml-cpp-${YAML_VERSION}.tar.gz" \
+    && echo "${YAML_SHA256}  /tmp/yaml.tar.gz" | sha256sum -c - \
+    && mkdir /tmp/yaml && tar -C /tmp/yaml --strip-components=1 -xf /tmp/yaml.tar.gz \
+    && mkdir -p /opt/licenses/yaml-cpp && cp /tmp/yaml/LICENSE /opt/licenses/yaml-cpp/ \
+    && cmake -S /tmp/yaml -B /tmp/yaml/build -G Ninja \
+        -DCMAKE_INSTALL_PREFIX=/usr/local -DCMAKE_INSTALL_LIBDIR=lib64 \
+        -DCMAKE_BUILD_TYPE=Release -DYAML_BUILD_SHARED_LIBS=ON \
+        -DYAML_CPP_BUILD_TESTS=OFF -DYAML_CPP_BUILD_TOOLS=OFF \
+    && cmake --build /tmp/yaml/build \
+    && cmake --install /tmp/yaml/build \
+    && ldconfig \
+    && rm -rf /tmp/yaml /tmp/yaml.tar.gz
 
 # libsecret for the system keyring (opened at run time), bundled so that it
 # matches the bundle's GLib: a newer system's libsecret cannot load next to it.

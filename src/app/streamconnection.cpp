@@ -204,7 +204,8 @@ void TelnetConnection::readSocket()
                 handleSubnegotiation(m_subnegotiation);
                 m_state = State::Data;
             } else {
-                m_subnegotiation.append(c);
+                if (m_subnegotiation.size() < 1024)
+                    m_subnegotiation.append(c);
                 m_state = State::Subnegotiation;
             }
             break;

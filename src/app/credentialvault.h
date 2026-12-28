@@ -55,6 +55,9 @@ public:
     bool unlock(const QString &masterPassword, QString *error = nullptr);
     bool setPassword(const QString &sessionId, const QString &password,
                      QString *error = nullptr);
+    // For a connection that is not saved (typed with its password): kept in
+    // memory until OpsRemote ends, never written anywhere.
+    void useForNow(const QString &key, const QString &password);
     QString passwordForSession(const QString &sessionId) const;
     // Forgets an entry; true if there was none.
     bool removePassword(const QString &sessionId, QString *error = nullptr);
@@ -79,6 +82,7 @@ private:
     std::array<unsigned char, 32> m_key{};
     std::array<unsigned char, 16> m_salt{};
     QHash<QString, QString> m_passwords;
+    QHash<QString, QString> m_forNow;
     bool m_unlocked = false;
     VaultStrength m_strength = VaultStrength::Strong; // of m_key
     VaultStrength m_wantedStrength = VaultStrength::Strong;

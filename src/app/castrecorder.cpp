@@ -2,6 +2,8 @@
 // SPDX-FileCopyrightText: 2026 Thanos Athanasopoulos
 
 #include "castrecorder.h"
+
+#include "growthlimits.h"
 #include "preferences.h"
 #include "terminalappearance.h"
 
@@ -32,6 +34,9 @@ constexpr double MaximumIdle = 2.0;
 // A recording to play is read whole; these bound what that may cost.
 constexpr qint64 MaximumRecordingBytes = 512LL * 1024 * 1024;
 constexpr qsizetype MaximumEvents = 2000000;
+// A part of a recording stays below both.
+constexpr qint64 PartBytes = 500LL * 1024 * 1024;
+constexpr int PartEvents = 1900000;
 
 QString clockText(double seconds)
 {
@@ -52,6 +57,21 @@ bool CastRecorder::start(const QString &path, int columns, int rows, const QStri
                          QString *error)
 {
     stop();
+    m_columns = columns;
+    m_rows = rows;
+    m_title = title;
+    m_part = 1;
+    m_base = path.endsWith(QStringLiteral(".cast")) ? path.chopped(5) : path;
+    m_path = path;
+    m_failure.clear();
+    m_decoder.resetState();
+    return writeHeader(error);
+}
+
+// Opens m_path and begins the recording in it.
+bool CastRecorder::writeHeader(QString *error)
+{
+    const QString path = m_path;
     QDir().mkpath(QFileInfo(path).absolutePath());
     auto *file = new QFile(path);
     if (!file->open(QIODevice::WriteOnly | QIODevice::Truncate)) {
@@ -61,14 +81,12 @@ bool CastRecorder::start(const QString &path, int columns, int rows, const QStri
         return false;
     }
     m_file = file;
-    m_path = path;
-    m_failure.clear();
-    m_decoder.resetState();
+    m_events = 0;
     QJsonObject header{{QStringLiteral("version"), 2},
-                       {QStringLiteral("width"), columns},
-                       {QStringLiteral("height"), rows},
+                       {QStringLiteral("width"), m_columns},
+                       {QStringLiteral("height"), m_rows},
                        {QStringLiteral("timestamp"), QDateTime::currentSecsSinceEpoch()},
-                       {QStringLiteral("title"), title},
+                       {QStringLiteral("title"), m_title},
                        {QStringLiteral("env"),
                         QJsonObject{{QStringLiteral("TERM"), QStringLiteral("xterm-256color")}}}};
     if (!write(QJsonDocument(header).toJson(QJsonDocument::Compact) + '\n')) {
@@ -88,6 +106,8 @@ void CastRecorder::output(const QByteArray &data)
 
 void CastRecorder::resize(int columns, int rows)
 {
+    m_columns = columns;
+    m_rows = rows;
     if (m_file)
         writeEvent("r", QStringLiteral("%1x%2").arg(columns).arg(rows));
 }
@@ -106,7 +126,18 @@ void CastRecorder::writeEvent(const char *type, const QString &text)
     if (text.isEmpty())
         return;
     const QJsonArray event{double(m_clock.nsecsElapsed()) / 1e9, QLatin1String(type), text};
-    write(QJsonDocument(event).toJson(QJsonDocument::Compact) + '\n');
+    if (write(QJsonDocument(event).toJson(QJsonDocument::Compact) + '\n')
+        && (++m_events >= PartEvents || m_file->size() >= Limits::bytes(PartBytes)))
+        nextPart();
+}
+
+void CastRecorder::nextPart()
+{
+    stop();
+    m_path = QStringLiteral("%1-%2.cast").arg(m_base).arg(++m_part);
+    QString error;
+    if (!writeHeader(&error) && m_failure.isEmpty())
+        m_failure = error;
 }
 
 // A line that cannot be written ends the recording, keeping what was saved.
