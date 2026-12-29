@@ -3,6 +3,7 @@
 
 #include "plaintexts.h"
 #include "longwords.h"
+#include "picturecolours.h"
 
 #include <QApplication>
 #include <QEvent>
@@ -87,9 +88,15 @@ void colourTips()
 {
     const QPalette look = QApplication::palette();
     QPalette tips = QToolTip::palette();
+    // Black on dark grey in macOS's own dark style (no. 148): then those of a
+    // text field, which can be read in every look.
+    // Its ground is see-through, white by name and grey on the screen.
+    const QColor ground = look.color(QPalette::Inactive, QPalette::ToolTipBase);
+    const bool readable = ground.alpha() == 255 && contrastOf(ground, look.color(QPalette::Inactive, QPalette::ToolTipText)) >= 4.5;
     bool same = true;
-    for (const auto role : {QPalette::ToolTipBase, QPalette::ToolTipText}) {
-        const QColor colour = look.color(QPalette::Inactive, role);
+    for (const auto &[role, field] : {std::pair{QPalette::ToolTipBase, QPalette::Base}, {QPalette::ToolTipText, QPalette::Text}}) {
+        QColor colour = look.color(QPalette::Inactive, readable ? role : field);
+        colour.setAlpha(255);
         same = same && tips.isBrushSet(QPalette::Inactive, role) && tips.color(QPalette::Inactive, role) == colour;
         // Set one by one: a tooltip takes only what was set for it.
         tips.setColor(role, colour);

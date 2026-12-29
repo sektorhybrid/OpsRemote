@@ -74,21 +74,13 @@ QString shellQuote(const QString &text)
     return QLatin1Char('\'') + quoted + QLatin1Char('\'');
 }
 
-// The text of a body, or why it is not shown as text.
-QString bodyText(const QByteArray &body, const QByteArray &contentType, bool pretty)
+// The text of a body, or why it is not shown as text. size: of the whole body,
+// of which this may be the start.
+QString bodyText(const QByteArray &body, const QByteArray &contentType, bool pretty, qsizetype size)
 {
     if (body.isEmpty())
         return QString();
-    // More in one text would stop the window for a while; Save keeps all.
-    if (const qint64 most = Limits::bytes(2 * 1024 * 1024); body.size() > most) {
-        QByteArray start = body.left(most);
-        while (!start.isEmpty() && (uchar(start.back()) & 0xc0) == 0x80)
-            start.chop(1); // not within a letter
-        if (!start.isEmpty() && uchar(start.back()) >= 0xc0)
-            start.chop(1);
-        return bodyText(start, contentType, false) + QStringLiteral("\n\n[The first %1 of %2. Save… in the box's menu keeps all of it.]").arg(sizeText(most), sizeText(body.size()));
-    }
-    if (pretty && contentType.toLower().contains("json")) {
+    if (pretty && size <= Limits::bytes(2 * 1024 * 1024) && contentType.toLower().contains("json")) {
         QJsonParseError error;
         const auto document = QJsonDocument::fromJson(body, &error);
         if (error.error == QJsonParseError::NoError)
@@ -106,7 +98,28 @@ QString bodyText(const QByteArray &body, const QByteArray &contentType, bool pre
                    .arg(QString::fromLatin1(start.mid(offset, 16).toHex(' ')));
     }
     return QStringLiteral("[Binary, %1; the start as hexadecimal. Save… in the box's menu keeps all of it.]\n\n%2")
-        .arg(sizeText(body.size()), hex);
+        .arg(sizeText(size), hex);
+}
+
+void showBody(QPlainTextEdit *box, const QByteArray &body, const QByteArray &contentType, bool pretty)
+{
+    // More in one text would stop the window for a while. A letter takes at most
+    // four bytes: enough for all that is shown, whatever the size (up to 1 GB).
+    const qsizetype most = 4 * Limits::bytes(1024 * 1024);
+    PanelMenu::Start start;
+    start.note = QStringLiteral("\n\n[Shown: %1 of ") + sizeText(body.size()) + QStringLiteral(". Copy All and Save… in the box's menu give all of it.]");
+    if (body.size() <= most) {
+        start.text = bodyText(body, contentType, pretty, body.size());
+    } else {
+        QByteArray part = body.left(most);
+        while (!part.isEmpty() && (uchar(part.back()) & 0xc0) == 0x80)
+            part.chop(1); // not within a letter
+        if (!part.isEmpty() && uchar(part.back()) >= 0xc0)
+            part.chop(1);
+        start.text = bodyText(part, contentType, false, body.size());
+        start.all = [body] { return QString::fromUtf8(body); };
+    }
+    PanelMenu::showStart(box, start);
 }
 
 QString certificateText(const HttpResponse &response)
@@ -509,7 +522,7 @@ HttpRequestPage::HttpRequestPage(const Top &top, QWidget *parent) : QWidget(pare
             m_bodyFile->setText(path);
     });
     connect(m_pretty, &QCheckBox::toggled, this, [this] {
-        m_responseBody->setPlainText(bodyText(m_last.body, m_last.header("Content-Type"), m_pretty->isChecked()));
+        showBody(m_responseBody, m_last.body, m_last.header("Content-Type"), m_pretty->isChecked());
     });
     // The body as it came, not as shown.
     bodyMenu->setSave([this] {
@@ -701,7 +714,7 @@ void HttpRequestPage::showResponse(const HttpResponse &response)
             response.status >= 400 ? Tone::Failed : response.status >= 300 || untrusted || !response.error.isEmpty() ? Tone::Doubtful : Tone::Good);
     }
 
-    m_responseBody->setPlainText(bodyText(response.body, response.header("Content-Type"), m_pretty->isChecked()));
+    showBody(m_responseBody, response.body, response.header("Content-Type"), m_pretty->isChecked());
     m_responseHeaders->clear();
     for (const auto &[name, value] : response.headers)
         new QTreeWidgetItem(m_responseHeaders, {QString::fromLatin1(name), QString::fromUtf8(value)});

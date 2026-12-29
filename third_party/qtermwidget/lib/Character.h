@@ -1,3 +1,4 @@
+// Modified for OpsRemote by Thanos Athanasopoulos, 2026 (see OPSREMOTE-CHANGES.md).
 /*
     This file is part of Konsole, KDE's terminal.
 
@@ -84,7 +85,7 @@ public:
    * RE_EXTENDED_CHAR character is a hash code which can be used to look up the unicode
    * character sequence in the ExtendedCharTable used to create the sequence.
    */
-  wchar_t character;
+  char32_t character;
 
   /** A combination of RENDITION flags which specify options for drawing the character. */
   quint8  rendition;
@@ -135,7 +136,7 @@ public:
 
   inline bool isSpace() const
   {
-      return (rendition & RE_EXTENDED_CHAR) ? false : QChar(character).isSpace();
+      return (rendition & RE_EXTENDED_CHAR) ? false : QChar::isSpace(character);
   }
 };
 

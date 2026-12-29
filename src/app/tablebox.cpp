@@ -432,6 +432,12 @@ void TableBox::selectTo(const QPoint &where)
 
 // ---- The columns ----
 
+void TableBox::showWhole(const QList<int> &columns)
+{
+    m_whole = columns;
+    QMetaObject::invokeMethod(this, &TableBox::fitColumns, Qt::QueuedConnection);
+}
+
 // Each column as wide as it wishes where there is room, the rest to the last
 // one. Without room they give way, down to their titles; only then the table
 // scrolls sideways.
@@ -452,8 +458,10 @@ void TableBox::fitColumns()
     QList<int> least, wish;
     int leastSum = 0, wishSum = 0;
     for (const int column : std::as_const(shown)) {
-        const int title = m_titles->sectionSizeHint(column) + (column == shown.constLast() ? under : 0);
-        wish << (m_kept[column] ? m_wishes[column] : qMax(m_wishes[column], title));
+        const int content = m_whole.contains(column) ? m_table->sizeHintForColumn(column) : 0;
+        const int title = qMax(m_titles->sectionSizeHint(column), content) + (column == shown.constLast() ? under : 0);
+        // Shown whole: as wide as that, the rest is for the others.
+        wish << (m_kept[column] ? m_wishes[column] : m_whole.contains(column) ? title : qMax(m_wishes[column], title));
         least << (m_kept[column] ? m_wishes[column] : title);
         wishSum += wish.constLast();
         leastSum += least.constLast();

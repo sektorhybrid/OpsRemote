@@ -493,7 +493,7 @@ class TokenPage final : public ToolPage
 {
 public:
     TokenPage(ToolPlace *place, QWidget *parent)
-        : ToolPage({QStringLiteral("jwt"), QStringLiteral("jwt"), QStringLiteral("log-on tokens"), QStringLiteral("What a log-on token of a web service (JSON Web Token) says, and whether its signature is right. It stays on this computer."),
+        : ToolPage({QStringLiteral("jwt"), QStringLiteral("jwt"), QStringLiteral("log-on tokens"), QStringLiteral("What a web service's log-on token (JWT) says, and whether its signature is right. It stays on this computer."),
                     QStringLiteral("json web token bearer oauth oidc claims signature"), Runs::Here, true}, place, parent)
     {
         setStartText(QStringLiteral("Check"));

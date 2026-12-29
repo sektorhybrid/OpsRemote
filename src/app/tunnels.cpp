@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 Thanos Athanasopoulos
 
+#include "picturecolours.h"
+#include "readable.h"
 #include "tunnels.h"
 #include "panelmenu.h"
 #include "tablebox.h"
@@ -208,7 +210,17 @@ protected:
         initStyleOption(&option);
         const QString label = std::exchange(option.text, QString());
         painter.drawControl(QStyle::CE_PushButton, option);
-        const QColor color = palette().color(isEnabled() ? QPalette::Active : QPalette::Disabled, QPalette::ButtonText);
+        QColor color = palette().color(isEnabled() ? QPalette::Active : QPalette::Disabled, QPalette::ButtonText);
+        if (isEnabled()) {
+            // KvFlatLight: dark buttons, and a palette that says black.
+            QImage ground(size(), QImage::Format_RGB32);
+            ground.fill(palette().color(QPalette::Window));
+            QPainter behind(&ground);
+            option.state &= ~(QStyle::State_HasFocus | QStyle::State_MouseOver);
+            style()->drawControl(QStyle::CE_PushButtonBevel, &option, &behind, this);
+            behind.end();
+            color = readableShade(color, {ground.pixelColor(ground.rect().center())}, Readable::Texts);
+        }
         const int content = 14 + 6 + fontMetrics().horizontalAdvance(m_longest);
         const int left = (width() - content) / 2;
         painter.drawPixmap(left, (height() - 14) / 2, symbolPixmap(m_symbol, color, devicePixelRatioF()));

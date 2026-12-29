@@ -146,7 +146,7 @@ public:
                     QStringLiteral("arp ndp neighbour gateway route mac ip"), Runs::Programs}, place, parent)
     {
         setStartText(QStringLiteral("List"));
-        m_find = mainEdit("find", QStringLiteral("Find:"), QStringLiteral("everything, or only an address, a MAC address or a network card"));
+        m_find = mainEdit("find", QStringLiteral("Find:"), QStringLiteral("everything, or an address, MAC address or card"));
         m_neighbours = addTable({QStringLiteral("Neighbour"), QStringLiteral("MAC address"), QStringLiteral("Card"), QStringLiteral("State")}, {260, 160, 130, 150});
         m_neighbours->setSortingEnabled(true);
         m_neighbours->sortByColumn(0, Qt::AscendingOrder);

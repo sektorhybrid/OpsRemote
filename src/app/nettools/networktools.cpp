@@ -4,6 +4,8 @@
 #include "networktools.h"
 
 #include "accentbutton.h"
+#include "readable.h"
+#include "picturecolours.h"
 #include "elidedcombobox.h"
 #include "filedialogs.h"
 #include "panelmenu.h"
@@ -48,7 +50,7 @@ QColor groupColour(const QPalette &palette)
 {
     const QColor accent = accentColour(palette);
     const QColor text = palette.color(QPalette::Text);
-    return QColor::fromRgbF((accent.redF() * 3 + text.redF()) / 4, (accent.greenF() * 3 + text.greenF()) / 4, (accent.blueF() * 3 + text.blueF()) / 4);
+    return readableShade(mixed(accent, text, 0.25), {palette.color(QPalette::Base)}, Readable::Texts);
 }
 
 // One line, always: what does not fit ends in "…" and is whole on hover.

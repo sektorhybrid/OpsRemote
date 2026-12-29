@@ -103,6 +103,77 @@ diff -ru --unidirectional-new-file -x .git -x OPSREMOTE-CHANGES.md -x OPSREMOTE-
      }
      lastmap = nullptr;
      lastmap_index = size_t(-1);
+diff -ru --unidirectional-new-file -x .git -x OPSREMOTE-CHANGES.md -x OPSREMOTE-CHANGES.patch a/lib/Character.h b/lib/Character.h
+--- a/lib/Character.h
++++ b/lib/Character.h
+@@ -1,3 +1,4 @@
++// Modified for OpsRemote by Thanos Athanasopoulos, 2026 (see OPSREMOTE-CHANGES.md).
+ /*
+     This file is part of Konsole, KDE's terminal.
+ 
+@@ -84,7 +85,7 @@
+    * RE_EXTENDED_CHAR character is a hash code which can be used to look up the unicode
+    * character sequence in the ExtendedCharTable used to create the sequence.
+    */
+-  wchar_t character;
++  char32_t character;
+ 
+   /** A combination of RENDITION flags which specify options for drawing the character. */
+   quint8  rendition;
+@@ -135,7 +136,7 @@
+ 
+   inline bool isSpace() const
+   {
+-      return (rendition & RE_EXTENDED_CHAR) ? false : QChar(character).isSpace();
++      return (rendition & RE_EXTENDED_CHAR) ? false : QChar::isSpace(character);
+   }
+ };
+ 
+diff -ru --unidirectional-new-file -x .git -x OPSREMOTE-CHANGES.md -x OPSREMOTE-CHANGES.patch a/lib/Emulation.cpp b/lib/Emulation.cpp
+--- a/lib/Emulation.cpp
++++ b/lib/Emulation.cpp
+@@ -1,3 +1,4 @@
++// Modified for OpsRemote by Thanos Athanasopoulos, 2026 (see OPSREMOTE-CHANGES.md).
+ /*
+     Copyright 2007-2008 Robert Knight <robertknight@gmail.com>
+     Copyright 1997,1998 by Lars Doelle <lars.doelle@on-line.de>
+@@ -173,7 +174,7 @@
+   return _keyTranslator->name();
+ }
+ 
+-void Emulation::receiveChar(wchar_t c)
++void Emulation::receiveChar(char32_t c)
+ // process application unicode input to terminal
+ // this is a trivial scanner
+ {
+@@ -230,7 +231,9 @@
+      */
+     QByteArray ba(text, length);
+     QString str = _toUtf16(ba);
+-    std::wstring unicodeText = str.toStdWString();
++    // OpsRemote addition: whole code points everywhere, char32_t in place of
++    // wchar_t, which has 16 bits on Windows: emoji and flags came in two halves.
++    std::u32string unicodeText = str.toStdU32String();
+ 
+     //send characters to terminal emulator
+     for (size_t i=0;i<unicodeText.length();i++)
+diff -ru --unidirectional-new-file -x .git -x OPSREMOTE-CHANGES.md -x OPSREMOTE-CHANGES.patch a/lib/Emulation.h b/lib/Emulation.h
+--- a/lib/Emulation.h
++++ b/lib/Emulation.h
+@@ -1,3 +1,4 @@
++// Modified for OpsRemote by Thanos Athanasopoulos, 2026 (see OPSREMOTE-CHANGES.md).
+ /*
+     This file is part of Konsole, an X terminal.
+ 
+@@ -453,7 +454,7 @@
+    * Processes an incoming character.  See receiveData()
+    * @p ch A unicode character code.
+    */
+-  virtual void receiveChar(wchar_t ch);
++  virtual void receiveChar(char32_t ch);
+ 
+   /**
+    * Sets the active screen.  The terminal has two screens, primary and alternate.
 diff -ru --unidirectional-new-file -x .git -x OPSREMOTE-CHANGES.md -x OPSREMOTE-CHANGES.patch a/lib/Filter.cpp b/lib/Filter.cpp
 --- a/lib/Filter.cpp
 +++ b/lib/Filter.cpp
@@ -127,6 +198,15 @@ diff -ru --unidirectional-new-file -x .git -x OPSREMOTE-CHANGES.md -x OPSREMOTE-
  }
  void FilterChain::clear()
  {
+@@ -273,7 +279,7 @@
+         if ( _linePositions->value(i) <= position && position < nextLine )
+         {
+             startLine = i;
+-            startColumn = string_width(buffer()->mid(_linePositions->value(i),position - _linePositions->value(i)).toStdWString());
++            startColumn = string_width(buffer()->mid(_linePositions->value(i),position - _linePositions->value(i)).toStdU32String());
+             return;
+         }
+     }
 diff -ru --unidirectional-new-file -x .git -x OPSREMOTE-CHANGES.md -x OPSREMOTE-CHANGES.patch a/lib/Filter.h b/lib/Filter.h
 --- a/lib/Filter.h
 +++ b/lib/Filter.h
@@ -428,6 +508,64 @@ diff -ru --unidirectional-new-file -x .git -x OPSREMOTE-CHANGES.md -x OPSREMOTE-
 +}
 +
 +#endif // PTYWINDOWS_H
+diff -ru --unidirectional-new-file -x .git -x OPSREMOTE-CHANGES.md -x OPSREMOTE-CHANGES.patch a/lib/Screen.cpp b/lib/Screen.cpp
+--- a/lib/Screen.cpp
++++ b/lib/Screen.cpp
+@@ -1,3 +1,4 @@
++// Modified for OpsRemote by Thanos Athanasopoulos, 2026 (see OPSREMOTE-CHANGES.md).
+ /*
+    This file is part of Konsole, an X terminal.
+ 
+@@ -704,12 +705,12 @@
+         clearSelection();
+ }
+ 
+-static inline bool isRegionalIndicator(wchar_t c)
++static inline bool isRegionalIndicator(char32_t c)
+ {
+     return (c >= 0x1F1E6 && c <= 0x1F1FF); // for creating flag codes
+ }
+ 
+-void Screen::displayCharacter(wchar_t c)
++void Screen::displayCharacter(char32_t c)
+ {
+     // Note that VT100 does wrapping BEFORE putting the character.
+     // This has impact on the assumption of valid cursor positions.
+@@ -723,7 +724,7 @@
+         // Also, make an extended character with a pair of flag codes
+         || (w == 1 && isRegionalIndicator(c)))
+     {
+-        if (w == 0 && QChar(c).category() != QChar::Mark_NonSpacing)
++        if (w == 0 && QChar::category(c) != QChar::Mark_NonSpacing)
+             return;
+         // Find previous "real character" to try to combine with
+         int charToCombineWithX = qMin(cuX, screenLines[cuY].length());
+diff -ru --unidirectional-new-file -x .git -x OPSREMOTE-CHANGES.md -x OPSREMOTE-CHANGES.patch a/lib/Screen.h b/lib/Screen.h
+--- a/lib/Screen.h
++++ b/lib/Screen.h
+@@ -1,3 +1,4 @@
++// Modified for OpsRemote by Thanos Athanasopoulos, 2026 (see OPSREMOTE-CHANGES.md).
+ /*
+     This file is part of Konsole, KDE's terminal.
+ 
+@@ -357,7 +358,7 @@
+      * is inserted at the current cursor position, otherwise it will replace the
+      * character already at the current cursor position.
+      */
+-    void displayCharacter(wchar_t c);
++    void displayCharacter(char32_t c);
+ 
+     // Do composition with last shown character FIXME: Not implemented yet for KDE 4
+     void compose(const QString& compose);
+@@ -727,7 +728,7 @@
+     int lastPos;
+ 
+     // used in REP (repeating char)
+-    unsigned short lastDrawnChar;
++    char32_t lastDrawnChar;
+ 
+     static Character defaultChar;
+     static Character nullChar;
 diff -ru --unidirectional-new-file -x .git -x OPSREMOTE-CHANGES.md -x OPSREMOTE-CHANGES.patch a/lib/Session.cpp b/lib/Session.cpp
 --- a/lib/Session.cpp
 +++ b/lib/Session.cpp
@@ -469,6 +607,154 @@ diff -ru --unidirectional-new-file -x .git -x OPSREMOTE-CHANGES.md -x OPSREMOTE-
  
       if ( result == 0 )
       {
+diff -ru --unidirectional-new-file -x .git -x OPSREMOTE-CHANGES.md -x OPSREMOTE-CHANGES.patch a/lib/TerminalCharacterDecoder.cpp b/lib/TerminalCharacterDecoder.cpp
+--- a/lib/TerminalCharacterDecoder.cpp
++++ b/lib/TerminalCharacterDecoder.cpp
+@@ -1,3 +1,4 @@
++// Modified for OpsRemote by Thanos Athanasopoulos, 2026 (see OPSREMOTE-CHANGES.md).
+ /*
+     This file is part of Konsole, an X terminal.
+ 
+@@ -90,7 +91,7 @@
+     //note:  we build up a QString and send it to the text stream rather writing into the text
+     //stream a character at a time because it is more efficient.
+     //(since QTextStream always deals with QStrings internally anyway)
+-    std::wstring plainText;
++    std::u32string plainText;
+     plainText.reserve(count);
+ 
+     int outputCount = count;
+@@ -121,7 +122,7 @@
+             const uint* chars = ExtendedCharTable::instance.lookupExtendedChar(characters[i].character, extendedCharLength);
+             if (chars)
+             {
+-                std::wstring str;
++                std::u32string str;
+                 for (ushort nchar = 0; nchar < extendedCharLength; nchar++)
+                 {
+                     str.push_back(chars[nchar]);
+@@ -140,7 +141,7 @@
+             i += qMax(1, konsole_wcwidth(characters[i].character));
+         }
+     }
+-    *_output << QString::fromStdWString(plainText);
++    *_output << QString::fromStdU32String(plainText);
+ }
+ 
+ HTMLDecoder::HTMLDecoder() :
+@@ -156,23 +157,23 @@
+ {
+     _output = output;
+ 
+-    std::wstring text;
++    std::u32string text;
+ 
+     //open monospace span
+     openSpan(text,QLatin1String("font-family:monospace"));
+ 
+-    *output << QString::fromStdWString(text);
++    *output << QString::fromStdU32String(text);
+ }
+ 
+ void HTMLDecoder::end()
+ {
+     Q_ASSERT( _output );
+ 
+-    std::wstring text;
++    std::u32string text;
+ 
+     closeSpan(text);
+ 
+-    *_output << QString::fromStdWString(text);
++    *_output << QString::fromStdU32String(text);
+ 
+     _output = nullptr;
+ 
+@@ -184,7 +185,7 @@
+ {
+     Q_ASSERT( _output );
+ 
+-    std::wstring text;
++    std::u32string text;
+ 
+     int spaceCount = 0;
+ 
+@@ -262,18 +263,18 @@
+             else
+             {
+                 //escape HTML tag characters and just display others as they are
+-                wchar_t ch(characters[i].character);
++                char32_t ch(characters[i].character);
+                 if ( ch == '<' )
+                 {
+-                    text.append(L"&lt;");
++                    text.append(U"&lt;");
+                 }
+                 else if (ch == '>')
+                 {
+-                    text.append(L"&gt;");
++                    text.append(U"&gt;");
+                 }
+                 else if (ch == '&')
+                 {
+-                    text.append(L"&amp;");
++                    text.append(U"&amp;");
+                 }
+                 else
+                 {
+@@ -285,7 +286,7 @@
+         {
+             // HTML truncates multiple spaces, so use a space marker instead
+             // Use &#160 instead of &nbsp so xmllint will work.
+-            text.append(L"&#160;");
++            text.append(U"&#160;");
+         }
+ 
+     }
+@@ -295,18 +296,18 @@
+         closeSpan(text);
+ 
+     //start new line
+-    text.append(L"<br>");
++    text.append(U"<br>");
+ 
+-    *_output << QString::fromStdWString(text);
++    *_output << QString::fromStdU32String(text);
+ }
+-void HTMLDecoder::openSpan(std::wstring& text , const QString& style)
++void HTMLDecoder::openSpan(std::u32string& text , const QString& style)
+ {
+-    text.append( QString(QLatin1String("<span style=\"%1\">")).arg(style).toStdWString() );
++    text.append( QString(QLatin1String("<span style=\"%1\">")).arg(style).toStdU32String() );
+ }
+ 
+-void HTMLDecoder::closeSpan(std::wstring& text)
++void HTMLDecoder::closeSpan(std::u32string& text)
+ {
+-    text.append(L"</span>");
++    text.append(U"</span>");
+ }
+ 
+ void HTMLDecoder::setColorTable(const ColorEntry* table)
+diff -ru --unidirectional-new-file -x .git -x OPSREMOTE-CHANGES.md -x OPSREMOTE-CHANGES.patch a/lib/TerminalCharacterDecoder.h b/lib/TerminalCharacterDecoder.h
+--- a/lib/TerminalCharacterDecoder.h
++++ b/lib/TerminalCharacterDecoder.h
+@@ -1,3 +1,4 @@
++// Modified for OpsRemote by Thanos Athanasopoulos, 2026 (see OPSREMOTE-CHANGES.md).
+ /*
+     This file is part of Konsole, an X terminal.
+ 
+@@ -133,8 +134,8 @@
+     void end() override;
+ 
+ private:
+-    void openSpan(std::wstring& text , const QString& style);
+-    void closeSpan(std::wstring& text);
++    void openSpan(std::u32string& text , const QString& style);
++    void closeSpan(std::u32string& text);
+ 
+     QTextStream* _output;
+     const ColorEntry* _colorTable;
 diff -ru --unidirectional-new-file -x .git -x OPSREMOTE-CHANGES.md -x OPSREMOTE-CHANGES.patch a/lib/TerminalDisplay.cpp b/lib/TerminalDisplay.cpp
 --- a/lib/TerminalDisplay.cpp
 +++ b/lib/TerminalDisplay.cpp
@@ -499,7 +785,25 @@ diff -ru --unidirectional-new-file -x .git -x OPSREMOTE-CHANGES.md -x OPSREMOTE-
  #include <QMimeData>
  #include <QDrag>
  
-@@ -886,6 +894,115 @@
+@@ -280,7 +288,7 @@
+     return _drawLineChars && c.isLineChar();
+ }
+ 
+-bool TerminalDisplay::isLineCharString(const std::wstring& string) const {
++bool TerminalDisplay::isLineCharString(const std::u32string& string) const {
+     return string.length() > 0 && _drawLineChars && (string[0] & 0xFF80) == 0x2500;
+ }
+ 
+@@ -737,7 +745,7 @@
+     }
+ }
+ 
+-void TerminalDisplay::drawLineCharString(    QPainter& painter, int x, int y, const std::wstring& str,
++void TerminalDisplay::drawLineCharString(    QPainter& painter, int x, int y, const std::u32string& str,
+                                     const Character* attributes) const
+ {
+         const QPen& currentPen = painter.pen();
+@@ -886,9 +894,138 @@
      }
  }
  
@@ -588,6 +892,26 @@ diff -ru --unidirectional-new-file -x .git -x OPSREMOTE-CHANGES.md -x OPSREMOTE-
 +           || (c >= 0xE0B0 && c <= 0xE0D7) || (c >= 0x1FB00 && c <= 0x1FBFF);
 +}
 +
++// Signs of several code points (flags, letters with marks) and those beyond
++// 16 bits (emoji): measured as a whole, and each drawn on its own, since their
++// fonts are seldom exactly one or two columns wide.
++bool isOwnSign(const Character& character)
++{
++    return (character.rendition & RE_EXTENDED_CHAR) || character.character > 0xFFFF;
++}
++int signWidth(const QFontMetrics& metrics, const Character& character)
++{
++    if (character.rendition & RE_EXTENDED_CHAR)
++    {
++        ushort length = 0;
++        const uint* chars = ExtendedCharTable::instance.lookupExtendedChar(character.character, length);
++        return chars ? metrics.horizontalAdvance(QString::fromUcs4(reinterpret_cast<const char32_t*>(chars), length)) : 0;
++    }
++    if (character.character > 0xFFFF)
++        return metrics.horizontalAdvance(QString::fromUcs4(&character.character, 1));
++    return metrics.horizontalAdvance(QChar(static_cast<char16_t>(character.character)));
++}
++
 +} // namespace
 +
 +void TerminalDisplay::setReadableText(bool readable)
@@ -614,8 +938,12 @@ diff -ru --unidirectional-new-file -x .git -x OPSREMOTE-CHANGES.md -x OPSREMOTE-
 +
  void TerminalDisplay::drawCharacters(QPainter& painter,
                                       const QRect& rect,
-                                      const std::wstring& text,
-@@ -923,8 +1040,8 @@
+-                                     const std::wstring& text,
++                                     const std::u32string& text,
+                                      const Character* style,
+                                      bool invertCharacterColor,
+                                      bool tooWide)
+@@ -923,8 +1060,8 @@
      }
  
      // setup pen
@@ -626,7 +954,37 @@ diff -ru --unidirectional-new-file -x .git -x OPSREMOTE-CHANGES.md -x OPSREMOTE-
      QPen pen = painter.pen();
      if ( pen.color() != color )
      {
-@@ -974,7 +1091,7 @@
+@@ -948,33 +1085,33 @@
+             {
+                 QRect drawRect(rect.topLeft(), rect.size());
+                 drawRect.setHeight(rect.height() + _drawTextAdditionHeight);
+-                painter.drawText(drawRect, Qt::AlignBottom, QString::fromStdWString(text));
++                painter.drawText(drawRect, Qt::AlignBottom, QString::fromStdU32String(text));
+             }
+             else
+             {
+                 painter.drawText(rect.x(), rect.y() + _fontAscent + _lineSpacing,
+-                                 QString::fromStdWString(text));
++                                 QString::fromStdU32String(text));
+             }
+         }
+         else
+         {
+             QRect drawRect(rect.topLeft(), rect.size());
+             drawRect.setHeight(rect.height() + _drawTextAdditionHeight);
+-            painter.drawText(drawRect, Qt::AlignBottom, LTR_OVERRIDE_CHAR + QString::fromStdWString(text));
++            painter.drawText(drawRect, Qt::AlignBottom, LTR_OVERRIDE_CHAR + QString::fromStdU32String(text));
+         }
+     }
+ }
+ 
+ void TerminalDisplay::drawTextFragment(QPainter& painter ,
+                                        const QRect& rect,
+-                                       const std::wstring& text,
++                                       const std::u32string& text,
+                                        const Character* style,
+                                        bool tooWide)
+ {
      painter.save();
  
      // setup painter
@@ -635,23 +993,131 @@ diff -ru --unidirectional-new-file -x .git -x OPSREMOTE-CHANGES.md -x OPSREMOTE-
      const QColor backgroundColor = style->backgroundColor.color(_colorTable);
  
      // draw background if different from the display's background color
-@@ -1872,6 +1989,7 @@
+@@ -1222,7 +1359,7 @@
+   const int linesToUpdate = qMin(this->_lines, qMax(0,lines  ));
+   const int columnsToUpdate = qMin(this->_columns,qMax(0,columns));
+ 
+-  wchar_t *disstrU = new wchar_t[columnsToUpdate];
++  char32_t *disstrU = new char32_t[columnsToUpdate];
+   char *dirtyMask = new char[columnsToUpdate+2];
+   QRegion dirtyRegion;
+ 
+@@ -1259,14 +1396,14 @@
+       // where characters exceed their cell width.
+       if (dirtyMask[x])
+       {
+-        wchar_t c = newLine[x+0].character;
++        char32_t c = newLine[x+0].character;
+         if ( !c )
+             continue;
+         int p = 0;
+         disstrU[p++] = c; //fontMap(c);
+         bool lineDraw = isLineChar(newLine[x+0]);
+         bool doubleWidth = (x+1 == columnsToUpdate) ? false : (newLine[x+1].character == 0);
+-        int charWidth = fm.horizontalAdvance(QChar(c));
++        int charWidth = signWidth(fm, newLine[x]); // OpsRemote addition
+         bool bigWidth = _fixedFont && !doubleWidth && charWidth > _fontWidth;
+         bool smallWidth = _fixedFont && charWidth < _fontWidth;
+         cr = newLine[x].rendition;
+@@ -1281,7 +1418,7 @@
+                 continue; // Skip trailing part of multi-col chars.
+ 
+             bool nextIsDoubleWidth = (x+len+1 == columnsToUpdate) ? false : (newLine[x+len+1].character == 0);
+-            int nxtCharWidth = fm.horizontalAdvance(QChar(newLine[x+len].character));
++            int nxtCharWidth = signWidth(fm, ch); // OpsRemote addition
+             bool nextIsbigWidth = _fixedFont && !nextIsDoubleWidth && nxtCharWidth > _fontWidth;
+             bool nextIsSmallWidth = _fixedFont && newLine[x+len].character && nxtCharWidth < _fontWidth;
+ 
+@@ -1300,7 +1437,7 @@
+           disstrU[p++] = c; //fontMap(c);
+         }
+ 
+-        std::wstring unistr(disstrU, p);
++        std::u32string unistr(disstrU, p);
+ 
+         bool saveFixedFont = _fixedFont;
+         if (lineDraw)
+@@ -1723,7 +1860,7 @@
+                                         // display in _columns
+ 
+             // ignore whitespace at the end of the lines
+-            while ( QChar(_image[loc(endColumn,line)].character).isSpace() && endColumn > 0 )
++            while ( _image[loc(endColumn,line)].isSpace() && endColumn > 0 )
+                 endColumn--;
+ 
+             // increment here because the column which we want to set 'endColumn' to
+@@ -1792,7 +1929,7 @@
+     }
+     else
+     {
+-        result += fm.horizontalAdvance(QChar(static_cast<uint>(c.character)));
++        result += signWidth(fm, c); // OpsRemote addition
+     }
+   }
+   return result;
+@@ -1824,7 +1961,7 @@
+ 
+   QFontMetrics fm(font());
+   const int numberOfColumns = _usedColumns;
+-  std::wstring unistr;
++  std::u32string unistr;
+   unistr.reserve(numberOfColumns);
+   for (int y = luy; y <= rly; y++)
+   {
+@@ -1872,8 +2009,10 @@
        }
  
        bool lineDraw = isLineChar(_image[loc(x,y)]);
 +      const bool symbol = isDrawingSymbol(_image[loc(x,y)]); // OpsRemote addition
        bool doubleWidth = (_image[ qMin(loc(x,y)+1,_imageSize) ].character == 0);
-       int charWidth = fm.horizontalAdvance(QChar(c));
+-      int charWidth = fm.horizontalAdvance(QChar(c));
++      const bool ownSign = isOwnSign(_image[loc(x,y)]); // OpsRemote addition
++      int charWidth = signWidth(fm, _image[loc(x,y)]); // OpsRemote addition
        bool bigWidth = _fixedFont && !doubleWidth && charWidth > _fontWidth;
-@@ -1893,6 +2011,7 @@
-              !(_fixedFont && (nxtC = _image[loc(x+len,y)].character) && (nxtCharWidth = fm.horizontalAdvance(QChar(nxtC))) < _fontWidth) &&
+       bool tooWide = bigWidth && charWidth >= 2 * _fontWidth;
+       bool smallWidth = _fixedFont && c && charWidth < _fontWidth;
+@@ -1889,10 +2028,12 @@
+              _image[loc(x+len,y)].backgroundColor == currentBackground &&
+              _image[loc(x+len,y)].rendition == currentRendition &&
+              (nxtDoubleWidth = (_image[qMin(loc(x+len,y)+1,_imageSize)].character == 0)) == doubleWidth &&
++             !ownSign && !isOwnSign(_image[loc(x+len,y)]) && // OpsRemote addition
+              !smallWidth &&
+-             !(_fixedFont && (nxtC = _image[loc(x+len,y)].character) && (nxtCharWidth = fm.horizontalAdvance(QChar(nxtC))) < _fontWidth) &&
++             !(_fixedFont && (nxtC = _image[loc(x+len,y)].character) && (nxtCharWidth = signWidth(fm, _image[loc(x+len,y)])) < _fontWidth) &&
               !bigWidth &&
               !(_fixedFont && !nxtDoubleWidth && nxtC && nxtCharWidth > _fontWidth) &&
 +             isDrawingSymbol(_image[loc(x+len,y)]) == symbol && // OpsRemote addition
               isLineChar(_image[loc(x+len,y)]) == lineDraw) // Assignment!
        {
          c = _image[loc(x+len,y)].character;
-@@ -3161,8 +3280,18 @@
+@@ -3094,12 +3235,12 @@
+         const uint* chars = ExtendedCharTable::instance.lookupExtendedChar(ch.character, extendedCharLength);
+         if (chars && extendedCharLength > 0)
+         {
+-            std::wstring str;
++            std::u32string str;
+             for (ushort nchar = 0; nchar < extendedCharLength; nchar++)
+             {
+                 str.push_back(chars[nchar]);
+             }
+-            const QString s = QString::fromStdWString(str);
++            const QString s = QString::fromStdU32String(str);
+             if (_wordCharacters.contains(s, Qt::CaseInsensitive))
+                 return QLatin1Char('a');
+             bool allLetterOrNumber = true;
+@@ -3111,7 +3252,10 @@
+     }
+     else
+     {
+-        const QChar qch(ch.character);
++        // OpsRemote addition: beyond 16 bits (emoji, rare letters)
++        if (ch.character > 0xFFFF)
++            return QChar::isLetterOrNumber(ch.character) ? QChar(QLatin1Char('a')) : QChar(QChar::highSurrogate(ch.character));
++        const QChar qch(static_cast<char16_t>(ch.character));
+         if (qch.isSpace())
+             return QLatin1Char(' ');
+         if (qch.isLetterOrNumber() || _wordCharacters.contains(qch, Qt::CaseInsensitive ))
+@@ -3161,8 +3305,18 @@
        return;
  
    // Paste Clipboard by simulating keypress events
@@ -670,7 +1136,7 @@ diff -ru --unidirectional-new-file -x .git -x OPSREMOTE-CHANGES.md -x OPSREMOTE-
    if ( ! text.isEmpty() )
    {
      text.replace(QLatin1String("\r\n"), QLatin1String("\n"));
-@@ -3173,13 +3302,23 @@
+@@ -3173,13 +3327,23 @@
          text.replace(regexp, QString());
      }
  
@@ -696,7 +1162,7 @@ diff -ru --unidirectional-new-file -x .git -x OPSREMOTE-CHANGES.md -x OPSREMOTE-
  
      // appendReturn is intentionally handled _after_ enclosing texts with brackets as
      // that feature is used to allow execution of commands immediately after paste.
-@@ -3223,27 +3362,83 @@
+@@ -3223,27 +3387,83 @@
      }
  }
  
@@ -798,7 +1264,7 @@ diff -ru --unidirectional-new-file -x .git -x OPSREMOTE-CHANGES.md -x OPSREMOTE-
  }
  
  void TerminalDisplay::setSelection(const QString& t)
-@@ -3252,6 +3447,10 @@
+@@ -3252,6 +3472,10 @@
      {
          QApplication::clipboard()->setText(t, QClipboard::Selection);
      }
@@ -809,7 +1275,16 @@ diff -ru --unidirectional-new-file -x .git -x OPSREMOTE-CHANGES.md -x OPSREMOTE-
  }
  
  void TerminalDisplay::copyClipboard()
-@@ -3683,22 +3882,9 @@
+@@ -3361,7 +3585,7 @@
+     QKeyEvent keyEvent(QEvent::KeyPress,0,Qt::NoModifier,event->commitString());
+     emit keyPressedSignal(&keyEvent, false);
+ 
+-    _inputMethodData.preeditString = event->preeditString().toStdWString();
++    _inputMethodData.preeditString = event->preeditString().toStdU32String();
+     update(preeditRect() | _inputMethodData.previousPreeditRect);
+ 
+     event->accept();
+@@ -3683,22 +3907,9 @@
    }
    else
    {
@@ -835,7 +1310,7 @@ diff -ru --unidirectional-new-file -x .git -x OPSREMOTE-CHANGES.md -x OPSREMOTE-
    }
  
    emit sendStringToEmu(dropText.toLocal8Bit().constData());
-@@ -3730,6 +3916,9 @@
+@@ -3730,6 +3941,9 @@
                                                  " by pressing Ctrl+S."
                                                 "  Press <b>Ctrl+Q</b> to resume.</qt>"),
                                                 this );
@@ -845,7 +1320,7 @@ diff -ru --unidirectional-new-file -x .git -x OPSREMOTE-CHANGES.md -x OPSREMOTE-
  
              QPalette palette(_outputSuspendedLabel->palette());
              //KColorScheme::adjustBackground(palette,KColorScheme::NeutralBackground);
-@@ -3773,8 +3962,15 @@
+@@ -3773,8 +3987,15 @@
  
  void TerminalDisplay::setMargin(int i)
  {
@@ -861,7 +1336,7 @@ diff -ru --unidirectional-new-file -x .git -x OPSREMOTE-CHANGES.md -x OPSREMOTE-
  }
  
  AutoScrollHandler::AutoScrollHandler(QWidget* parent)
-@@ -3802,11 +3998,13 @@
+@@ -3802,11 +4023,13 @@
      Q_ASSERT( watched == parent() );
      Q_UNUSED( watched )
  
@@ -876,7 +1351,7 @@ diff -ru --unidirectional-new-file -x .git -x OPSREMOTE-CHANGES.md -x OPSREMOTE-
              bool mouseInWidget = widget()->rect().contains(mouseEvent->pos());
  
              if (mouseInWidget)
-@@ -3823,7 +4021,7 @@
+@@ -3823,7 +4046,7 @@
                  break;
          }
          case QEvent::MouseButtonRelease:
@@ -885,7 +1360,7 @@ diff -ru --unidirectional-new-file -x .git -x OPSREMOTE-CHANGES.md -x OPSREMOTE-
              {
                  killTimer(_timerId);
                  _timerId = 0;
-@@ -3838,6 +4036,20 @@
+@@ -3838,6 +4061,20 @@
  
  ScrollBar::ScrollBar(QWidget* parent) : QScrollBar(parent) {}
  
@@ -950,6 +1425,30 @@ diff -ru --unidirectional-new-file -x .git -x OPSREMOTE-CHANGES.md -x OPSREMOTE-
  	void termGetFocus();
  	void termLostFocus();
  
+@@ -688,7 +704,7 @@
+     // draws a section of text, all the text in this section
+     // has a common color and style
+     void drawTextFragment(QPainter& painter, const QRect& rect,
+-                          const std::wstring& text, const Character* style, bool tooWide);
++                          const std::u32string& text, const Character* style, bool tooWide);
+     // draws the background for a text fragment
+     // if useOpacitySetting is true then the color's alpha value will be set to
+     // the display's transparency (set with setOpacity()), otherwise the background
+@@ -699,12 +715,12 @@
+     void drawCursor(QPainter& painter, const QRect& rect , const QColor& foregroundColor,
+                                        const QColor& backgroundColor , bool& invertColors);
+     // draws the characters or line graphics in a text fragment
+-    void drawCharacters(QPainter& painter, const QRect& rect,  const std::wstring& text,
++    void drawCharacters(QPainter& painter, const QRect& rect,  const std::u32string& text,
+                                            const Character* style, bool invertCharacterColor,
+                                            bool tooWide = false);
+     // draws a string of line graphics
+     void drawLineCharString(QPainter& painter, int x, int y,
+-                            const std::wstring& str, const Character* attributes) const;
++                            const std::u32string& str, const Character* attributes) const;
+ 
+     // draws the preedit string for input methods
+     void drawInputMethodPreeditString(QPainter& painter , const QRect& rect);
 @@ -730,7 +746,8 @@
      void scrollImage(int lines , const QRect& region);
  
@@ -960,10 +1459,12 @@ diff -ru --unidirectional-new-file -x .git -x OPSREMOTE-CHANGES.md -x OPSREMOTE-
  
      void calcGeometry();
      void propagateSize();
-@@ -760,6 +777,8 @@
+@@ -759,7 +776,9 @@
+     bool handleShortcutOverrideEvent(QKeyEvent* event);
  
      bool isLineChar(Character c) const;
-     bool isLineCharString(const std::wstring& string) const;
+-    bool isLineCharString(const std::wstring& string) const;
++    bool isLineCharString(const std::u32string& string) const;
 +    // OpsRemote addition: the colour a character's text is drawn in.
 +    QColor textColor(const Character& character) const;
  
@@ -979,6 +1480,15 @@ diff -ru --unidirectional-new-file -x .git -x OPSREMOTE-CHANGES.md -x OPSREMOTE-
      bool _trimPastedTrailingNewlines;
      bool _linkTooltipsEnabled;
      QTimer* _linkTooltipTimer;
+@@ -892,7 +914,7 @@
+ 
+     struct InputMethodData
+     {
+-        std::wstring preeditString;
++        std::u32string preeditString;
+         QRect previousPreeditRect;
+     };
+     InputMethodData _inputMethodData;
 @@ -936,6 +958,9 @@
  
  public:
@@ -997,6 +1507,69 @@ diff -ru --unidirectional-new-file -x .git -x OPSREMOTE-CHANGES.md -x OPSREMOTE-
  /*
      This file is part of Konsole, an X terminal.
  
+@@ -200,7 +201,7 @@
+   argv[argc] = 0;
+ }
+ 
+-void Vt102Emulation::addToCurrentToken(wchar_t cc)
++void Vt102Emulation::addToCurrentToken(char32_t cc)
+ {
+   tokenBuffer[tokenBufferPos] = cc;
+   tokenBufferPos = qMin(tokenBufferPos+1,MAX_TOKEN_LENGTH-1);
+@@ -281,7 +282,7 @@
+ #define DEL 127
+ 
+ // process an incoming unicode character
+-void Vt102Emulation::receiveChar(wchar_t cc)
++void Vt102Emulation::receiveChar(char32_t cc)
+ {
+   if (cc == DEL)
+     return; //VT100: ignore.
+@@ -321,7 +322,7 @@
+   }
+ 
+   // RIS (ESC c) may interrupt an unterminated OSC/DCS string; recover fully.
+-  if (Cse && prevCC == ESC && cc == L'c') {
++  if (Cse && prevCC == ESC && cc == U'c') {
+       reset();
+       return;
+   }
+@@ -329,7 +330,7 @@
+   // advance the state
+   addToCurrentToken(cc);
+ 
+-  wchar_t* s = tokenBuffer;
++  char32_t* s = tokenBuffer;
+   int  p = tokenBufferPos;
+ 
+   if (getMode(MODE_Ansi))
+@@ -491,7 +492,7 @@
+   // copy from the first char after ';', and skipping the ending delimiter
+   // 0x07 or 0x92. Note that as control characters in OSC text parts are
+   // ignored, only the second char in ST ("\e\\") is appended to tokenBuffer.
+-  QString newValue = QString::fromWCharArray(tokenBuffer + i + 1, tokenBufferPos-i-2);
++  QString newValue = QString::fromUcs4(tokenBuffer + i + 1, tokenBufferPos-i-2);
+ 
+   // OSC 8 ; params ; URI ST  — hyperlinks (per-screen pen state)
+   if (attributeToChange == 8)
+@@ -559,7 +560,7 @@
+    about this mapping.
+ */
+ 
+-void Vt102Emulation::processToken(int token, wchar_t p, int q)
++void Vt102Emulation::processToken(int token, int p, int q)
+ {
+   switch (token)
+   {
+@@ -1342,7 +1343,7 @@
+ 
+ // Apply current character map.
+ 
+-wchar_t Vt102Emulation::applyCharset(wchar_t c)
++char32_t Vt102Emulation::applyCharset(char32_t c)
+ {
+   if (CHARSET.graphic && 0x5f <= c && c <= 0x7e) return vt100_graphics[c-0x5f];
+   if (CHARSET.pound && c == '#' ) return 0xa3; //This mode is obsolete
 @@ -1455,6 +1456,9 @@
    resetMode(MODE_AppKeyPad);  saveMode(MODE_AppKeyPad);
    resetMode(MODE_NewLine);
@@ -1007,6 +1580,111 @@ diff -ru --unidirectional-new-file -x .git -x OPSREMOTE-CHANGES.md -x OPSREMOTE-
  }
  
  void Vt102Emulation::setMode(int m)
+@@ -1556,7 +1560,7 @@
+ {
+   if (tokenBufferPos == 0 || ( tokenBufferPos == 1 && (tokenBuffer[0] & 0xff) >= 32) )
+     return;
+-  qCDebug(qtermwidgetLogger) << "Undecodable sequence:" << QString::fromWCharArray(tokenBuffer, tokenBufferPos);
++  qCDebug(qtermwidgetLogger) << "Undecodable sequence:" << QString::fromUcs4(tokenBuffer, tokenBufferPos);
+ }
+ 
+ //#include "Vt102Emulation.moc"
+diff -ru --unidirectional-new-file -x .git -x OPSREMOTE-CHANGES.md -x OPSREMOTE-CHANGES.patch a/lib/Vt102Emulation.h b/lib/Vt102Emulation.h
+--- a/lib/Vt102Emulation.h
++++ b/lib/Vt102Emulation.h
+@@ -1,3 +1,4 @@
++// Modified for OpsRemote by Thanos Athanasopoulos, 2026 (see OPSREMOTE-CHANGES.md).
+ /*
+     This file is part of Konsole, an X terminal.
+ 
+@@ -102,7 +103,7 @@
+   // reimplemented from Emulation
+   void setMode(int mode) override;
+   void resetMode(int mode) override;
+-  void receiveChar(wchar_t cc) override;
++  void receiveChar(char32_t cc) override;
+ 
+ private slots:
+   //causes changeTitle() to be emitted for each (int,QString) pair in pendingTitleUpdates
+@@ -110,7 +111,7 @@
+   void updateTitle();
+ 
+ private:
+-  wchar_t applyCharset(wchar_t c);
++  char32_t applyCharset(char32_t c);
+   void setCharset(int n, int cs);
+   void useCharset(int n);
+   void setAndUseCharset(int n, int cs);
+@@ -139,8 +140,8 @@
+   void clearHyperlinkPens();
+   // Large enough for OSC-8 URIs and long window titles
+   #define MAX_TOKEN_LENGTH 4096
+-  void addToCurrentToken(wchar_t cc);
+-  wchar_t tokenBuffer[MAX_TOKEN_LENGTH]; //FIXME: overflow?
++  void addToCurrentToken(char32_t cc);
++  char32_t tokenBuffer[MAX_TOKEN_LENGTH]; //FIXME: overflow?
+   int tokenBufferPos;
+ #define MAXARGS 15
+   void addDigit(int dig);
+@@ -157,7 +158,7 @@
+ 
+   void reportDecodingError();
+ 
+-  void processToken(int code, wchar_t p, int q);
++  void processToken(int code, int p, int q);
+   void processWindowAttributeChange();
+   void requestWindowAttribute(int);
+ 
+diff -ru --unidirectional-new-file -x .git -x OPSREMOTE-CHANGES.md -x OPSREMOTE-CHANGES.patch a/lib/konsole_wcwidth.cpp b/lib/konsole_wcwidth.cpp
+--- a/lib/konsole_wcwidth.cpp
++++ b/lib/konsole_wcwidth.cpp
+@@ -1,3 +1,4 @@
++// Modified for OpsRemote by Thanos Athanasopoulos, 2026 (see OPSREMOTE-CHANGES.md).
+ /* $XFree86: xc/programs/xterm/wcwidth.character,v 1.3 2001/07/29 22:08:16 tsi Exp $ */
+ /*
+  * This is an implementation of wcwidth() and wcswidth() as defined in
+@@ -17,8 +18,12 @@
+ 
+ #include "konsole_wcwidth.h"
+ 
+-int konsole_wcwidth(wchar_t ucs)
++int konsole_wcwidth(char32_t ucs)
+ {
++    // OpsRemote addition: half a flag. macOS 14 says 2, so a flag took 4 columns
++    // there; Screen::displayCharacter() joins two halves of 1 to one flag of 2.
++    if (ucs >= 0x1F1E6 && ucs <= 0x1F1FF)
++        return 1;
+ #ifdef HAVE_UTF8PROC
+     utf8proc_category_t cat = utf8proc_category( ucs );
+     if (cat == UTF8PROC_CATEGORY_CO) {
+@@ -33,7 +38,7 @@
+ }
+ 
+ // single byte char: +1, multi byte char: +2
+-int string_width( const std::wstring & wstr )
++int string_width( const std::u32string & wstr )
+ {
+     int w = 0;
+     for ( size_t i = 0; i < wstr.length(); ++i ) {
+diff -ru --unidirectional-new-file -x .git -x OPSREMOTE-CHANGES.md -x OPSREMOTE-CHANGES.patch a/lib/konsole_wcwidth.h b/lib/konsole_wcwidth.h
+--- a/lib/konsole_wcwidth.h
++++ b/lib/konsole_wcwidth.h
+@@ -1,3 +1,4 @@
++// Modified for OpsRemote by Thanos Athanasopoulos, 2026 (see OPSREMOTE-CHANGES.md).
+ /* $XFree86: xc/programs/xterm/wcwidth.h,v 1.2 2001/06/18 19:09:27 dickey Exp $ */
+ 
+ /* Markus Kuhn -- 2001-01-12 -- public domain */
+@@ -13,8 +14,8 @@
+ // Standard
+ #include <string>
+ 
+-int konsole_wcwidth(wchar_t ucs);
++int konsole_wcwidth(char32_t ucs);
+ 
+-int string_width( const std::wstring & wstr );
++int string_width( const std::u32string & wstr );
+ 
+ #endif
 diff -ru --unidirectional-new-file -x .git -x OPSREMOTE-CHANGES.md -x OPSREMOTE-CHANGES.patch a/lib/qtermwidget.cpp b/lib/qtermwidget.cpp
 --- a/lib/qtermwidget.cpp
 +++ b/lib/qtermwidget.cpp

@@ -42,6 +42,11 @@ public:
     // Its own menu is about the line, which a right-click selects.
     void keepRightClick() { m_ownRightClick = true; }
     bool hasMenus() const { return m_menus; }
+    // Columns whose content is never cut: measured again whenever the columns
+    // are fitted, in the font and style of that moment (a width measured
+    // before the window is shown was too small on Windows, no. 140).
+    void showWhole(const QList<int> &columns);
+    const QList<int> &wholeColumns() const { return m_whole; }
 
     // Beside the titles, in the box: the place of the whole table's menu.
     QRect menuPlace() const;
@@ -81,5 +86,6 @@ private:
 
     QList<int> m_wishes; // the columns' widths where there is room
     QList<bool> m_kept;  // set by the user
+    QList<int> m_whole;  // showWhole()
     bool m_fitting = false, m_titlesPressed = false;
 };

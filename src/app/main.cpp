@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 Thanos Athanasopoulos
 
+#include "endprocess.h"
 #include "taskbarpin.h"
 #include "appdirs.h"
 #include "commandline.h"
@@ -170,12 +171,9 @@ void watchBusyPointer(QObject *owner)
     thread->start();
 }
 #endif
+}
 
-// Ends the process at once. On Windows, exit() and _Exit() still run every
-// DLL's shutdown code (DLL_PROCESS_DETACH), and a library waiting there for a
-// thread that was already stopped (OpenSSL, libssh, FreeRDP) hangs the
-// process forever without a window. TerminateProcess skips that code.
-[[noreturn]] void endProcess(int result)
+void endProcess(int result) // endprocess.h: why not exit()
 {
     SystemTrust::removeAuthoritiesFile();
     std::fflush(nullptr);
@@ -183,7 +181,6 @@ void watchBusyPointer(QObject *owner)
     TerminateProcess(GetCurrentProcess(), static_cast<UINT>(result));
 #endif
     std::_Exit(result);
-}
 }
 
 #ifdef OPSREMOTE_COVERAGE

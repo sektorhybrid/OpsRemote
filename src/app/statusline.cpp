@@ -3,6 +3,8 @@
 
 #include "statusline.h"
 
+#include "readable.h"
+
 StatusLine::StatusLine(QWidget *parent) : QLabel(parent)
 {
     setFixedHeight(fontMetrics().height() + 2);
@@ -14,7 +16,7 @@ void StatusLine::setStatus(const QString &text, bool problem)
 {
     m_full = text.simplified();
     // The same warning colour as AvailabilityNote.
-    setStyleSheet(problem ? QStringLiteral("color: #b9770e;") : QString());
+    Readable::setWarning(this, problem);
     setForegroundRole(problem ? QPalette::WindowText : QPalette::PlaceholderText);
     setToolTip(m_full.size() > 0 ? text : QString());
     elide();

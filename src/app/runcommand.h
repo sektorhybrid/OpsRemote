@@ -103,7 +103,7 @@ private:
     int m_running = 0;
 
     QPlainTextEdit *m_commandEdit = nullptr;
-    QToolButton *m_recent = nullptr;
+    QPushButton *m_recent = nullptr;
     QSpinBox *m_parallel = nullptr;
     QSpinBox *m_timeout = nullptr;
     QCheckBox *m_terminal = nullptr;

@@ -48,3 +48,30 @@ QColor mixed(const QColor &back, const QColor &front, double part)
     const auto one = [part](int a, int b) { return qRound(a * (1 - part) + b * part); };
     return QColor(one(back.red(), front.red()), one(back.green(), front.green()), one(back.blue(), front.blue()));
 }
+
+QColor readableShade(const QColor &colour, const QList<QColor> &grounds, double least)
+{
+    const QColor seen = mixed(grounds.first(), colour, colour.alphaF());
+    const auto worst = [&grounds](const QColor &one) {
+        double value = 21;
+        for (const auto &ground : grounds)
+            value = qMin(value, contrastOf(one, ground));
+        return value;
+    };
+    if (worst(seen) >= least)
+        return seen;
+    // The nearest shade that will do, looked for in both directions.
+    QColor best = seen;
+    for (int step = 1; step <= 255; ++step) {
+        for (const int lightness : {seen.lightness() + step, seen.lightness() - step}) {
+            if (lightness < 0 || lightness > 255)
+                continue;
+            const QColor one = QColor::fromHsl(seen.hslHue(), seen.hslSaturation(), lightness);
+            if (worst(one) >= least)
+                return one;
+            if (worst(one) > worst(best))
+                best = one;
+        }
+    }
+    return best; // the grounds are too different for any shade
+}

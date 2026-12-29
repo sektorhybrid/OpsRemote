@@ -288,7 +288,7 @@ bool TerminalDisplay::isLineChar(Character c) const {
     return _drawLineChars && c.isLineChar();
 }
 
-bool TerminalDisplay::isLineCharString(const std::wstring& string) const {
+bool TerminalDisplay::isLineCharString(const std::u32string& string) const {
     return string.length() > 0 && _drawLineChars && (string[0] & 0xFF80) == 0x2500;
 }
 
@@ -745,7 +745,7 @@ static void drawOtherChar(QPainter& paint, int x, int y, int w, int h, uchar cod
     }
 }
 
-void TerminalDisplay::drawLineCharString(    QPainter& painter, int x, int y, const std::wstring& str,
+void TerminalDisplay::drawLineCharString(    QPainter& painter, int x, int y, const std::u32string& str,
                                     const Character* attributes) const
 {
         const QPen& currentPen = painter.pen();
@@ -979,6 +979,26 @@ bool isDrawingSymbol(const Character& character)
            || (c >= 0xE0B0 && c <= 0xE0D7) || (c >= 0x1FB00 && c <= 0x1FBFF);
 }
 
+// Signs of several code points (flags, letters with marks) and those beyond
+// 16 bits (emoji): measured as a whole, and each drawn on its own, since their
+// fonts are seldom exactly one or two columns wide.
+bool isOwnSign(const Character& character)
+{
+    return (character.rendition & RE_EXTENDED_CHAR) || character.character > 0xFFFF;
+}
+int signWidth(const QFontMetrics& metrics, const Character& character)
+{
+    if (character.rendition & RE_EXTENDED_CHAR)
+    {
+        ushort length = 0;
+        const uint* chars = ExtendedCharTable::instance.lookupExtendedChar(character.character, length);
+        return chars ? metrics.horizontalAdvance(QString::fromUcs4(reinterpret_cast<const char32_t*>(chars), length)) : 0;
+    }
+    if (character.character > 0xFFFF)
+        return metrics.horizontalAdvance(QString::fromUcs4(&character.character, 1));
+    return metrics.horizontalAdvance(QChar(static_cast<char16_t>(character.character)));
+}
+
 } // namespace
 
 void TerminalDisplay::setReadableText(bool readable)
@@ -1005,7 +1025,7 @@ QColor TerminalDisplay::textColor(const Character& character) const
 
 void TerminalDisplay::drawCharacters(QPainter& painter,
                                      const QRect& rect,
-                                     const std::wstring& text,
+                                     const std::u32string& text,
                                      const Character* style,
                                      bool invertCharacterColor,
                                      bool tooWide)
@@ -1065,26 +1085,26 @@ void TerminalDisplay::drawCharacters(QPainter& painter,
             {
                 QRect drawRect(rect.topLeft(), rect.size());
                 drawRect.setHeight(rect.height() + _drawTextAdditionHeight);
-                painter.drawText(drawRect, Qt::AlignBottom, QString::fromStdWString(text));
+                painter.drawText(drawRect, Qt::AlignBottom, QString::fromStdU32String(text));
             }
             else
             {
                 painter.drawText(rect.x(), rect.y() + _fontAscent + _lineSpacing,
-                                 QString::fromStdWString(text));
+                                 QString::fromStdU32String(text));
             }
         }
         else
         {
             QRect drawRect(rect.topLeft(), rect.size());
             drawRect.setHeight(rect.height() + _drawTextAdditionHeight);
-            painter.drawText(drawRect, Qt::AlignBottom, LTR_OVERRIDE_CHAR + QString::fromStdWString(text));
+            painter.drawText(drawRect, Qt::AlignBottom, LTR_OVERRIDE_CHAR + QString::fromStdU32String(text));
         }
     }
 }
 
 void TerminalDisplay::drawTextFragment(QPainter& painter ,
                                        const QRect& rect,
-                                       const std::wstring& text,
+                                       const std::u32string& text,
                                        const Character* style,
                                        bool tooWide)
 {
@@ -1339,7 +1359,7 @@ void TerminalDisplay::updateImage()
   const int linesToUpdate = qMin(this->_lines, qMax(0,lines  ));
   const int columnsToUpdate = qMin(this->_columns,qMax(0,columns));
 
-  wchar_t *disstrU = new wchar_t[columnsToUpdate];
+  char32_t *disstrU = new char32_t[columnsToUpdate];
   char *dirtyMask = new char[columnsToUpdate+2];
   QRegion dirtyRegion;
 
@@ -1376,14 +1396,14 @@ void TerminalDisplay::updateImage()
       // where characters exceed their cell width.
       if (dirtyMask[x])
       {
-        wchar_t c = newLine[x+0].character;
+        char32_t c = newLine[x+0].character;
         if ( !c )
             continue;
         int p = 0;
         disstrU[p++] = c; //fontMap(c);
         bool lineDraw = isLineChar(newLine[x+0]);
         bool doubleWidth = (x+1 == columnsToUpdate) ? false : (newLine[x+1].character == 0);
-        int charWidth = fm.horizontalAdvance(QChar(c));
+        int charWidth = signWidth(fm, newLine[x]); // OpsRemote addition
         bool bigWidth = _fixedFont && !doubleWidth && charWidth > _fontWidth;
         bool smallWidth = _fixedFont && charWidth < _fontWidth;
         cr = newLine[x].rendition;
@@ -1398,7 +1418,7 @@ void TerminalDisplay::updateImage()
                 continue; // Skip trailing part of multi-col chars.
 
             bool nextIsDoubleWidth = (x+len+1 == columnsToUpdate) ? false : (newLine[x+len+1].character == 0);
-            int nxtCharWidth = fm.horizontalAdvance(QChar(newLine[x+len].character));
+            int nxtCharWidth = signWidth(fm, ch); // OpsRemote addition
             bool nextIsbigWidth = _fixedFont && !nextIsDoubleWidth && nxtCharWidth > _fontWidth;
             bool nextIsSmallWidth = _fixedFont && newLine[x+len].character && nxtCharWidth < _fontWidth;
 
@@ -1417,7 +1437,7 @@ void TerminalDisplay::updateImage()
           disstrU[p++] = c; //fontMap(c);
         }
 
-        std::wstring unistr(disstrU, p);
+        std::u32string unistr(disstrU, p);
 
         bool saveFixedFont = _fixedFont;
         if (lineDraw)
@@ -1840,7 +1860,7 @@ void TerminalDisplay::paintFilters(QPainter& painter)
                                         // display in _columns
 
             // ignore whitespace at the end of the lines
-            while ( QChar(_image[loc(endColumn,line)].character).isSpace() && endColumn > 0 )
+            while ( _image[loc(endColumn,line)].isSpace() && endColumn > 0 )
                 endColumn--;
 
             // increment here because the column which we want to set 'endColumn' to
@@ -1909,7 +1929,7 @@ int TerminalDisplay::textWidth(const int startColumn, const int length, const in
     }
     else
     {
-        result += fm.horizontalAdvance(QChar(static_cast<uint>(c.character)));
+        result += signWidth(fm, c); // OpsRemote addition
     }
   }
   return result;
@@ -1941,7 +1961,7 @@ void TerminalDisplay::drawContents(QPainter &paint, const QRect &rect)
 
   QFontMetrics fm(font());
   const int numberOfColumns = _usedColumns;
-  std::wstring unistr;
+  std::u32string unistr;
   unistr.reserve(numberOfColumns);
   for (int y = luy; y <= rly; y++)
   {
@@ -1991,7 +2011,8 @@ void TerminalDisplay::drawContents(QPainter &paint, const QRect &rect)
       bool lineDraw = isLineChar(_image[loc(x,y)]);
       const bool symbol = isDrawingSymbol(_image[loc(x,y)]); // OpsRemote addition
       bool doubleWidth = (_image[ qMin(loc(x,y)+1,_imageSize) ].character == 0);
-      int charWidth = fm.horizontalAdvance(QChar(c));
+      const bool ownSign = isOwnSign(_image[loc(x,y)]); // OpsRemote addition
+      int charWidth = signWidth(fm, _image[loc(x,y)]); // OpsRemote addition
       bool bigWidth = _fixedFont && !doubleWidth && charWidth > _fontWidth;
       bool tooWide = bigWidth && charWidth >= 2 * _fontWidth;
       bool smallWidth = _fixedFont && c && charWidth < _fontWidth;
@@ -2007,8 +2028,9 @@ void TerminalDisplay::drawContents(QPainter &paint, const QRect &rect)
              _image[loc(x+len,y)].backgroundColor == currentBackground &&
              _image[loc(x+len,y)].rendition == currentRendition &&
              (nxtDoubleWidth = (_image[qMin(loc(x+len,y)+1,_imageSize)].character == 0)) == doubleWidth &&
+             !ownSign && !isOwnSign(_image[loc(x+len,y)]) && // OpsRemote addition
              !smallWidth &&
-             !(_fixedFont && (nxtC = _image[loc(x+len,y)].character) && (nxtCharWidth = fm.horizontalAdvance(QChar(nxtC))) < _fontWidth) &&
+             !(_fixedFont && (nxtC = _image[loc(x+len,y)].character) && (nxtCharWidth = signWidth(fm, _image[loc(x+len,y)])) < _fontWidth) &&
              !bigWidth &&
              !(_fixedFont && !nxtDoubleWidth && nxtC && nxtCharWidth > _fontWidth) &&
              isDrawingSymbol(_image[loc(x+len,y)]) == symbol && // OpsRemote addition
@@ -3213,12 +3235,12 @@ QChar TerminalDisplay::charClass(const Character &ch) const
         const uint* chars = ExtendedCharTable::instance.lookupExtendedChar(ch.character, extendedCharLength);
         if (chars && extendedCharLength > 0)
         {
-            std::wstring str;
+            std::u32string str;
             for (ushort nchar = 0; nchar < extendedCharLength; nchar++)
             {
                 str.push_back(chars[nchar]);
             }
-            const QString s = QString::fromStdWString(str);
+            const QString s = QString::fromStdU32String(str);
             if (_wordCharacters.contains(s, Qt::CaseInsensitive))
                 return QLatin1Char('a');
             bool allLetterOrNumber = true;
@@ -3230,7 +3252,10 @@ QChar TerminalDisplay::charClass(const Character &ch) const
     }
     else
     {
-        const QChar qch(ch.character);
+        // OpsRemote addition: beyond 16 bits (emoji, rare letters)
+        if (ch.character > 0xFFFF)
+            return QChar::isLetterOrNumber(ch.character) ? QChar(QLatin1Char('a')) : QChar(QChar::highSurrogate(ch.character));
+        const QChar qch(static_cast<char16_t>(ch.character));
         if (qch.isSpace())
             return QLatin1Char(' ');
         if (qch.isLetterOrNumber() || _wordCharacters.contains(qch, Qt::CaseInsensitive ))
@@ -3560,7 +3585,7 @@ void TerminalDisplay::inputMethodEvent( QInputMethodEvent* event )
     QKeyEvent keyEvent(QEvent::KeyPress,0,Qt::NoModifier,event->commitString());
     emit keyPressedSignal(&keyEvent, false);
 
-    _inputMethodData.preeditString = event->preeditString().toStdWString();
+    _inputMethodData.preeditString = event->preeditString().toStdU32String();
     update(preeditRect() | _inputMethodData.previousPreeditRect);
 
     event->accept();

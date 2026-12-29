@@ -40,7 +40,7 @@ void probe(QObject *context, const Icmp::Probe &probe, std::function<void(const 
 
 void resolve(QObject *context, const QString &host, int family, std::function<void(const QHostAddress &, const QString &)> answer)
 {
-    QHostInfo::lookupHost(host, context, [host, family, answer = std::move(answer)](const QHostInfo &info) {
+    lookUpAddresses(host, context, [host, family, answer = std::move(answer)](const QHostInfo &info) {
         for (const int wanted : {4, 6}) {
             if (family != 0 && family != wanted)
                 continue;

@@ -3,6 +3,7 @@
 
 #include "tabletest.h"
 
+#include "endprocess.h"
 #include "mainwindow.h"
 #include "panelmenu.h"
 #include "sftpsync.h"
@@ -246,6 +247,12 @@ QStringList TableTest::faults(const TableBox *box)
     }
     if (table->horizontalScrollBar()->isVisible() || (titles && titles->length() > titles->width()))
         faults << QStringLiteral("COLUMNS DO NOT FIT");
+    for (const int column : box->wholeColumns())
+        if (titles->sectionSize(column) < table->sizeHintForColumn(column))
+            faults << QStringLiteral("COLUMN %1 CUT").arg(column);
+        else if (titles->visualIndex(column) < titles->count() - 1
+                 && titles->sectionSize(column) > qMax(table->sizeHintForColumn(column), titles->sectionSizeHint(column)))
+            faults << QStringLiteral("COLUMN %1 WIDER THAN ITS CONTENT").arg(column);
     if (!box->hasMenus())
         return faults;
     if (table->geometry().intersects(box->menuPlace()) || !box->rect().contains(box->menuPlace()))
@@ -286,7 +293,7 @@ void TableTest::run(MainWindow *window, const QString &what)
             if (shown && !picture.isEmpty())
                 say("picture: ", shown->grab().save(picture) ? QStringLiteral("saved") : QStringLiteral("NOT SAVED"));
             say("tables: ", QStringLiteral("done"));
-            std::_Exit(0); // modal windows are open; nothing is to be saved
+            endProcess(0); // modal windows are open; nothing is to be saved
         });
     });
     const auto name = what.section(QLatin1Char(':'), 0, 0);

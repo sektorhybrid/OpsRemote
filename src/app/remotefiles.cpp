@@ -21,23 +21,6 @@ constexpr int MaximumTreeDepth = 64;
 // Transfers plan every entry first; this bounds the memory a huge tree uses.
 constexpr qsizetype MaximumPlannedEntries = 200000;
 constexpr qint64 ProgressIntervalMs = 100;
-
-bool isDigits(QStringView text)
-{
-    return !text.isEmpty()
-        && std::all_of(text.begin(), text.end(), [](QChar c) { return c.isDigit(); });
-}
-
-int monthNumber(QStringView text)
-{
-    static const char *const months[] = {"jan", "feb", "mar", "apr", "may", "jun",
-                                         "jul", "aug", "sep", "oct", "nov", "dec"};
-    for (int index = 0; index < 12; ++index) {
-        if (text.compare(QLatin1String(months[index]), Qt::CaseInsensitive) == 0)
-            return index + 1;
-    }
-    return 0;
-}
 }
 
 namespace RemotePaths {
@@ -104,109 +87,6 @@ bool isInside(const QString &path, const QString &folder)
     constexpr auto sensitivity = Qt::CaseSensitive;
 #endif
     return target.startsWith(root + QLatin1Char('/'), sensitivity);
-}
-
-quint32 modeFromString(const QString &text)
-{
-    if (text.size() < 10)
-        return 0;
-    quint32 mode = 0;
-    switch (text.at(0).toLatin1()) {
-    case 'd': mode = 0040000; break;
-    case 'l': mode = 0120000; break;
-    case '-': mode = 0100000; break;
-    default: break;
-    }
-    static constexpr quint32 bits[9] = {0400, 0200, 0100, 040, 020, 010, 04, 02, 01};
-    for (int index = 0; index < 9; ++index) {
-        const QChar c = text.at(index + 1);
-        if (c != QLatin1Char('-') && c != QLatin1Char('S') && c != QLatin1Char('T'))
-            mode |= bits[index];
-        // setuid, setgid, sticky
-        if (index == 2 && (c == QLatin1Char('s') || c == QLatin1Char('S')))
-            mode |= 04000;
-        if (index == 5 && (c == QLatin1Char('s') || c == QLatin1Char('S')))
-            mode |= 02000;
-        if (index == 8 && (c == QLatin1Char('t') || c == QLatin1Char('T')))
-            mode |= 01000;
-    }
-    return mode;
-}
-
-bool parseLsLine(const QString &line, SftpEntry *entry)
-{
-    // Fields and where each starts, so the name keeps its own spaces.
-    QList<QStringView> fields;
-    QList<qsizetype> starts;
-    const QStringView text(line);
-    for (qsizetype index = 0; index < text.size() && fields.size() < 9;) {
-        while (index < text.size() && text[index] == QLatin1Char(' '))
-            ++index;
-        if (index >= text.size())
-            break;
-        const qsizetype start = index;
-        while (index < text.size() && text[index] != QLatin1Char(' '))
-            ++index;
-        fields.append(text.mid(start, index - start));
-        starts.append(start);
-    }
-    if (fields.size() < 6 || fields[0].size() < 10
-        || !QStringLiteral("-dlcbps").contains(fields[0][0]))
-        return false;
-
-    qsizetype nameStart = -1;
-    QDateTime modified;
-    quint64 size = 0;
-    if (fields.size() >= 7 && isDigits(fields[4]) && isDigits(fields[5])) {
-        // perms links owner group size seconds name (--time-style=+%s)
-        size = fields[4].toULongLong();
-        modified = QDateTime::fromSecsSinceEpoch(fields[5].toLongLong());
-        nameStart = starts[5] + fields[5].size() + 1;
-    } else {
-        // perms links owner [group] size month day time-or-year name
-        int month = 0;
-        qsizetype at = 3;
-        for (; at + 2 < fields.size(); ++at) {
-            month = monthNumber(fields[at]);
-            if (month && isDigits(fields[at + 1]))
-                break;
-        }
-        if (!month || at + 2 >= fields.size())
-            return false;
-        size = fields[at - 1].toULongLong();
-        const int day = fields[at + 1].toInt();
-        const QStringView clock = fields[at + 2];
-        const QDate today = QDate::currentDate();
-        if (clock.contains(QLatin1Char(':'))) {
-            // Within the last six months: this year, or last year if that
-            // would be in the future.
-            QDate date(today.year(), month, day);
-            if (date > today.addDays(1))
-                date = QDate(today.year() - 1, month, day);
-            const QTime time = QTime::fromString(clock.toString(), QStringLiteral("H:mm"));
-            modified = QDateTime(date, time.isValid() ? time : QTime(0, 0));
-        } else {
-            modified = QDateTime(QDate(clock.toInt(), month, day), QTime(0, 0));
-        }
-        nameStart = starts[at + 2] + clock.size() + 1;
-    }
-    if (nameStart <= 0 || nameStart >= line.size())
-        return false;
-    QString name = line.mid(nameStart);
-    const QChar type = fields[0][0];
-    if (type == QLatin1Char('l')) {
-        const int arrow = name.indexOf(QStringLiteral(" -> "));
-        if (arrow > 0)
-            name.truncate(arrow);
-    }
-    entry->name = name;
-    entry->isDirectory = type == QLatin1Char('d');
-    entry->isSymlink = type == QLatin1Char('l');
-    entry->isOther = !entry->isDirectory && !entry->isSymlink && type != QLatin1Char('-');
-    entry->size = size;
-    entry->modified = modified;
-    entry->permissions = modeFromString(fields[0].toString());
-    return true;
 }
 
 }

@@ -302,8 +302,9 @@ int runLocalServersTest(const QString &folder)
     iperf.port = 15201;
     iperf.seconds = 5; // the longest test
     iperf.listen = QStringLiteral("localhost");
-    QPointer<IperfTest> test = IperfTest::start(iperf);
-    QObject::connect(test, &IperfTest::line, [](const QString &line) { say(QStringLiteral("iperf: ") + line); });
+    QPointer<IperfTest> test = IperfTest::start(iperf, [](IperfTest *started) {
+        QObject::connect(started, &IperfTest::line, [](const QString &line) { say(QStringLiteral("iperf: ") + line); });
+    });
     QEventLoop loop;
     QTimer::singleShot(qMax(5, qEnvironmentVariableIntValue("OPSREMOTE_TEST_SECONDS")) * 1000, &loop, &QEventLoop::quit);
     loop.exec();

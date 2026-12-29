@@ -384,6 +384,48 @@ QString defaultRemminaFolder()
     return QDir::home().filePath(QStringLiteral(".local/share/remmina"));
 }
 
+namespace {
+
+// The [remmina] part of a file as Remmina writes it (GLib's key files): plain
+// text. Not QSettings: it also builds Qt's own coded objects out of a value,
+// and a made-up "@Variant(…)" had it ask for 137 GB (no. 163, 2026-12-28); it
+// also took a comma for a list and lost the value.
+QHash<QString, QString> remminaValues(const QString &text)
+{
+    QHash<QString, QString> values;
+    bool inside = false;
+    for (const QString &whole : text.split(QLatin1Char('\n'))) {
+        const QString line = whole.trimmed();
+        if (line.startsWith(QLatin1Char('['))) {
+            inside = line == QStringLiteral("[remmina]");
+            continue;
+        }
+        const auto equals = line.indexOf(QLatin1Char('='));
+        if (!inside || equals <= 0 || line.startsWith(QLatin1Char('#')))
+            continue;
+        const QString coded = line.mid(equals + 1).trimmed();
+        QString value;
+        for (qsizetype i = 0; i < coded.size(); ++i) {
+            if (coded[i] != QLatin1Char('\\') || i + 1 == coded.size()) {
+                value += coded[i];
+                continue;
+            }
+            switch (coded[++i].unicode()) {
+            case 's': value += QLatin1Char(' '); break;
+            case 'n': value += QLatin1Char('\n'); break;
+            case 't': value += QLatin1Char('\t'); break;
+            case 'r': value += QLatin1Char('\r'); break;
+            case '\\': value += QLatin1Char('\\'); break;
+            default: value += QLatin1Char('\\'); value += coded[i];
+            }
+        }
+        values.insert(line.left(equals).trimmed(), value);
+    }
+    return values;
+}
+
+}
+
 Result fromRemmina(const QString &folder)
 {
     Result result;
@@ -395,9 +437,13 @@ Result fromRemmina(const QString &folder)
         return result;
     }
     for (const auto &name : files) {
-        QSettings file(dir.filePath(name), QSettings::IniFormat);
-        file.beginGroup(QStringLiteral("remmina"));
-        const QString kind = file.value(QStringLiteral("protocol")).toString().toUpper();
+        QString unreadable;
+        const auto file = remminaValues(readText(dir.filePath(name), &unreadable));
+        if (!unreadable.isEmpty()) {
+            ++result.skipped;
+            continue;
+        }
+        const QString kind = file.value(QStringLiteral("protocol")).toUpper();
         static const QHash<QString, QString> protocols{{QStringLiteral("SSH"), QStringLiteral("SSH")},
                                                        {QStringLiteral("RDP"), QStringLiteral("RDP")},
                                                        {QStringLiteral("VNC"), QStringLiteral("VNC")}};
@@ -407,7 +453,7 @@ Result fromRemmina(const QString &folder)
             continue;
         }
         // server = host, host:port, or [v6]:port.
-        QString server = file.value(QStringLiteral("server")).toString().trimmed();
+        QString server = file.value(QStringLiteral("server")).trimmed();
         int port = 0;
         static const QRegularExpression bracketed(QStringLiteral("^\\[([^\\]]+)\\](?::(\\d+))?$"));
         if (const auto match = bracketed.match(server); match.hasMatch()) {
@@ -418,17 +464,16 @@ Result fromRemmina(const QString &folder)
             server = server.section(QLatin1Char(':'), 0, 0);
         }
         QString username = file.value(protocol == QStringLiteral("SSH") ? QStringLiteral("ssh_username")
-                                                                         : QStringLiteral("username"))
-                               .toString();
+                                                                         : QStringLiteral("username"));
         if (username.isEmpty())
-            username = file.value(QStringLiteral("username")).toString();
-        const QString domain = file.value(QStringLiteral("domain")).toString();
+            username = file.value(QStringLiteral("username"));
+        const QString domain = file.value(QStringLiteral("domain"));
         if (protocol == QStringLiteral("RDP") && !domain.isEmpty() && !username.isEmpty())
             username = domain + QLatin1Char('\\') + username;
-        const QStringList folders = file.value(QStringLiteral("group")).toString()
+        const QStringList folders = file.value(QStringLiteral("group"))
                                         .split(QLatin1Char('/'), Qt::SkipEmptyParts);
         add(result, folders,
-            newSession(file.value(QStringLiteral("name")).toString(), protocol, server, port, username));
+            newSession(file.value(QStringLiteral("name")), protocol, server, port, username));
     }
     return result;
 }

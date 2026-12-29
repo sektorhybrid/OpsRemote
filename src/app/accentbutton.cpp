@@ -4,6 +4,7 @@
 #include "accentbutton.h"
 
 #include "picturecolours.h"
+#include "readable.h"
 
 #include <QImage>
 #include <QPainter>
@@ -11,18 +12,18 @@
 
 QColor accentColour(const QPalette &palette)
 {
-    const QColor accent = palette.color(QPalette::Highlight);
-    return accent.hslSaturation() < 60 ? palette.color(QPalette::Link) : accent;
+    const QColor selected = palette.color(QPalette::Highlight);
+    if (selected.hslSaturation() >= 60)
+        return selected;
+    // Its links have the accent, unless nobody chose their colour: then it is
+    // Qt's pure blue (macOS), and the system's own accent is right (no. 142).
+    const QColor link = palette.color(QPalette::Link), accent = palette.color(QPalette::Accent);
+    return link == QColor(Qt::blue) && accent.hslSaturation() >= 60 ? accent : link;
 }
 
 QColor rolloverColour(const QPalette &palette)
 {
     return mixed(palette.color(QPalette::AlternateBase), palette.color(QPalette::Text), 0.2);
-}
-
-QColor readableOn(const QColor &fill)
-{
-    return lightOf(fill) > 0.36 ? Qt::black : Qt::white;
 }
 
 namespace {
@@ -69,8 +70,8 @@ QImage tinted(const QStyleOptionButton &button, const QWidget *widget, const QCo
     return image;
 }
 
-// Whether the look writes light text on its buttons.
-bool writesLight(const QStyleOptionButton &button, const QWidget *widget)
+// The colour the look writes on its buttons, as it is drawn.
+QColor writtenColour(const QStyleOptionButton &button, const QWidget *widget)
 {
     constexpr int Ground = 128;
     QImage image(widget->size(), QImage::Format_RGB32);
@@ -81,10 +82,19 @@ bool writesLight(const QStyleOptionButton &button, const QWidget *widget)
     widget->style()->drawControl(QStyle::CE_PushButtonLabel, &plain, &painter, widget);
     painter.end();
     double lighter = 0; // more than the text's shadow is darker
-    for (int y = 0; y < image.height(); ++y)
-        for (int x = 0; x < image.width(); ++x)
-            lighter += qGray(image.pixel(x, y)) - Ground;
-    return lighter > 0;
+    QColor lightest(Qt::black), darkest(Qt::white);
+    for (int y = 0; y < image.height(); ++y) {
+        for (int x = 0; x < image.width(); ++x) {
+            const QColor pixel = image.pixelColor(x, y);
+            const int grey = qGray(pixel.rgb());
+            lighter += grey - Ground;
+            if (grey > qGray(lightest.rgb()))
+                lightest = pixel;
+            if (grey < qGray(darkest.rgb()))
+                darkest = pixel;
+        }
+    }
+    return lighter > 0 ? lightest : darkest;
 }
 
 }
@@ -110,10 +120,9 @@ void AccentButton::paintEvent(QPaintEvent *event)
         fill = fill.lighter(110);
     QPainter painter(this);
     painter.drawImage(0, 0, tinted(option, this, fill));
-    // The look's own text, with its shadow, unless it is made for a light
-    // button and this one is dark, or the other way round.
-    const QColor text = readableOn(fill);
-    if (writesLight(option, this) == (text == Qt::white)) {
+    // The look's own text, with its shadow, unless it cannot be read here.
+    const QColor own = writtenColour(option, this), text = Readable::onAccent(own, fill);
+    if (text == own) {
         style()->drawControl(QStyle::CE_PushButtonLabel, &option, &painter, this);
     } else {
         painter.setPen(text);

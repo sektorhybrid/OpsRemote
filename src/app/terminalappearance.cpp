@@ -7,6 +7,7 @@
 #include "formcard.h"
 #include "inheritance.h"
 #include "terminalappearance.h"
+#include "codedvalues.h"
 #include "preferences.h"
 #include "windowfit.h"
 
@@ -178,6 +179,12 @@ QString importColorScheme(const QString &sourcePath, QString *error)
         return {};
     }
 
+    QFile source(sourcePath);
+    if (!source.open(QIODevice::ReadOnly) || hasCodedValues(source.readAll())) {
+        *error = QStringLiteral("The file is not a valid color scheme.");
+        return {};
+    }
+    source.close();
     QSettings scheme(sourcePath, QSettings::IniFormat);
     if (scheme.status() != QSettings::NoError) {
         *error = QStringLiteral("The file is not a valid color scheme.");

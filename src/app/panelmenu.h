@@ -38,11 +38,21 @@ public:
     // The rows, tabs between the cells, the column titles first (not with
     // selectedOnly); or the text.
     static QString text(const QAbstractScrollArea *box, bool selectedOnly = false);
-    // Shows whole, or of a long text the start (1 MB, and the lines of
-    // Preferences → Tools → Limits): more would hold up the window. text(), Copy
+    // Shows whole, or of a long text the start (1 MB, 128 KB of a single line,
+    // and the lines of Preferences → Tools → Limits): more would hold up the window. text(), Copy
     // All and Save… still give all of it. Returns what is shown ("the first
     // 1 MB"), empty when it is everything.
     static QString showStart(QPlainTextEdit *edit, const QString &whole);
+    // For more than that. Of a text too large to be made only for being shown,
+    // text is its start, at least 1 MB, and all makes the rest when asked for.
+    struct Start
+    {
+        QString text;
+        std::function<QString()> all; // none: text is all of it
+        QString note;                 // below the start, %1: what is shown
+        int lines = 0;                // at most; 0: any number
+    };
+    static QString showStart(QPlainTextEdit *edit, const Start &start);
 
     QSize sizeHint() const override;
 

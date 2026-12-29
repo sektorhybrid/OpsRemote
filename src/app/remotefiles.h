@@ -57,6 +57,11 @@ quint32 modeFromString(const QString &text);
 // The name keeps everything after the time; a link's " -> target" is
 // removed.
 bool parseLsLine(const QString &line, SftpEntry *entry);
+// One line of an FTP server's list: "fact=value; name" (MLSD, MLST), and the
+// Windows (IIS) form of LIST. Its times: YYYYMMDDHHMMSS, UTC.
+bool parseMlsdLine(const QString &line, SftpEntry *entry);
+bool parseDosLine(const QString &line, SftpEntry *entry);
+QDateTime parseFtpTime(QString text);
 }
 
 // What a file protocol (SFTP, SCP, FTP) offers the transfer engine. Called

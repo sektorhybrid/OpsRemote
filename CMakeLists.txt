@@ -127,6 +127,7 @@ add_test(NAME tcp-socket COMMAND tcp-socket-test)
 add_executable(plain-texts-test EXCLUDE_FROM_ALL
     tests/plaintextstest.cpp
     src/app/longwords.cpp
+    src/app/picturecolours.cpp
     src/app/plaintexts.cpp
 )
 target_include_directories(plain-texts-test PRIVATE src/app)
@@ -142,6 +143,17 @@ target_include_directories(long-words-test PRIVATE src/app)
 target_link_libraries(long-words-test PRIVATE Qt6::Widgets)
 add_test(NAME long-words COMMAND long-words-test)
 set_tests_properties(long-words PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+# The main button's colour in every kind of look.
+add_executable(accent-colour-test EXCLUDE_FROM_ALL
+    tests/accentcolourtest.cpp
+    src/app/accentbutton.cpp
+    src/app/picturecolours.cpp
+    src/app/readable.cpp
+)
+target_include_directories(accent-colour-test PRIVATE src/app)
+target_link_libraries(accent-colour-test PRIVATE Qt6::Widgets)
+add_test(NAME accent-colour COMMAND accent-colour-test)
+set_tests_properties(accent-colour PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 # Tables as CSV: quotes, no formulas.
 add_executable(csv-test EXCLUDE_FROM_ALL
     tests/csvtest.cpp
@@ -162,13 +174,16 @@ add_test(NAME limits COMMAND limits-test)
 # and what the programs on a server print).
 add_executable(messages-test EXCLUDE_FROM_ALL
     tests/messagestest.cpp
+    src/app/httpreader.cpp
+    src/app/listinglines.cpp
     src/app/nettools/dnsmessage.cpp
     src/app/nettools/greetings.cpp
     src/app/nettools/snmpmessage.cpp
+    src/app/sessionimport.cpp
     src/platform/programreaders.cpp
 )
-target_include_directories(messages-test PRIVATE src/app/nettools src/platform)
-target_link_libraries(messages-test PRIVATE Qt6::Network PkgConfig::LIBCRYPTO PkgConfig::SODIUM)
+target_include_directories(messages-test PRIVATE src/app src/app/nettools src/platform)
+target_link_libraries(messages-test PRIVATE Qt6::Widgets Qt6::Network yaml-cpp::yaml-cpp PkgConfig::LIBCRYPTO PkgConfig::SODIUM PkgConfig::ZLIB)
 add_test(NAME messages COMMAND messages-test)
 # Web servers whose answer never ends: tests the Qt it runs with, not in ctest
 # (private/2-change/patches.md).
@@ -388,6 +403,7 @@ qt_add_executable(opsremote
     src/app/sftpsync.h
     src/app/iperf.cpp
     src/app/iperf.h
+    src/app/listinglines.cpp
     src/app/remotefiles.cpp
     src/app/remotefiles.h
     src/app/sshfiles.cpp
@@ -401,6 +417,7 @@ qt_add_executable(opsremote
     src/app/csv.cpp
     src/app/csv.h
     src/app/hostlookup.h
+    src/app/httpreader.cpp
     src/app/httprequest.cpp
     src/app/httprequestpage.cpp
     src/app/runcommand.cpp
@@ -447,6 +464,8 @@ qt_add_executable(opsremote
     src/app/formstyle.cpp
     src/app/formstyle.h
     src/app/layoutcheck.cpp
+    src/app/visualrules.cpp
+    src/app/readable.cpp
     src/app/layoutcheck.h
     src/app/testhooks.cpp
     src/app/testhooks.h

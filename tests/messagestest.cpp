@@ -13,15 +13,20 @@
 //                                     each reader: the fuzzer starts from them
 // The fuzzer (private/ci/fuzz.sh) compiles this file with OPSREMOTE_FUZZER.
 
+#include "codedvalues.h"
 #include "dnsmessage.h"
 #include "greetings.h"
+#include "httpreader.h"
 #include "programreaders.h"
+#include "remotefiles.h"
+#include "sessionimport.h"
 #include "snmpmessage.h"
 
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
 #include <QRandomGenerator>
+#include <QTemporaryDir>
 
 #include <algorithm>
 #include <cstdio>
@@ -142,8 +147,8 @@ QByteArray sshAnswer()
 
 // The same for the damaged messages here and for the fuzzer: which reader, and
 // which of its kinds.
-enum class Reader { Dns, Snmp, Tls, Ssh, StartTls, Programs };
-constexpr const char *readerNames[] = {"dns", "snmp", "tls", "ssh", "starttls", "programs"};
+enum class Reader { Dns, Snmp, Tls, Ssh, StartTls, Programs, Http, Lists, Imports };
+constexpr const char *readerNames[] = {"dns", "snmp", "tls", "ssh", "starttls", "programs", "http", "lists", "imports"};
 constexpr quint16 tlsVersions[] = {Greetings::Tls10, Greetings::Tls11, Greetings::Tls12, Greetings::Tls13};
 using Protocol = Greetings::StartTls::Protocol;
 constexpr Protocol protocols[] = {Protocol::Smtp, Protocol::Imap, Protocol::Pop3, Protocol::Ftp, Protocol::Ldap, Protocol::PostgreSql, Protocol::Rdp, Protocol::Xmpp};
@@ -155,6 +160,22 @@ const std::function<qsizetype(const QString &)> programReaders[] = {
     [](const QString &all) { return readProcArp(all).size(); }, [](const QString &all) { return readRoutes(all).size(); },
     [](const QString &all) { return readProcRoutes(all).size(); }, [](const QString &all) { return readInterfaces(all).size(); }};
 
+// Sessions of other programs: 0 OpenSSH, 1 MobaXterm, 2 mRemoteNG, 3 Remmina.
+SessionImport::Result importOf(unsigned kind, const QByteArray &data)
+{
+    static const QTemporaryDir folder;
+    static quint64 number = 0; // a new name each time: QSettings keeps what it read
+    const QString path = folder.filePath(QStringLiteral("%1.remmina").arg(++number));
+    QFile file(path);
+    if (!file.open(QFile::WriteOnly) || file.write(data) != data.size())
+        std::abort(); // nothing would be tested
+    file.close();
+    const auto result = kind % 4 == 0 ? SessionImport::fromOpenSshConfig(path) : kind % 4 == 1 ? SessionImport::fromMobaXterm(path)
+                      : kind % 4 == 2 ? SessionImport::fromMRemoteNg(path) : SessionImport::fromRemmina(folder.path());
+    file.remove();
+    return result;
+}
+
 // Whether something was read.
 bool readAs(Reader reader, unsigned kind, const QByteArray &data)
 {
@@ -162,9 +183,14 @@ bool readAs(Reader reader, unsigned kind, const QByteArray &data)
     switch (reader) {
     case Reader::Dns: return Dns::parse(data).valid;
     case Reader::Snmp: { // 0: 2c, 1: 3, 2: 3 with passwords, the agent known
-        Snmp::Client client(kind % 3 == 0 ? Snmp::Settings{} : settings3(kind % 3 == 2));
-        if (kind % 3 == 2)
-            client.parse(snmp3(0, {}, {}, 0xa8), &problem);
+        // Who the agent is, once: its keys take 3 ms to make, a minute for all.
+        static const Snmp::Client known = [] {
+            Snmp::Client client(settings3(true));
+            QString ignored;
+            client.parse(snmp3(0, {}, {}, 0xa8), &ignored);
+            return client;
+        }();
+        Snmp::Client client = kind % 3 == 2 ? known : Snmp::Client(kind % 3 == 0 ? Snmp::Settings{} : settings3(false));
         return client.parse(data, &problem).valid;
     }
     case Reader::Tls: return Greetings::readTlsReply(data, tlsVersions[kind % std::size(tlsVersions)]).complete;
@@ -181,6 +207,36 @@ bool readAs(Reader reader, unsigned kind, const QByteArray &data)
         for (qsizetype at = 0; at < data.size() && !talk.ready() && talk.problem().isEmpty(); at += 7)
             talk.feed(data.mid(at, 7));
         return talk.ready();
+    }
+    case Reader::Http: { // 0: GET, 1: HEAD, 2: in small pieces, 3: little is kept, 4: a packed body
+        if (kind % 5 == 4) {
+            bool whole = false;
+            for (const char *packing : {"gzip", "deflate"})
+                HttpReader::decompress(data, packing, &whole);
+            return whole;
+        }
+        HttpResponse response;
+        HttpReader http(&response, kind % 5 == 1 ? QStringLiteral("HEAD") : QStringLiteral("GET"), kind % 5 == 3 ? 5 : 1024 * 1024);
+        const qsizetype piece = kind % 5 == 2 ? 3 : qMax<qsizetype>(1, data.size());
+        bool over = false;
+        for (qsizetype at = 0; at < data.size() && !over; at += piece)
+            over = http.take(data.mid(at, piece));
+        if (!over)
+            http.close();
+        // What is promised to the page: never more than was asked for or came.
+        if (http.body().size() > (kind % 5 == 3 ? 5 : 1024 * 1024) || http.body().size() > data.size())
+            std::abort();
+        return http.error().isEmpty();
+    }
+    case Reader::Imports: return !importOf(kind, data).sessions.isEmpty();
+    case Reader::Lists: {
+        static constexpr bool (*lines[])(const QString &, SftpEntry *) = {RemotePaths::parseLsLine, RemotePaths::parseMlsdLine, RemotePaths::parseDosLine};
+        SftpEntry entry;
+        const bool read = lines[kind % std::size(lines)](QString::fromUtf8(data), &entry);
+        // A name it gives is one it was given.
+        if (read && (entry.name.isEmpty() || !QString::fromUtf8(data).contains(entry.name)))
+            std::abort();
+        return read;
     }
     case Reader::Programs: return programReaders[kind % std::size(programReaders)](QString::fromUtf8(data)) > 0;
     }
@@ -310,6 +366,68 @@ int main(int count, char **values)
         attack(qPrintable(QStringLiteral("STARTTLS: damaged, ") + QLatin1String(name)), sound, rounds / 4, Reader::StartTls, kind);
     }
 
+    const auto http = [](const QByteArray &answer, const char *method = "GET", qsizetype piece = 0) {
+        HttpResponse response;
+        HttpReader reader(&response, QString::fromLatin1(method), 1000);
+        bool over = false;
+        for (qsizetype at = 0; at < answer.size() && !over; at += qMax<qsizetype>(1, piece ? piece : answer.size()))
+            over = reader.take(piece ? answer.mid(at, piece) : answer);
+        if (!over)
+            reader.close();
+        return QStringLiteral("%1|%2|%3").arg(response.status).arg(QString::fromLatin1(reader.body()), reader.error());
+    };
+    const QByteArray head = "HTTP/1.1 200 OK\r\nX: y\r\n", chunkedHead = head + "Transfer-Encoding: chunked\r\n\r\n";
+    const QByteArray chunks = "HTTP/1.1 100 Continue\r\n\r\n" + chunkedHead + "5;a=b\r\nhello\r\n6\r\n world\r\n0\r\n\r\n";
+    const std::tuple<const char *, QString, QString> answers[] = {
+        {"with its length", http(head + "Content-Length: 5\r\n\r\nhello, and more"), QStringLiteral("200|hello, and more|")},
+        {"to the end of the connection", http(head + "\r\nhello"), QStringLiteral("200|hello|")},
+        {"in chunks", http(chunks), QStringLiteral("200|hello world|")},
+        {"in chunks, letter by letter", http(chunks, "GET", 1), QStringLiteral("200|hello world|")},
+        {"HEAD has no body", http(head + "Content-Length: 5\r\n\r\n", "HEAD"), QStringLiteral("200||")},
+        {"cut short", http(head + "Content-Length: 9\r\n\r\nhello"), QStringLiteral("200|hello|The connection ended before the whole body came.")},
+        {"a chunk size below zero", http(chunkedHead + "-5\r\nhello"), QStringLiteral("200||The chunked body is malformed.")},
+        {"nothing", http({}), QStringLiteral("0||The server closed the connection without answering.")},
+        {"not HTTP", http("SSH-2.0-x\r\n\r\n"), QStringLiteral("0||The server's answer is not HTTP: SSH-2.0-x")}};
+    for (const auto &[name, got, expected] : answers)
+        check(qPrintable(QStringLiteral("HTTP: ") + QLatin1String(name)), got == expected, got);
+    for (unsigned kind = 0; kind < 4; ++kind)
+        attack(qPrintable(QStringLiteral("HTTP: damaged answers, %1").arg(kind)), chunks, rounds, Reader::Http, kind);
+    attack("HTTP: damaged packed bodies", hex("1f8b0800000000000003cb48cdc9c95728cf2fca49010085114a0d0b000000"), rounds, Reader::Http, 4);
+
+    // Lists of files (FTP, SFTP by commands).
+    const std::tuple<const char *, QByteArray, unsigned> lists[] = { // the last: which of lines[]
+        {"ls -l", "-rw-r--r-- 1 user group 1234 Jan 15 2024 a name", 0}, {"ls -l, seconds", "lrwxrwxrwx 1 user group 7 1700000000 link -> target", 0},
+        {"MLSD", "type=file;size=1234;modify=20240115154500.123;UNIX.mode=0644; a name", 1}, {"IIS", "01-15-24  03:45PM  <DIR>  a name", 2}};
+    for (const auto &[name, sound, kind] : lists) {
+        check(qPrintable(QStringLiteral("%1: read").arg(QLatin1String(name))), readAs(Reader::Lists, kind, sound));
+        attack(qPrintable(QStringLiteral("%1: damaged").arg(QLatin1String(name))), sound, rounds, Reader::Lists, kind);
+        clock.start();
+        readAs(Reader::Lists, kind, sound + sound.repeated(2000));
+        readAs(Reader::Lists, kind, sound.left(sound.size() / 2) + QByteArray(200000, ' '));
+        check(qPrintable(QStringLiteral("%1: a very long line").arg(QLatin1String(name))), clock.elapsed() < 1000, QStringLiteral("%1 ms").arg(clock.elapsed()));
+    }
+
+    const std::pair<const char *, QByteArray> imports[] = { // as in importOf()
+        {"OpenSSH", "Host lab other\n  HostName 10.0.0.1\n  Port 2222\n  User root\n  ProxyJump other\n  IdentityFile ~/.ssh/id\nMatch all\nHost *\n  ForwardAgent yes\n"},
+        {"MobaXterm", "[Bookmarks]\nSubRep=Lab\\Inner\nImgNum=42\nweb=#109#0%10.0.0.1%22%root%\nport=#131#8%COM3 (USB)%9%\n"},
+        {"mRemoteNG", "<?xml version=\"1.0\"?><Connections FullFileEncryption=\"false\"><Node Name=\"Lab\" Type=\"Container\"><Node Name=\"a\" Type=\"Connection\" Protocol=\"RDP\" Hostname=\"10.0.0.1\" Port=\"3389\" Username=\"u\" Domain=\"d\"/></Node></Connections>"},
+        {"Remmina", "[remmina]\nname=a\nprotocol=RDP\nserver=[::1]:3390\nusername=u\ndomain=d\ngroup=Lab/Inner\n"}};
+    // Qt's own coded values in such a file: a list that claims four thousand million entries.
+    attack("Remmina: coded values", "[remmina]\nprotocol=SSH\nname=@ByteArray(a\\0b)\nusername=@Rect(1 2 3 4)\nserver=@Variant(\\0\\0\\0\\t\\xff\\xff\\xff\\xf0\\0\\0\\0\\n)\n", rounds / 10, Reader::Imports, 7);
+    const auto plain = importOf(3, "[other]\nname=no\n[remmina]\n#name=no\nname=a, b\\sc\nprotocol=SSH\nserver=10.0.0.1:2222\nssh_username=root\n").sessions;
+    check("Remmina: a comma and a coded space in a name", plain.size() == 1 && plain[0].session.name == QStringLiteral("a, b c") && plain[0].session.port == 2222 && plain[0].session.username == QStringLiteral("root"),
+          plain.isEmpty() ? QStringLiteral("nothing read") : plain[0].session.name);
+    const auto coded = importOf(3, "[remmina]\nprotocol=SSH\nserver=@Variant(x)\n").sessions;
+    check("Remmina: a coded value stays text", coded.size() == 1 && coded[0].session.host == QStringLiteral("@Variant(x)"));
+    for (const char *value : {"@Variant(x)", "\"@Variant(x)", "1,@Rect(1 2 3 4),3", "\\x40Variant(x)", "\\x10040Variant(x)", "\\100Variant(x)"})
+        check(qPrintable(QStringLiteral("Colour scheme: refused, ") + QLatin1String(value)), hasCodedValues(QByteArray("[Color0]\nColor=") + value));
+    check("Colour scheme: an ordinary one is taken", !hasCodedValues("[General]\nDescription=My scheme \\xe9\nOpacity=1\n[Color0]\nColor=0,64,100\n"));
+    for (unsigned kind = 0; kind < std::size(imports); ++kind) {
+        const auto &[name, sound] = imports[kind];
+        check(qPrintable(QStringLiteral("%1: sessions are read").arg(QLatin1String(name))), importOf(kind, sound).sessions.size() == (kind < 2 ? 2 : 1));
+        attack(qPrintable(QStringLiteral("%1: damaged session files").arg(QLatin1String(name))), sound, rounds / 10, Reader::Imports, kind);
+    }
+
     // The programs of a server in reach over SSH.
     const std::tuple<const char *, QByteArray, unsigned> programs[] = { // the last: which of programReaders[]
         {"ping", "64 bytes from lab (10.0.0.1): icmp_seq=1 ttl=64 time=0.5 ms", 0},
@@ -348,7 +466,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     static const int reader = [] {
         const auto *found = std::find(std::begin(readerNames), std::end(readerNames), qgetenv("OPSREMOTE_FUZZ_READER"));
         if (found == std::end(readerNames)) {
-            std::fputs("OPSREMOTE_FUZZ_READER: dns, snmp, tls, ssh, starttls or programs\n", stderr);
+            std::fputs("OPSREMOTE_FUZZ_READER: dns, snmp, tls, ssh, starttls, programs, http, lists or imports\n", stderr);
             std::exit(2);
         }
         return int(found - std::begin(readerNames));

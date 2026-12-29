@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include "readable.h"
 #include "seethrough.h"
 
 #include <QImage>
@@ -11,6 +12,7 @@
 #include <QMenuBar>
 #include <QPainter>
 #include <QStyleOption>
+#include <QToolBar>
 
 #include <optional>
 #include <tuple>
@@ -79,6 +81,15 @@ public:
                 return;
             }
         }
+        // Dark icons on a dark tool bar, or on a dark button.
+        const auto *button = element == QStyle::CE_ToolButtonLabel && widget ? qstyleoption_cast<const QStyleOptionToolButton *>(option) : nullptr;
+        const auto *bar = button ? qobject_cast<const QToolBar *>(widget->parentWidget()) : nullptr;
+        if (button && !button->icon.isNull() && (bar || !(button->state & QStyle::State_AutoRaise))) {
+            QStyleOptionToolButton readable(*button);
+            readable.icon = Readable::icon(button->icon, button->iconSize, widget->devicePixelRatioF(), behindIcon(option, bar));
+            Base::drawControl(element, &readable, painter, widget);
+            return;
+        }
         draw(partOf(element), painter, [&] { Base::drawControl(element, option, painter, widget); });
     }
     void drawComplexControl(QStyle::ComplexControl control, const QStyleOptionComplex *option, QPainter *painter, const QWidget *widget = nullptr) const override
@@ -113,6 +124,36 @@ private:
         const QColor middle = image.pixelColor(Side / 2, Side / 2);
         m_middles.insert(key, middle);
         return middle;
+    }
+
+    // The colour of a tool bar, or without one of a button.
+    QColor behindIcon(const QStyleOption *option, const QToolBar *bar) const
+    {
+        const QColor plain = option->palette.color(QPalette::Window);
+        if (bar && backgroundGoesOn())
+            return plain;
+        const auto key = std::pair(plain.rgba(), bar != nullptr);
+        if (const auto known = m_behindIcons.constFind(key); known != m_behindIcons.cend())
+            return *known;
+        const QRect all(0, 0, 120, 32);
+        QImage image(all.size(), QImage::Format_RGB32);
+        image.fill(plain);
+        QPainter painter(&image);
+        const auto drawn = [&](auto empty, QStyle::State state) {
+            empty.palette = option->palette;
+            empty.rect = all;
+            empty.state = QStyle::State_Enabled | QStyle::State_Active | state;
+            return empty;
+        };
+        if (bar) {
+            const auto empty = drawn(QStyleOptionToolBar(), QStyle::State_Horizontal);
+            Base::drawControl(QStyle::CE_ToolBar, &empty, &painter, bar);
+        } else {
+            const auto empty = drawn(QStyleOptionToolButton(), QStyle::State_Raised);
+            Base::drawPrimitive(QStyle::PE_PanelButtonTool, &empty, &painter, nullptr);
+        }
+        painter.end();
+        return *m_behindIcons.insert(key, image.pixelColor(all.center()));
     }
 
     static bool backgroundGoesOn() { return SeeThrough::solid(SeeThrough::Part::Background) < 1; }
@@ -159,5 +200,6 @@ private:
     }
 
     mutable QMap<std::tuple<QRgb, bool, bool>, QColor> m_middles;
+    mutable QMap<std::pair<QRgb, bool>, QColor> m_behindIcons;
     static inline bool m_inside = false; // for all: a style may draw through another
 };

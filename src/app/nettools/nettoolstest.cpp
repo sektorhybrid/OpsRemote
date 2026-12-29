@@ -4,6 +4,7 @@
 #include "nettoolstest.h"
 
 #include "networktools.h"
+#include "../httprequest.h"
 #include "panelmenu.h"
 #include "statuspanel.h"
 #include "tablebox.h"
@@ -16,6 +17,7 @@
 #include <QClipboard>
 #include <QComboBox>
 #include <QElapsedTimer>
+#include <QEventLoop>
 #include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
@@ -324,6 +326,14 @@ void report(const std::shared_ptr<Run> &run, const QJsonObject &one, const char 
         const auto *table = box->findChild<QAbstractItemView *>();
         if (!box->isVisible())
             continue;
+        // Asked in the moment the last line came: the bar at the side takes its
+        // room only now. What counts is what stays (no. 138).
+        if (const auto early = TableTest::faults(box); !early.isEmpty()) {
+            say("while filling: ", early.join(QStringLiteral(", ")));
+            QEventLoop settle;
+            QTimer::singleShot(300, &settle, &QEventLoop::quit);
+            settle.exec();
+        }
         for (const auto &fault : TableTest::faults(box))
             say(qPrintable(fault + QStringLiteral(": ")), table->objectName());
         if (table->verticalScrollBar()->isVisible())
@@ -436,6 +446,17 @@ void fillAndPress(const std::shared_ptr<Run> &run, const QJsonObject &one)
     for (const auto &button : buttons)
         if (!press(tools, tool, button.toString()))
             say("NOT PRESSED: ", button.toString());
+    // The main button once more at the very moment the request ends, when it
+    // may still read "Stop": it must not send it again (no. 155).
+    if (one["press_at_end"].toBool()) {
+        auto *page = tools->page(tool);
+        auto *start = page->findChild<QPushButton *>(QStringLiteral("start"));
+        QObject::connect(page->findChild<HttpRequester *>(), &HttpRequester::finished, page, [page, start] {
+            const QString read = start->text();
+            start->click();
+            say("pressed at the end: ", read + (page->running() ? QStringLiteral(", sent again") : QStringLiteral(", nothing sent")));
+        }, Qt::SingleShotConnection);
+    }
     if (one.contains(QStringLiteral("put")))
         QGuiApplication::clipboard()->setText(one["put"].toString());
     watch(run, one);
@@ -493,6 +514,8 @@ void run(NetworkToolsWindow *tools, const QString &file, const std::function<voi
         done();
         return;
     }
+    // The system's own window for saving (macOS, Windows) cannot be answered.
+    QApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
     auto state = std::make_shared<Run>();
     state->tools = tools;
     QJsonParseError error;

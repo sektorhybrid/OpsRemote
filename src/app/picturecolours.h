@@ -4,6 +4,7 @@
 #pragma once
 
 #include <QColor>
+#include <QList>
 
 class QImage;
 
@@ -20,6 +21,11 @@ QColor mainColour(const QImage &image);
 
 // The colour in this part of a picture that differs most from what is behind.
 QColor clearestColour(const QImage &image, const QColor &behind);
+
+// The same shade, lighter or darker only as far as it needs to be read on
+// every one of the grounds (contrast of at least least). One that is
+// see-through is taken as it looks on the first ground.
+QColor readableShade(const QColor &colour, const QList<QColor> &grounds, double least);
 
 // front laid over back, part of it (0 to 1) covering.
 QColor mixed(const QColor &back, const QColor &front, double part);

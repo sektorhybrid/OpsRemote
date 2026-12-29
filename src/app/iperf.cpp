@@ -67,11 +67,12 @@ QString amount(qint64 bytes)
 
 }
 
-IperfTest *IperfTest::start(const Settings &settings)
+IperfTest *IperfTest::start(const Settings &settings, const std::function<void(IperfTest *)> &listen)
 {
     // A kept thread (see workerthreads.h).
     QThread *thread = WorkerThreads::acquire(QStringLiteral("iperf"));
     auto *test = new IperfTest(settings);
+    listen(test);
     test->moveToThread(thread);
     QMetaObject::invokeMethod(test, &IperfTest::begin, Qt::QueuedConnection);
     // The test deletes itself when it is over; its thread is then kept.

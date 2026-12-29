@@ -191,7 +191,7 @@ void openTcp(ToolPlace *place, const QString &host, quint16 port, int timeoutMs,
     };
     // The owner keeps the function alive.
     QObject::connect(owner, &QObject::destroyed, [next] {});
-    QHostInfo::lookupHost(host, owner, [state, finish, next, host](const QHostInfo &info) {
+    lookUpAddresses(host, owner, [state, finish, next, host](const QHostInfo &info) {
         for (const bool v4 : {true, false})
             for (const auto &address : info.addresses())
                 if ((address.protocol() == QAbstractSocket::IPv4Protocol) == v4)

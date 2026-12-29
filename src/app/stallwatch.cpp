@@ -15,6 +15,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cerrno>
 #include <cstdint>
 #include <thread>
 
@@ -132,31 +133,43 @@ QString describe(std::uintptr_t address)
 }
 #else
 pthread_t guiThread;
-// Filled by the GUI thread in its signal handler. Static, so a handler that
-// runs after sample() gave up writes nowhere harmful.
+// Filled by the GUI thread in its signal handler, and only while asked for: a
+// handler that runs after sample() gave up must not write into the next one's
+// (found by ThreadSanitizer, no. 126).
 Stack pending;
-std::atomic_bool sampled{false};
+enum SampleState { NotAsked, Asked, Writing, Written };
+std::atomic_int sampleState{NotAsked};
 
 void handleSample(int)
 {
-    // backtrace() is not formally async-signal-safe, but it is after its
-    // first call (made at start-up below), which loads libgcc.
-    void *frames[MaximumFrames];
-    const int count = backtrace(frames, MaximumFrames);
-    // Frame 0 and 1 are this handler and the signal trampoline.
-    pending.count = 0;
-    for (int index = 2; index < count; ++index)
-        pending.frames[pending.count++] = std::uintptr_t(frames[index]);
-    sampled = true;
+    // The interrupted code may be about to read it.
+    const int savedErrno = errno;
+    int expected = Asked;
+    if (sampleState.compare_exchange_strong(expected, Writing)) {
+        // backtrace() is not formally async-signal-safe, but it is after its
+        // first call (made at start-up below), which loads libgcc.
+        void *frames[MaximumFrames];
+        const int count = backtrace(frames, MaximumFrames);
+        // Frame 0 and 1 are this handler and the signal trampoline.
+        pending.count = 0;
+        for (int index = 2; index < count; ++index)
+            pending.frames[pending.count++] = std::uintptr_t(frames[index]);
+        sampleState = Written;
+    }
+    errno = savedErrno;
 }
 
 Stack sample()
 {
-    sampled = false;
+    if (sampleState == Writing)
+        return {}; // still at the one given up
+    sampleState = Asked;
     pthread_kill(guiThread, SIGURG);
-    for (int waited = 0; !sampled && waited < 200; ++waited)
+    for (int waited = 0; sampleState != Written && waited < 200; ++waited)
         QThread::msleep(1);
-    return sampled ? pending : Stack{};
+    int expected = Asked;
+    sampleState.compare_exchange_strong(expected, NotAsked);
+    return sampleState == Written ? pending : Stack{};
 }
 
 QString describe(std::uintptr_t address)
@@ -205,6 +218,7 @@ void watch()
     QHash<QString, int> stacks; // described stack -> times seen in this stall
     qint64 stallStart = 0;
     CpuTimes before, last = cpuTimes();
+    qint64 lastSeen = lastTick;
     qint64 lateMost = 0; // the longest this thread overslept during the stall
     QStringList others;  // the other threads, sampled once as the stall is noticed
     while (!QThread::currentThread()->isInterruptionRequested()) {
@@ -233,7 +247,13 @@ void watch()
             continue;
         }
         if (!stallStart) {
-            last = cpuTimes();
+            // Only when the GUI thread has ticked since: taken all the time, the
+            // figures left out a stall's first stallMs, and a busy thread looked
+            // like one that waits.
+            if (const qint64 tick = lastTick; tick != lastSeen) {
+                last = cpuTimes();
+                lastSeen = tick;
+            }
             continue;
         }
         const CpuTimes after = cpuTimes();

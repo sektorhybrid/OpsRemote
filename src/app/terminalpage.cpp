@@ -1334,16 +1334,20 @@ QByteArray TerminalPage::highlight(const QByteArray &data)
                 }
             }
         }
+        // Written in whole stretches: an emoji is two QChars, and each half on
+        // its own is lost in UTF-8 (0.7.1 and before, no. 133).
         int current = -1;
-        for (qsizetype c = 0; c < plain.size(); ++c) {
-            if (owner[c] != current) {
-                if (current >= 0)
-                    result += "\x1b[39;22m";
-                if (owner[c] >= 0)
-                    result += m_highlights[owner[c]].start;
-                current = owner[c];
-            }
-            result += QString(plain[c]).toUtf8();
+        for (qsizetype start = 0; start < plain.size();) {
+            qsizetype end = start + 1;
+            while (end < plain.size() && owner[end] == owner[start])
+                ++end;
+            if (current >= 0)
+                result += "\x1b[39;22m";
+            current = owner[start];
+            if (current >= 0)
+                result += m_highlights[current].start;
+            result += QStringView(plain).sliced(start, end - start).toUtf8();
+            start = end;
         }
         if (current >= 0)
             result += "\x1b[39;22m";

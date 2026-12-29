@@ -1,3 +1,4 @@
+// Modified for OpsRemote by Thanos Athanasopoulos, 2026 (see OPSREMOTE-CHANGES.md).
 /* $XFree86: xc/programs/xterm/wcwidth.h,v 1.2 2001/06/18 19:09:27 dickey Exp $ */
 
 /* Markus Kuhn -- 2001-01-12 -- public domain */
@@ -13,8 +14,8 @@
 // Standard
 #include <string>
 
-int konsole_wcwidth(wchar_t ucs);
+int konsole_wcwidth(char32_t ucs);
 
-int string_width( const std::wstring & wstr );
+int string_width( const std::u32string & wstr );
 
 #endif

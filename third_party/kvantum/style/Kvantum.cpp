@@ -17057,6 +17057,7 @@ label_spec Style::getLabelSpec(const QString &widgetName) const
     lspec.left = lspec.right;
     lspec.right = l;
   }
+  labelSpecRead(widgetName, lspec); // OpsRemote addition: readable text colours
   return lspec;
 }
 

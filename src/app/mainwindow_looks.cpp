@@ -8,6 +8,7 @@
 #include "layoutcheck.h"
 #include "mainwindow_p.h"
 #include "plaintexts.h"
+#include "readable.h"
 
 using namespace mainwindow_p;
 
@@ -122,7 +123,7 @@ void MainWindow::applyColorTheme(const QString &requestedKey)
                                                           ? Qt::ColorScheme::Dark
                                                           : Qt::ColorScheme::Light);
 #endif
-    QApplication::setPalette(palette);
+    Readable::apply(palette);
     PlainTexts::colourTips();
     SeeThrough::refresh();
 }

@@ -1,3 +1,4 @@
+// Modified for OpsRemote by Thanos Athanasopoulos, 2026 (see OPSREMOTE-CHANGES.md).
 /*
     This file is part of Konsole, an X terminal.
 
@@ -102,7 +103,7 @@ protected:
   // reimplemented from Emulation
   void setMode(int mode) override;
   void resetMode(int mode) override;
-  void receiveChar(wchar_t cc) override;
+  void receiveChar(char32_t cc) override;
 
 private slots:
   //causes changeTitle() to be emitted for each (int,QString) pair in pendingTitleUpdates
@@ -110,7 +111,7 @@ private slots:
   void updateTitle();
 
 private:
-  wchar_t applyCharset(wchar_t c);
+  char32_t applyCharset(char32_t c);
   void setCharset(int n, int cs);
   void useCharset(int n);
   void setAndUseCharset(int n, int cs);
@@ -139,8 +140,8 @@ private:
   void clearHyperlinkPens();
   // Large enough for OSC-8 URIs and long window titles
   #define MAX_TOKEN_LENGTH 4096
-  void addToCurrentToken(wchar_t cc);
-  wchar_t tokenBuffer[MAX_TOKEN_LENGTH]; //FIXME: overflow?
+  void addToCurrentToken(char32_t cc);
+  char32_t tokenBuffer[MAX_TOKEN_LENGTH]; //FIXME: overflow?
   int tokenBufferPos;
 #define MAXARGS 15
   void addDigit(int dig);
@@ -157,7 +158,7 @@ private:
 
   void reportDecodingError();
 
-  void processToken(int code, wchar_t p, int q);
+  void processToken(int code, int p, int q);
   void processWindowAttributeChange();
   void requestWindowAttribute(int);
 

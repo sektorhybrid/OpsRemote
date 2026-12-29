@@ -24,7 +24,6 @@
 #include <QSslSocket>
 #include <QTcpServer>
 #include <QThread>
-#include <QTimeZone>
 #include <QTimer>
 
 #include <cctype>
@@ -156,72 +155,6 @@ protected:
 private:
     QList<qintptr> m_pending;
 };
-
-QDateTime parseFtpTime(QString text)
-{
-    // YYYYMMDDHHMMSS[.sss], UTC
-    text = text.trimmed().section(QLatin1Char('.'), 0, 0);
-    auto time = QDateTime::fromString(text, QStringLiteral("yyyyMMddHHmmss"));
-    if (!time.isValid())
-        return {};
-    time.setTimeZone(QTimeZone::UTC);
-    return time;
-}
-
-// One MLSD/MLST line: "fact=value;fact=value; name".
-bool parseMlsdLine(const QString &line, SftpEntry *entry)
-{
-    const int space = line.indexOf(QLatin1Char(' '));
-    if (space < 0)
-        return false;
-    entry->name = line.mid(space + 1);
-    QString type;
-    for (const auto &fact : line.left(space).split(QLatin1Char(';'), Qt::SkipEmptyParts)) {
-        const QString name = fact.section(QLatin1Char('='), 0, 0).toLower();
-        const QString value = fact.section(QLatin1Char('='), 1);
-        if (name == QStringLiteral("type"))
-            type = value.toLower();
-        else if (name == QStringLiteral("size") || name == QStringLiteral("sizd"))
-            entry->size = value.toULongLong();
-        else if (name == QStringLiteral("modify"))
-            entry->modified = parseFtpTime(value);
-        else if (name == QStringLiteral("unix.mode"))
-            entry->permissions = value.toUInt(nullptr, 8);
-    }
-    if (type == QStringLiteral("cdir") || type == QStringLiteral("pdir"))
-        return false;
-    entry->isDirectory = type == QStringLiteral("dir");
-    entry->isSymlink = type.startsWith(QStringLiteral("os.unix=slink"))
-        || type.startsWith(QStringLiteral("os.unix=symlink"));
-    entry->isOther = !entry->isDirectory && !entry->isSymlink && type != QStringLiteral("file");
-    return !entry->name.isEmpty();
-}
-
-// Windows (IIS) style: "01-15-24  03:45PM  <DIR>  name" or "... 1234 name".
-bool parseDosLine(const QString &line, SftpEntry *entry)
-{
-    static const QRegularExpression pattern(QStringLiteral(
-        "^(\\d{2})-(\\d{2})-(\\d{2,4})\\s+(\\d{1,2}):(\\d{2})(AM|PM)?\\s+(<DIR>|\\d+)\\s+(.+)$"),
-        QRegularExpression::CaseInsensitiveOption);
-    const auto match = pattern.match(line);
-    if (!match.hasMatch())
-        return false;
-    int year = match.captured(3).toInt();
-    if (year < 100)
-        year += year < 70 ? 2000 : 1900;
-    int hour = match.captured(4).toInt();
-    const QString half = match.captured(6).toUpper();
-    if (half == QStringLiteral("PM") && hour < 12)
-        hour += 12;
-    if (half == QStringLiteral("AM") && hour == 12)
-        hour = 0;
-    entry->modified = QDateTime(QDate(year, match.captured(1).toInt(), match.captured(2).toInt()),
-                                QTime(hour, match.captured(5).toInt()));
-    entry->isDirectory = match.captured(7).compare(QStringLiteral("<DIR>"), Qt::CaseInsensitive) == 0;
-    entry->size = entry->isDirectory ? 0 : match.captured(7).toULongLong();
-    entry->name = match.captured(8);
-    return true;
-}
 
 // The text of a reply without its codes, for messages.
 QString replyMessage(const QString &reply)
@@ -920,8 +853,8 @@ public:
             if (line.isEmpty())
                 continue;
             SftpEntry entry;
-            const bool parsed = mlsd ? parseMlsdLine(line, &entry)
-                                     : RemotePaths::parseLsLine(line, &entry) || parseDosLine(line, &entry);
+            const bool parsed = mlsd ? RemotePaths::parseMlsdLine(line, &entry)
+                                     : RemotePaths::parseLsLine(line, &entry) || RemotePaths::parseDosLine(line, &entry);
             if (!parsed || entry.name == QStringLiteral(".") || entry.name == QStringLiteral("..")
                 || entry.name.contains(QLatin1Char('/')))
                 continue;
@@ -948,7 +881,7 @@ public:
             }
             for (const auto &line : reply.split(QLatin1Char('\n'))) {
                 SftpEntry entry;
-                if (line.startsWith(QLatin1Char(' ')) && parseMlsdLine(line.mid(1), &entry)) {
+                if (line.startsWith(QLatin1Char(' ')) && RemotePaths::parseMlsdLine(line.mid(1), &entry)) {
                     info.isDirectory = entry.isDirectory;
                     info.isSymlink = entry.isSymlink;
                     info.isRegular = !entry.isDirectory && !entry.isSymlink && !entry.isOther;
@@ -970,7 +903,7 @@ public:
             info.isRegular = true;
             info.size = replyMessage(reply).toULongLong();
             if (m_browse.command(QStringLiteral("MDTM ") + path, &reply) == 213)
-                info.modified = parseFtpTime(replyMessage(reply));
+                info.modified = RemotePaths::parseFtpTime(replyMessage(reply));
             return info;
         }
         const QString sizeReply = replyMessage(reply);

@@ -2201,6 +2201,7 @@ void installWindowTestHooks(MainWindow &window)
                 QTimer::singleShot(1500, qApp, [file] {
                     if (QFile::exists(file)) {
                         std::printf("preferences pictured\n");
+                        qApp->setProperty("opsremoteTestPictured", true);
                         std::fflush(stdout);
                     }
                 });
@@ -2435,31 +2436,45 @@ void installWindowTestHooks(MainWindow &window)
     // selected, opened in Edit Saved Session and saved with nothing changed
     // ("edited NAME" printed); sessions.yaml must then be as it was.
     if (const auto names = qEnvironmentVariable("OPSREMOTE_TEST_EDIT_SESSIONS"); !names.isEmpty()) {
-        const auto list = names.split(QLatin1Char(';'), Qt::SkipEmptyParts);
-        for (int index = 0; index < list.size(); ++index) {
-            QTimer::singleShot(500 + index * 1500, &window, [&window, name = list.at(index)] {
-                auto *tree = window.findChild<QTreeWidget *>(QStringLiteral("sessionTree"));
-                if (!tree)
-                    return;
-                for (QTreeWidgetItemIterator it(tree); *it; ++it) {
-                    if ((*it)->text(0).startsWith(name)) {
-                        tree->setCurrentItem(*it);
-                        break;
-                    }
+        // Each only after the one before is saved, however slow the program;
+        // the main window closes after the last.
+        auto *next = new QTimer(&window);
+        next->setInterval(300);
+        QObject::connect(next, &QTimer::timeout, &window, [&window, next, list = names.split(QLatin1Char(';'), Qt::SkipEmptyParts)]() mutable {
+            if (QApplication::activeModalWidget())
+                return;
+            if (list.isEmpty()) {
+                next->stop();
+                window.close();
+                return;
+            }
+            const auto name = list.takeFirst();
+            auto *tree = window.findChild<QTreeWidget *>(QStringLiteral("sessionTree"));
+            for (QTreeWidgetItemIterator it(tree); *it; ++it) {
+                if ((*it)->text(0).startsWith(name)) {
+                    tree->setCurrentItem(*it);
+                    break;
                 }
-                // The window waits in its own loop; Save is pressed from there.
-                QTimer::singleShot(600, &window, [name] {
-                    if (auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget())) {
-                        if (auto *buttons = dialog->findChild<QDialogButtonBox *>())
-                            if (auto *save = buttons->button(QDialogButtonBox::Save))
-                                save->click();
-                        std::printf("edited %s\n", qPrintable(name));
-                        std::fflush(stdout);
-                    }
-                });
-                QMetaObject::invokeMethod(&window, "editSelectedSession");
+            }
+            // The window waits in its own loop; Save is pressed from there.
+            auto *save = new QTimer(&window);
+            save->setInterval(300);
+            QObject::connect(save, &QTimer::timeout, &window, [save, name] {
+                auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+                auto *buttons = dialog ? dialog->findChild<QDialogButtonBox *>() : nullptr;
+                auto *button = buttons ? buttons->button(QDialogButtonBox::Save) : nullptr;
+                if (!button)
+                    return;
+                save->stop();
+                save->deleteLater();
+                button->click();
+                std::printf("edited %s\n", qPrintable(name));
+                std::fflush(stdout);
             });
-        }
+            save->start();
+            QMetaObject::invokeMethod(&window, "editSelectedSession");
+        });
+        next->start();
     }
     // OPSREMOTE_TEST_CONNECTION_INFO=picture ("-": none): once the current
     // tab's connection info is known (a local terminal is opened when
@@ -2808,5 +2823,17 @@ void installWindowTestHooks(MainWindow &window)
     // ms, like the user would.
     if (const int closeAfter = qEnvironmentVariableIntValue("OPSREMOTE_TEST_CLOSE_MS");
         closeAfter > 0)
-        QTimer::singleShot(closeAfter, &window, &QWidget::close);
+        // Not before the picture asked for is there (a slow start on Windows,
+        // 2026-12-28), nor later than the scenario's limit.
+        QTimer::singleShot(closeAfter, &window, [&window] {
+            auto *waiting = new QTimer(&window);
+            const auto file = qEnvironmentVariable("OPSREMOTE_TEST_SCREENSHOT");
+            QObject::connect(waiting, &QTimer::timeout, &window, [&window, waiting, file, tries = 0]() mutable {
+                if (!file.isEmpty() && qEnvironmentVariableIsSet("OPSREMOTE_TEST_PREFERENCES") && !qApp->property("opsremoteTestPictured").toBool() && ++tries < 100)
+                    return;
+                waiting->stop();
+                window.close();
+            });
+            waiting->start(200);
+        });
 }

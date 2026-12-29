@@ -1,3 +1,4 @@
+// Modified for OpsRemote by Thanos Athanasopoulos, 2026 (see OPSREMOTE-CHANGES.md).
 /* $XFree86: xc/programs/xterm/wcwidth.character,v 1.3 2001/07/29 22:08:16 tsi Exp $ */
 /*
  * This is an implementation of wcwidth() and wcswidth() as defined in
@@ -17,8 +18,12 @@
 
 #include "konsole_wcwidth.h"
 
-int konsole_wcwidth(wchar_t ucs)
+int konsole_wcwidth(char32_t ucs)
 {
+    // OpsRemote addition: half a flag. macOS 14 says 2, so a flag took 4 columns
+    // there; Screen::displayCharacter() joins two halves of 1 to one flag of 2.
+    if (ucs >= 0x1F1E6 && ucs <= 0x1F1FF)
+        return 1;
 #ifdef HAVE_UTF8PROC
     utf8proc_category_t cat = utf8proc_category( ucs );
     if (cat == UTF8PROC_CATEGORY_CO) {
@@ -33,7 +38,7 @@ int konsole_wcwidth(wchar_t ucs)
 }
 
 // single byte char: +1, multi byte char: +2
-int string_width( const std::wstring & wstr )
+int string_width( const std::u32string & wstr )
 {
     int w = 0;
     for ( size_t i = 0; i < wstr.length(); ++i ) {

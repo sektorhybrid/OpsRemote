@@ -407,7 +407,15 @@ private:
     }
     void take(QObject *run, const QString &server, const QString &query, const QString &text)
     {
-        m_text->appendPlainText(QStringLiteral("== %1 ==\n%2\n").arg(server, QString(text).remove(QLatin1Char('\r')).trimmed()));
+        QString shown = QStringLiteral("== %1 ==\n%2\n").arg(server, QString(text).remove(QLatin1Char('\r')).trimmed());
+        // Only the lines the box keeps: laying out the others first took longer
+        // than all the rest.
+        qsizetype from = shown.size();
+        for (int left = m_text->maximumBlockCount(); left > 0 && from > 0; --left)
+            from = shown.lastIndexOf(QLatin1Char('\n'), from - 1);
+        if (m_text->maximumBlockCount() > 0 && from > 0)
+            shown.remove(0, from + 1);
+        m_text->appendPlainText(shown);
         // A name below the registered one: try without its first part.
         static const QRegularExpression none(QStringLiteral("no match|not found|no entries found|no data found|status:\\s*free|nothing found"), QRegularExpression::CaseInsensitiveOption);
         const auto parts = query.split(QLatin1Char('.'));

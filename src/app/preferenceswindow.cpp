@@ -3,6 +3,7 @@
 
 #include "growthlimits.h"
 #include "preferenceswindow.h"
+#include "readable.h"
 #include "panelmenu.h"
 #include "tablebox.h"
 
@@ -2397,7 +2398,7 @@ void updateContainers(const std::function<void(ContainerPreferences &)> &change)
 // Docker (and Podman) sessions.
 void PreferencesWindow::buildDockerPage()
 {
-    auto *page = addPage(QStringLiteral("docker"), QStringLiteral("Container (Docker)"),
+    auto *page = addPage(QStringLiteral("docker"), QStringLiteral("Docker"),
                          QStringLiteral("package-x-generic"), QStyle::SP_DirIcon);
     const auto current = loadContainerPreferences();
     auto *sessions = page->addCard(QStringLiteral("Docker sessions"));
@@ -2437,7 +2438,7 @@ void PreferencesWindow::buildDockerPage()
 // Kubernetes sessions.
 void PreferencesWindow::buildKubernetesPage()
 {
-    auto *page = addPage(QStringLiteral("kubernetes"), QStringLiteral("Container (Kubernetes)"),
+    auto *page = addPage(QStringLiteral("kubernetes"), QStringLiteral("Kubernetes"),
                          QStringLiteral("network-server"), QStyle::SP_DriveNetIcon);
     const auto current = loadContainerPreferences();
     auto *sessions = page->addCard(QStringLiteral("Kubernetes sessions"));
@@ -3122,7 +3123,7 @@ void PreferencesWindow::buildFtpPage()
 
 void PreferencesWindow::buildRdpPage()
 {
-    auto *page = addPage(QStringLiteral("rdp"), QStringLiteral("Remote desktop (RDP)"),
+    auto *page = addPage(QStringLiteral("rdp"), QStringLiteral("RDP"),
                          QStringLiteral("preferences-desktop-remote-desktop"),
                          QStyle::SP_DesktopIcon);
     const auto current = loadRdpDefaults();
@@ -3740,7 +3741,7 @@ void PreferencesWindow::buildHighlightsPage()
         auto *colour = new QTableWidgetItem(rule.color.name());
         colour->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable);
         colour->setBackground(rule.color);
-        colour->setForeground(rule.color.lightness() > 128 ? Qt::black : Qt::white);
+        colour->setForeground(Readable::on(rule.color));
         table->setItem(row, 1, colour);
         table->setItem(row, 2, checkItem(rule.bold));
         table->setItem(row, 3, checkItem(rule.caseSensitive));
@@ -3748,8 +3749,7 @@ void PreferencesWindow::buildHighlightsPage()
     };
     for (const auto &rule : mainWindow->highlightRules())
         addRow(rule);
-    for (int column = 0; column < 4; ++column)
-        table->resizeColumnToContents(column);
+    box->showWhole({0, 1, 2, 3});
     auto save = [this, mainWindow, table] {
         QList<HighlightRule> rules;
         QStringList invalid;
@@ -3782,7 +3782,7 @@ void PreferencesWindow::buildHighlightsPage()
             auto *item = table->item(row, 1);
             item->setText(colour.name());
             item->setBackground(colour);
-            item->setForeground(colour.lightness() > 128 ? Qt::black : Qt::white);
+            item->setForeground(Readable::on(colour));
         }
         save();
     });

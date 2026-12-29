@@ -10,6 +10,8 @@
 #include <QObject>
 #include <QPointer>
 
+#include <functional>
+
 class QTcpServer;
 class QTcpSocket;
 class QTimer;
@@ -39,7 +41,9 @@ public:
 
     // Runs a test on its own thread; the test deletes itself after
     // finished(), so hold it in a QPointer.
-    static IperfTest *start(const Settings &settings);
+    // listen connects its signals, before the test runs: its first line, or
+    // an error such as a port in use, was lost when the window was busy.
+    static IperfTest *start(const Settings &settings, const std::function<void(IperfTest *)> &listen);
 
     // Stops at once (from any thread).
     void stop();

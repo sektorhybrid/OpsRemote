@@ -3,6 +3,7 @@
 
 #include "availabilitynote.h"
 
+#include "readable.h"
 #include "windowfit.h"
 #include "workerthreads.h"
 
@@ -22,7 +23,7 @@ AvailabilityNote::AvailabilityNote(std::function<QString()> problem, std::functi
     layout->setContentsMargins(0, 0, 0, 0);
     m_text = new QLabel(this);
     m_text->setWordWrap(true);
-    m_text->setStyleSheet(QStringLiteral("color: #b9770e;"));
+    Readable::setWarning(m_text, true);
     auto *retry = new QPushButton(QStringLiteral("Check again"), this);
     layout->addWidget(m_text, 1);
     layout->addWidget(retry);

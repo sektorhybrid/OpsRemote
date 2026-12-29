@@ -7,6 +7,7 @@
 #include "mainwindow.h"
 #include "picturecolours.h"
 #include "statusline.h"
+#include "visualrules.h"
 
 #include <QAbstractButton>
 #include <QAbstractItemView>
@@ -88,6 +89,12 @@ void settle(int milliseconds = 60)
     QEventLoop loop;
     QTimer::singleShot(milliseconds, &loop, &QEventLoop::quit);
     loop.exec();
+    // Also when the program is slow: one layout sets off the next (a wrapped
+    // text's height), and measured in between, texts were "cut" that fit 0.2 s
+    // later (memory check, 2026-12-28). Only the layouts still waiting: with
+    // everything that waits, a page took three times as long on macOS.
+    for (int round = 0; round < 10; ++round)
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::LayoutRequest);
 }
 
 void say(const QString &line)
@@ -389,8 +396,15 @@ void picture(QWidget *window, const QString &name, Totals &totals)
     auto file = base + QStringLiteral(".png");
     for (int number = 2; folder.exists(file); ++number)
         file = QStringLiteral("%1-%2.png").arg(base).arg(number);
-    if (window->grab().save(folder.filePath(file)))
+    if (VisualRules::wanted() && !window->isActiveWindow()) {
+        window->activateWindow(); // looks draw one in the background paler
+        settle();
+    }
+    const auto shot = window->grab().toImage().convertToFormat(QImage::Format_RGB32);
+    if (shot.save(folder.filePath(file)))
         ++totals.pictures;
+    if (VisualRules::wanted())
+        VisualRules::inspect(window, name, shot, file);
 }
 
 // The fields above and below the tabs (a session's name, host, port).
@@ -422,6 +436,14 @@ void inspectTabs(QWidget *window, const QString &name, Totals &totals)
         if (!tabs->isVisible())
             continue;
         any = true;
+        // Tabs that do not all fit scroll, for now (no. 153, user 2026-12-28).
+        if (const auto *bar = tabs->tabBar(); !qobject_cast<QMainWindow *>(window)) {
+            int needed = 0;
+            for (int tab = 0; tab < tabs->count(); ++tab)
+                needed += tabs->isTabVisible(tab) ? bar->tabRect(tab).width() : 0;
+            if (needed > tabs->width())
+                say(QStringLiteral("layout note %1: the tabs scroll, they need %2 px and have %3").arg(name).arg(needed).arg(tabs->width()));
+        }
         for (int tab = 0; tab < tabs->count(); ++tab) {
             if (!tabs->isTabVisible(tab))
                 continue;
@@ -594,7 +616,8 @@ void checkColours()
                                      {QPalette::ButtonText, "button text"}})
         if (palette.color(QPalette::Disabled, role) == palette.color(QPalette::Active, role))
             say(QStringLiteral("layout COLOUR inactive %1 looks active").arg(QLatin1String(name)));
-    if (palette.color(QPalette::Active, QPalette::PlaceholderText) == palette.color(QPalette::Active, QPalette::Text))
+    if (const auto fields = QApplication::palette("QLineEdit");
+        fields.color(QPalette::Active, QPalette::PlaceholderText) == fields.color(QPalette::Active, QPalette::Text))
         say(QStringLiteral("layout COLOUR hints look like typed text"));
     // macOS, dark: panels in mid grey under white text (2026-12-24).
     // As seen: Windows' colour is white, 6 % opaque.
@@ -617,23 +640,30 @@ void checkTooltip(QWidget *window)
     hovered.setToolTip(QStringLiteral("Copy or save this line"));
     hovered.setGeometry(50, 50, 40, 40);
     hovered.show();
-    QHelpEvent hover(QEvent::ToolTip, QPoint(5, 5), hovered.mapToGlobal(QPoint(5, 5)));
-    QApplication::sendEvent(&hovered, &hover);
-    settle(400);
-    for (auto *top : QApplication::topLevelWidgets()) {
-        if (!top->inherits("QTipLabel") || !top->isVisible())
-            continue;
-        const auto shot = top->grab();
-        shot.save(QDir(qEnvironmentVariable("OPSREMOTE_TEST_LAYOUT_CHECK")).filePath(QStringLiteral("Tooltip.png")));
-        const auto image = shot.toImage().convertToFormat(QImage::Format_RGB32);
-        const auto behind = mainColour(image);
-        const auto text = clearestColour(image.copy(image.rect().adjusted(4, 4, -4, -4)), behind);
-        const double contrast = contrastOf(text, behind);
-        say(QStringLiteral("layout tooltip: %1 on %2, contrast %3").arg(text.name(), behind.name()).arg(contrast, 0, 'f', 1));
-        if (contrast < 4.5)
-            say(QStringLiteral("layout COLOUR a tooltip's text is hard to read (contrast %1)").arg(contrast, 0, 'f', 1));
-        QToolTip::hideText();
-        return;
+    // Another window opening beside it hides a tooltip (Windows, three checks at
+    // once, 2026-12-28): asked again, and said so. One that never shows fails.
+    for (int attempt = 1; attempt <= 5; ++attempt) {
+        QHelpEvent hover(QEvent::ToolTip, QPoint(5, 5), hovered.mapToGlobal(QPoint(5, 5)));
+        QApplication::sendEvent(&hovered, &hover);
+        settle(400);
+        for (auto *top : QApplication::topLevelWidgets()) {
+            if (!top->inherits("QTipLabel") || !top->isVisible())
+                continue;
+            const auto shot = top->grab();
+            shot.save(QDir(qEnvironmentVariable("OPSREMOTE_TEST_LAYOUT_CHECK")).filePath(QStringLiteral("Tooltip.png")));
+            const auto image = shot.toImage().convertToFormat(QImage::Format_RGB32);
+            const auto behind = mainColour(image);
+            const auto text = clearestColour(image.copy(image.rect().adjusted(4, 4, -4, -4)), behind);
+            const double contrast = contrastOf(text, behind);
+            say(QStringLiteral("layout tooltip: %1 on %2, contrast %3").arg(text.name(), behind.name()).arg(contrast, 0, 'f', 1));
+            if (contrast < 4.5)
+                say(QStringLiteral("layout COLOUR a tooltip's text is hard to read (contrast %1)").arg(contrast, 0, 'f', 1));
+            QToolTip::hideText();
+            return;
+        }
+        say(QStringLiteral("layout tooltip: not there, attempt %1, OpsRemote in front: %2")
+                .arg(attempt)
+                .arg(QApplication::applicationState() == Qt::ApplicationActive ? QStringLiteral("yes") : QStringLiteral("no")));
     }
     say(QStringLiteral("layout NOT SHOWN a tooltip"));
 }
@@ -726,6 +756,8 @@ void startLayoutCheck(MainWindow &window)
         QDir().mkpath(folder);
         checkColours();
         checkTooltip(&window);
+        if (VisualRules::wanted())
+            VisualRules::inspectLook();
         Totals preferences;
         checkPreferences(window, preferences);
         Totals sessions;

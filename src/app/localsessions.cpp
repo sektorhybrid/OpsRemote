@@ -462,9 +462,10 @@ QString localSessionProblem(const QString &protocol, const QString &engine)
             return QStringLiteral("WSL is not installed on this computer (wsl --install, as administrator).");
     }
     if (protocol == Docker || protocol == Kubernetes) {
+        const auto tab = protocol == Docker ? QStringLiteral("Docker") : QStringLiteral("Kubernetes");
         if (!(protocol == Docker ? preferences.docker.enabled : preferences.kubernetes.enabled))
             return QStringLiteral("%1 sessions are turned off (Preferences → Connections → %2).")
-                .arg(protocol, protocol == Docker ? QStringLiteral("Container (Docker)") : QStringLiteral("Container (Kubernetes)"));
+                .arg(protocol, tab);
         const auto program = protocol == Kubernetes ? QStringLiteral("kubectl")
                              : engine.isEmpty()     ? QStringLiteral("docker")
                                                     : engine;
@@ -472,7 +473,7 @@ QString localSessionProblem(const QString &protocol, const QString &engine)
             return QStringLiteral("%1 is not installed on this computer, or not on the PATH (set it in "
                                   "Preferences → Connections → %2). Choose an SSH server under "
                                   "\"Run on\" to use the server's instead.")
-                .arg(program, protocol);
+                .arg(program, tab);
     }
     return {};
 }

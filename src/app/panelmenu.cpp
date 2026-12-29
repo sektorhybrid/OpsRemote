@@ -174,7 +174,7 @@ QString PanelMenu::text(const QAbstractScrollArea *box, bool selectedOnly)
         if (selectedOnly)
             return edit->textCursor().selectedText().replace(QChar::ParagraphSeparator, QLatin1Char('\n'));
         const QVariant whole = edit->property(WholeText);
-        return whole.isValid() ? whole.toString() : edit->toPlainText();
+        return whole.isValid() ? whole.value<std::function<QString()>>()() : edit->toPlainText();
     }
     QStringList lines;
     for (const auto &row : rows(box, selectedOnly, !selectedOnly))
@@ -182,10 +182,19 @@ QString PanelMenu::text(const QAbstractScrollArea *box, bool selectedOnly)
     return lines.join(QLatin1Char('\n'));
 }
 
+// Of one line, in letters: laid out in about 30 ms.
+static constexpr qsizetype MaximumLine = 128 * 1024;
+
 QString PanelMenu::showStart(QPlainTextEdit *edit, const QString &whole)
 {
+    return showStart(edit, Start{whole, {}, {}, Limits::load().textLines});
+}
+
+QString PanelMenu::showStart(QPlainTextEdit *edit, const Start &start)
+{
+    const QString whole = start.text;
     const qsizetype most = Limits::bytes(1024 * 1024);
-    const int lines = Limits::load().textLines;
+    const int lines = start.lines;
     QString shown;
     qsizetype end = whole.size();
     if (lines > 0) {
@@ -199,14 +208,28 @@ QString PanelMenu::showStart(QPlainTextEdit *edit, const QString &whole)
     }
     if (end > most) {
         end = most;
-        if (whole.at(end - 1).isHighSurrogate())
-            --end; // not within a letter
         shown = most >= 1024 * 1024 ? QStringLiteral("the first 1 MB") : QStringLiteral("the first %1 letters").arg(Limits::number(most));
     }
+    // Qt lays out a line as a whole, again with every change of the box's width:
+    // a line of 1 MB held up the window for 0.3 to 0.9 s (2026-12-28), lines of
+    // 10,000 letters for 6 ms. Up to within the first line that is too long.
+    for (qsizetype first = 0; first < end;) {
+        const qsizetype next = whole.indexOf(QLatin1Char('\n'), first);
+        const qsizetype stop = next < 0 ? end : qMin(next, end);
+        if (stop - first > MaximumLine) {
+            end = first + MaximumLine;
+            shown = QStringLiteral("the first %1 KB").arg(Limits::number(end / 1024));
+            break;
+        }
+        first = stop + 1;
+    }
+    if (!shown.isEmpty() && end > 0 && whole.at(end - 1).isHighSurrogate())
+        --end; // not within a letter
     // A log's limit keeps the last lines; here the first ones count.
     edit->setMaximumBlockCount(0);
-    edit->setPlainText(shown.isEmpty() ? whole : whole.left(end));
-    edit->setProperty(WholeText, shown.isEmpty() ? QVariant() : QVariant(whole));
+    edit->setPlainText(shown.isEmpty() ? whole : start.note.isEmpty() ? whole.left(end) : whole.left(end) + start.note.arg(shown));
+    const std::function<QString()> all = start.all ? start.all : [whole] { return whole; };
+    edit->setProperty(WholeText, shown.isEmpty() ? QVariant() : QVariant::fromValue(all));
     // Whatever else is written into the box later stands for itself.
     if (!shown.isEmpty())
         QObject::connect(edit, &QPlainTextEdit::textChanged, edit, [edit] { edit->setProperty(WholeText, QVariant()); }, Qt::SingleShotConnection);

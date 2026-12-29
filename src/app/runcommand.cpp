@@ -74,9 +74,10 @@ RunCommandWindow::RunCommandWindow(const QString &folder, const QList<Host> &hos
     m_commandEdit->setToolTip(QStringLiteral(
         "Runs through each account's shell, as \"ssh host command\" does; several lines run one after another."));
     m_commandEdit->setFixedHeight(m_commandEdit->fontMetrics().lineSpacing() * 4 + 12);
-    m_recent = new QToolButton(this);
+    // Not a QToolButton: that one draws its arrow over the text (no. 141).
+    m_recent = new QPushButton(this);
+    m_recent->setAutoDefault(false);
     m_recent->setText(QStringLiteral("Recent, Snippets, Scripts"));
-    m_recent->setPopupMode(QToolButton::InstantPopup);
     m_recent->setMenu(new QMenu(m_recent));
     connect(m_recent->menu(), &QMenu::aboutToShow, this, &RunCommandWindow::fillRecentMenu);
     commandRow->addWidget(commandLabel);

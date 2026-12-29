@@ -841,16 +841,17 @@ void BandwidthPage::start()
     m_bandwidthOutput->clear();
     static_cast<BandwidthGraph *>(m_bandwidthGraph)->clear();
     begin(settings.server ? QStringLiteral("Waiting for iperf3 clients on port %1.").arg(settings.port) : QStringLiteral("Measuring with %1…").arg(settings.host));
-    m_bandwidth = IperfTest::start(settings);
-    connect(m_bandwidth, &IperfTest::line, m_bandwidthOutput, &QPlainTextEdit::appendPlainText);
-    connect(m_bandwidth, &IperfTest::interval, this, [this](double, double bits) {
-        static_cast<BandwidthGraph *>(m_bandwidthGraph)->add(bits);
-        if (running())
-            setStatus(QStringLiteral("%1 Mbit/s").arg(bits / 1e6, 0, 'f', 0));
-    });
-    connect(m_bandwidth, &IperfTest::finished, this, [this](const QString &summary, bool error) {
-        m_bandwidthOutput->appendPlainText(error ? QStringLiteral("Error: %1").arg(summary) : summary);
-        finish(summary, error);
+    m_bandwidth = IperfTest::start(settings, [this](IperfTest *test) {
+        connect(test, &IperfTest::line, m_bandwidthOutput, &QPlainTextEdit::appendPlainText);
+        connect(test, &IperfTest::interval, this, [this](double, double bits) {
+            static_cast<BandwidthGraph *>(m_bandwidthGraph)->add(bits);
+            if (running())
+                setStatus(QStringLiteral("%1 Mbit/s").arg(bits / 1e6, 0, 'f', 0));
+        });
+        connect(test, &IperfTest::finished, this, [this](const QString &summary, bool error) {
+            m_bandwidthOutput->appendPlainText(error ? QStringLiteral("Error: %1").arg(summary) : summary);
+            finish(summary, error);
+        });
     });
 }
 

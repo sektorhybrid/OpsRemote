@@ -106,16 +106,16 @@ static QString shortened(const QString &text)
 QTreeWidgetItem *ToolTable::add(const QStringList &cells, Mark which, int markedColumn)
 {
     auto *item = new ToolItem(cells);
-    for (int i = 0; i < cells.size(); ++i)
-        item->setToolTip(i, shortened(cells[i]));
     if (full()) {
         ++m_leftOut;
-        if (!m_newest) {
+        if (!m_newest) { // never seen: nothing more is done for it
             m_spare.reset(item);
             return item;
         }
         delete takeTopLevelItem(0);
     }
+    for (int i = 0; i < cells.size(); ++i)
+        item->setToolTip(i, shortened(cells[i]));
     addTopLevelItem(item);
     if (which != Mark::None) {
         for (int i = 0; i < columnCount(); ++i)
@@ -327,6 +327,7 @@ void ToolPage::placeChanged()
 
 QObject *ToolPage::begin(const QString &status)
 {
+    answer(false); // one left standing from the run before
     delete std::exchange(m_run, nullptr);
     m_run = new QObject(this);
     m_ranFrom = m_place->name();
@@ -660,7 +661,14 @@ void ToolPage::makeTop()
     m_start->setObjectName(QStringLiteral("start"));
     first->addWidget(m_start);
     m_start->setDefault(true);
-    connect(m_start, &QPushButton::clicked, this, &ToolPage::toggle);
+    // Pressed as "Stop" just when it ended by itself: nothing is left to stop,
+    // and it must not start again (a request would be sent twice).
+    connect(m_start, &QPushButton::clicked, this, [this] {
+        if (!running() && m_stops && m_start->text() == QStringLiteral("Stop"))
+            updateStart();
+        else
+            toggle();
+    });
 
     m_optionsRow = new QHBoxLayout;
     m_controls->addLayout(m_optionsRow);

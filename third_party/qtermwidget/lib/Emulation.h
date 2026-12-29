@@ -1,3 +1,4 @@
+// Modified for OpsRemote by Thanos Athanasopoulos, 2026 (see OPSREMOTE-CHANGES.md).
 /*
     This file is part of Konsole, an X terminal.
 
@@ -453,7 +454,7 @@ protected:
    * Processes an incoming character.  See receiveData()
    * @p ch A unicode character code.
    */
-  virtual void receiveChar(wchar_t ch);
+  virtual void receiveChar(char32_t ch);
 
   /**
    * Sets the active screen.  The terminal has two screens, primary and alternate.

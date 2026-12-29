@@ -1,3 +1,4 @@
+// Modified for OpsRemote by Thanos Athanasopoulos, 2026 (see OPSREMOTE-CHANGES.md).
 /*
  * Copyright (C) Pedram Pourang (aka Tsu Jan) 2014-2025 <tsujan2000@gmail.com>
  *
@@ -157,6 +158,14 @@ class Style : public QCommonStyle {
     enum CustomElements {
       CE_Kv_KCapacityBar = CE_CustomBase + 0x00FFFF00,
     };
+
+  protected:
+    /* OpsRemote addition: the program may correct the text colours of a theme
+       that cannot be read, for all themes in one place. */
+    virtual void labelSpecRead(const QString &widgetName, label_spec &lspec) const {
+      Q_UNUSED(widgetName) Q_UNUSED(lspec)
+    }
+    QColor themeColour(const QString &str) const { return getFromRGBA(str); }
 
   private:
     /* For handling disabled icons with all icon engines: */
