@@ -6,6 +6,10 @@
 // mainwindow_p.h.
 
 #include "mainwindow_p.h"
+#include "themes.h"
+#include "kvantumthemes.h"
+#include "infoicon.h"
+#include "readable.h"
 #include "sessionlogs.h"
 #include "yamlfile.h"
 
@@ -585,6 +589,7 @@ MainWindow::MainWindow(QWidget *parent)
     applyInterfaceFont(m_systemFont, loadInterfaceFont());
     setWindowBordersEnabled(loadWindowBorderPreference());
     RoundedCorners::setRadius(loadCornerRadiusPreference());
+    ListArrow::setChosen(loadListArrowPreference());
     SeeThrough::set(loadTransparencyPreference());
     initializeIconThemes();
     m_iconTheme = loadIconThemePreference();
@@ -605,6 +610,7 @@ MainWindow::MainWindow(QWidget *parent)
         m_colorThemeKey = QStringLiteral("system");
     m_customColors = loadCustomColors();
     m_userLooks = loadUserLooks();
+    nameOldLooks(m_userLooks, [this](const Look &look) { return lookKind(look); });
     m_baseLookId = loadBaseLookId();
     m_terminalAppearance = loadTerminalAppearance();
     m_darkTerminalColorScheme = loadDarkTerminalColorScheme();
@@ -1356,19 +1362,52 @@ void MainWindow::createMenus()
         auto *group = new QActionGroup(lookMenu);
         const QString current = matchingLookId();
         bool separated = false;
-        for (const auto &look : looks()) {
-            if (!look.isBuiltIn() && !separated) {
-                lookMenu->addSeparator();
-                separated = true;
-            }
-            auto *action = lookMenu->addAction(look.name, this, [this, look] { applyLook(look); });
+        const auto add = [this, group, &current](QMenu *menu, const QString &name, const Look &look) {
+            auto *action = menu->addAction(name, this, [this, look] { applyLook(look); });
             action->setCheckable(true);
             action->setChecked(look.id == current);
             if (const QString missing = missingForLook(look); !missing.isEmpty()) {
                 action->setEnabled(false);
                 action->setToolTip(missing);
+                // Without the choice's mark, whose place the sign takes.
+                action->setCheckable(false);
+                // In words too: some themes draw no icons in menus.
+                action->setText(name + QLatin1Char('\t') + (KvantumThemes::isKvantumKey(look.style) ? QStringLiteral("Files missing") : QStringLiteral("Only on Windows")));
+                action->setIcon(InfoIcon::sign(KvantumThemes::isKvantumKey(look.style) ? InfoIcon::Kind::Warning : InfoIcon::Kind::OtherSystem));
             }
             group->addAction(action);
+        };
+        // Every theme opens its flavors beside it, also one alone (user, 2026-12-29).
+        for (const auto &theme : themes(true)) {
+            auto *flavors = lookMenu->addMenu(theme.name);
+            flavors->setToolTipsVisible(true);
+            for (const auto &flavor : theme.flavors) {
+                add(flavors, flavor.name, flavor.look);
+                if (flavor.look.id == current) {
+                    flavors->menuAction()->setCheckable(true);
+                    flavors->menuAction()->setChecked(true);
+                }
+            }
+        }
+        QHash<QString, QMenu *> own;
+        for (const auto &look : looks()) {
+            if (look.isBuiltIn())
+                continue;
+            if (!separated)
+                lookMenu->addSeparator();
+            separated = true;
+            // The same way: a theme of the user's and its variants.
+            auto *variants = own.value(look.name);
+            if (!variants) {
+                variants = lookMenu->addMenu(look.name);
+                variants->setToolTipsVisible(true);
+                own.insert(look.name, variants);
+            }
+            add(variants, look.variant, look);
+            if (look.id == current) {
+                variants->menuAction()->setCheckable(true);
+                variants->menuAction()->setChecked(true);
+            }
         }
         lookMenu->addSeparator();
         auto *custom = lookMenu->addAction(QStringLiteral("Custom"));
@@ -1511,6 +1550,7 @@ void MainWindow::createToolbar()
     quickConnect->setInsertPolicy(QComboBox::NoInsert);
     quickConnect->setMinimumContentsLength(24);
     quickConnect->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    Readable::keepHint(quickConnect);
     quickConnect->lineEdit()->setPlaceholderText(QStringLiteral("Quick connect: user@host, rdp://host"));
     quickConnect->lineEdit()->setClearButtonEnabled(true);
     quickConnect->setToolTip(QStringLiteral(

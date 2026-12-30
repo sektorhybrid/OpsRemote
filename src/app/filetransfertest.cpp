@@ -11,6 +11,7 @@
 #include "tunnels.h"
 #include "jumphost.h"
 #include "runcommand.h"
+#include "panelmenu.h"
 #include "streamconnection.h"
 #include "xdmcp.h"
 #include "httprequestpage.h"
@@ -18,10 +19,12 @@
 #include "sftppanel.h"
 #include "terminalpage.h"
 #include "terminalappearance.h"
+#include "visualrules.h"
 
 #include <QApplication>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMenu>
 #include <QProcess>
 #include <QRegularExpression>
 #include <QCheckBox>
@@ -563,13 +566,7 @@ int runRunCommandTest(const QString &spec)
     window->show();
     auto *command = window->findChild<QPlainTextEdit *>();
     auto *table = window->findChild<QTreeWidget *>();
-    QPushButton *run = nullptr, *stop = nullptr;
-    for (auto *button : window->findChildren<QPushButton *>()) {
-        if (button->text().contains(QStringLiteral("Run on Checked")))
-            run = button;
-        if (button->text().contains(QStringLiteral("Stop")))
-            stop = button;
-    }
+    auto *run = window->findChild<QPushButton *>(QStringLiteral("runButton")); // Stop while it runs
     QSpinBox *timeout = nullptr;
     for (auto *box : window->findChildren<QSpinBox *>())
         if (box->suffix() == QStringLiteral(" s"))
@@ -582,7 +579,7 @@ int runRunCommandTest(const QString &spec)
         while (!done() && clock.elapsed() < ms)
             QCoreApplication::processEvents(QEventLoop::WaitForMoreEvents, 100);
     };
-    const auto finished = [&] { return run->isEnabled(); };
+    const auto finished = [&] { return run->text() == QStringLiteral("Run"); };
     const auto print = [&](const QString &title) {
         say(QStringLiteral("== %1").arg(title));
         for (int row = 0; row < table->topLevelItemCount(); ++row) {
@@ -602,6 +599,24 @@ int runRunCommandTest(const QString &spec)
         waitUntil(finished, limit);
         print(title);
     };
+    // The whole table's menu, at its top right.
+    const auto chooseFromMenu = [&](const QString &entry) {
+        auto *handle = window->findChildren<PanelMenu *>().constFirst();
+        for (auto *one : window->findChildren<PanelMenu *>())
+            if (one->box() == table)
+                handle = one;
+        handle->click();
+        if (auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget())) {
+            QPointer<QMenu> open = menu; // an entry that opens a window outlives it
+            for (auto *action : menu->actions())
+                if (action->text() == entry) {
+                    action->trigger();
+                    break;
+                }
+            if (open)
+                open->close();
+        }
+    };
     go(QStringLiteral("echo out-$((40+2)); echo err-line >&2; hostname >/dev/null"), QStringLiteral("both streams"), 30000);
     go(QStringLiteral("echo before; exit 3"), QStringLiteral("exit status"), 30000);
     timeout->setValue(2);
@@ -612,18 +627,18 @@ int runRunCommandTest(const QString &spec)
     waitUntil([&] { return table->topLevelItem(0)->text(1).contains(QStringLiteral("Running")); }, 15000);
     QElapsedTimer stopClock;
     stopClock.start();
-    stop->click();
+    run->click();
     waitUntil(finished, 15000);
     say(QStringLiteral("stop took %1 ms").arg(stopClock.elapsed()));
     print(QStringLiteral("stopped"));
     go(QStringLiteral("yes aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa | head -c 3000000; echo; echo tail-end"), QStringLiteral("3 MB of output"), 60000);
+    say(QStringLiteral("last line: %1").arg(table->topLevelItem(0)->text(4)));
+    say(output->toPlainText().section(QStringLiteral("aaa\n["), 1).left(120));
     go(QStringLiteral("tty"), QStringLiteral("no terminal"), 30000);
     terminal->setChecked(true);
     go(QStringLiteral("tty"), QStringLiteral("with a terminal"), 30000);
     say(QStringLiteral("csv:"));
-    for (auto *button : window->findChildren<QPushButton *>())
-        if (button->text() == QStringLiteral("Copy Results"))
-            button->click();
+    chooseFromMenu(QStringLiteral("Copy as CSV"));
     say(QApplication::clipboard()->text().trimmed());
     if (const QString csv = query.queryItemValue(QStringLiteral("csv")); !csv.isEmpty()) {
         terminal->setChecked(false);
@@ -637,14 +652,16 @@ int runRunCommandTest(const QString &spec)
             files->findChild<QLineEdit *>()->setText(QFileInfo(csv).fileName());
             static_cast<QDialog *>(files)->accept(); // public there
         });
-        for (auto *button : window->findChildren<QPushButton *>())
-            if (button->text() == QStringLiteral("Save as CSV…"))
-                button->click();
+        chooseFromMenu(QStringLiteral("Save as CSV…"));
     }
     say(QStringLiteral("recent: %1").arg(loadRunCommandPreferences().recent.mid(0, 3).join(QStringLiteral(" || "))));
     if (const auto picture = qEnvironmentVariable("OPSREMOTE_TEST_SCREENSHOT"); !picture.isEmpty()) {
         table->setCurrentItem(table->topLevelItem(0));
-        window->grab().save(picture);
+        const QImage image = window->grab().toImage();
+        image.save(picture);
+        // The rules of CI 59, which sees this window only empty.
+        if (VisualRules::wanted())
+            VisualRules::inspect(window, QStringLiteral("Run Command on Hosts"), image, QFileInfo(picture).fileName());
     }
     delete window;
     return 0;
@@ -1004,8 +1021,8 @@ int runRemoteFileTest(const QString &spec)
         bool finished = false;
         QObject::connect(&ssh, &SshSession::connected, &ssh, [&] { ssh.runCommand(command, false, 20, 65536, file, keepFile); });
         QObject::connect(&ssh, &SshSession::commandFinished, &ssh,
-                         [&](int, int, const QByteArray &output, bool, const QString &error, int) {
-                             result = output + error.toUtf8();
+                         [&](int, int, const KeptOutput &output, const QString &error, int) {
+                             result = output.text() + error.toUtf8();
                              finished = true;
                          });
         ssh.connectToHost(settings);

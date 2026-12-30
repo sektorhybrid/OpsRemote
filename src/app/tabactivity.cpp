@@ -3,27 +3,14 @@
 
 #include "tabactivity.h"
 
+#include "picturecolours.h"
+
 #include <QPainter>
 #include <QVariantAnimation>
 
 #include <cmath>
 
 namespace {
-
-qreal luminance(const QColor &colour)
-{
-    auto channel = [](qreal value) {
-        return value <= 0.03928 ? value / 12.92 : std::pow((value + 0.055) / 1.055, 2.4);
-    };
-    return 0.2126 * channel(colour.redF()) + 0.7152 * channel(colour.greenF())
-           + 0.0722 * channel(colour.blueF());
-}
-
-qreal contrast(const QColor &a, const QColor &b)
-{
-    const qreal x = luminance(a), y = luminance(b);
-    return (std::max(x, y) + 0.05) / (std::min(x, y) + 0.05);
-}
 
 QColor blend(const QColor &a, const QColor &b, qreal amount)
 {
@@ -35,20 +22,15 @@ QColor blend(const QColor &a, const QColor &b, qreal amount)
 
 } // namespace
 
-QColor visibleColor(const QColor &background, const QList<QColor> &candidates)
+QColor markColour(const QPalette &palette, const QColor &ground)
 {
-    QColor best;
-    qreal bestContrast = 0;
-    for (const auto &colour : candidates) {
-        if (!colour.isValid())
-            continue;
-        const qreal ratio = contrast(colour, background);
-        if (ratio >= 3.0)
-            return colour;
-        if (ratio > bestContrast) {
-            bestContrast = ratio;
-            best = colour;
-        }
+    QColor best = ground;
+    for (const auto &colour : {palette.color(QPalette::Highlight), palette.color(QPalette::Link), QColor(0xf0, 0xa0, 0x30), QColor(0x3d, 0xae, 0xe9)}) {
+        const QColor seen = mixed(ground, colour, colour.alphaF());
+        if (contrastOf(seen, ground) >= 3)
+            return seen;
+        if (contrastOf(seen, ground) > contrastOf(best, ground))
+            best = seen;
     }
     return best;
 }

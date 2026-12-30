@@ -1084,7 +1084,7 @@ void TunnelsWindow::spaceSide()
     m_side->layout()->setSpacing(gap);
     m_actions->setVerticalSpacing(gap);
     QFont small = font();
-    small.setPointSizeF(small.pointSizeF() * 0.85);
+    small.setPointSizeF(small.pointSizeF() * 0.9);
     m_restartNote->setFont(small);
     // macOS's own buttons have empty room at their edges: the text may use it.
     const int height = m_restartNote->sizeHint().height() - (usesMacStyle() ? 6 : 0);
@@ -1481,6 +1481,16 @@ void TunnelsWindow::forgetPassword()
     for (auto &each : m_tunnels)
         if (each.server == server)
             each.savedSecret = false;
+    save();
+    refreshEditor();
+}
+
+void TunnelsWindow::passwordChanged(const QString &key, bool saved)
+{
+    m_passwords.remove(key); // typed before: an old one now
+    for (auto &each : m_tunnels)
+        if (tunnelPasswordKey(each.server) == key)
+            each.savedSecret = saved;
     save();
     refreshEditor();
 }

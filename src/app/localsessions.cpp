@@ -255,9 +255,7 @@ QComboBox *editableList(QWidget *parent, const QString &value, const QString &pl
 
 QStringList localSessionProtocols()
 {
-    if (Platform::has(Platform::Feature::WslSessions))
-        return {Local, Wsl, Docker, Kubernetes};
-    return {Local, Docker, Kubernetes};
+    return {Local, Wsl, Docker, Kubernetes};
 }
 
 QString generatedKubeconfig(const LocalSessionOptions &options, const QString &token)
@@ -684,6 +682,7 @@ LocalSessionEditor::LocalSessionEditor(const LocalSessionOptions &value, Session
     distributionRow->addWidget(listDistributions);
     form->addRow(QStringLiteral("Distribution:"), distributionRow);
     addStatus(form, m_distribution);
+    listDistributions->setEnabled(Platform::has(Platform::Feature::WslSessions));
     connect(listDistributions, &QPushButton::clicked, this, [this] { list(m_distribution, true); });
     layout->addWidget(m_wslRows);
 
@@ -820,13 +819,18 @@ LocalSessionEditor::LocalSessionEditor(const LocalSessionOptions &value, Session
     common->setObjectName(QStringLiteral("commonRows"));
 
     // A container program on an SSH server is the server's business.
-    m_note = new AvailabilityNote([this] {
+    m_note = AvailabilityNote::beside(m_via, [this] {
         return overSsh() ? QString() : localSessionProblem(m_protocol, m_engine->currentData().toString());
-    }, {}, this);
+    }, {});
+    if (Platform::has(Platform::Feature::WslSessions))
+        m_wslNote = AvailabilityNote::beside(m_distribution, [this] {
+            return m_protocol == Wsl ? localSessionProblem(m_protocol) : QString();
+        }, {});
+    else
+        AvailabilityNote::otherSystem(m_distribution, Platform::Feature::WslSessions);
     addWidgetCard(page, QStringLiteral("General"), general);
     m_logOnCard = addWidgetCard(page, QStringLiteral("Logon"), logOn);
     addWidgetCard(page, QStringLiteral("Start"), start);
-    page->addWidget(m_note);
     page->addStretch();
     alignFormLabels(this);
     connect(m_via, &QComboBox::currentIndexChanged, m_note, &AvailabilityNote::check);
@@ -869,7 +873,8 @@ void LocalSessionEditor::scheduleList(QComboBox *target)
 void LocalSessionEditor::scheduleLists()
 {
     if (m_protocol == Wsl) {
-        scheduleList(m_distribution);
+        if (Platform::has(Platform::Feature::WslSessions))
+            scheduleList(m_distribution);
     } else if (m_protocol == Docker) {
         if (via() == QStringLiteral("@context"))
             scheduleList(m_dockerContext);
@@ -1007,6 +1012,8 @@ void LocalSessionEditor::updateRows()
         kubernetesForm->setRowVisible(1, !server);
     }
     m_note->check();
+    if (m_wslNote)
+        m_wslNote->check();
 }
 
 QString LocalSessionEditor::via() const
@@ -1244,10 +1251,11 @@ void LocalSessionEditor::fillFrom(QComboBox *target, const QString &program, con
                 askSshLogOn(window(), ssh, server, instruction, prompts, echo);
             });
     connect(ssh, &SshSession::connected, ssh, [ssh, command, file, timeout] {
-        ssh->runCommand(command, false, timeout, 256 * 1024, file);
+        ssh->runCommand(command, false, timeout, 512 * 1024, file);
     });
     connect(ssh, &SshSession::commandFinished, this,
-            [ssh, show](int, int exitStatus, const QByteArray &output, bool, const QString &error, int) {
+            [ssh, show](int, int exitStatus, const KeptOutput &kept, const QString &error, int) {
+                const QByteArray output = kept.start();
                 QString problem;
                 if (exitStatus != 0)
                     problem = !error.isEmpty() ? error

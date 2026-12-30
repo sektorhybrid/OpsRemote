@@ -119,8 +119,6 @@ private:
     QCheckBox *m_askCredentials = nullptr;
     QLineEdit *m_startProgram = nullptr;
     QLineEdit *m_startFolder = nullptr;
-    void addAvailabilityRow(QFormLayout *form, QString (*problem)(),
-                            const std::function<void(bool)> &apply);
     QComboBox *m_audio = nullptr;
     QCheckBox *m_microphone = nullptr;
     QComboBox *m_drives = nullptr;

@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Thanos Athanasopoulos
 
 #include "toolpage.h"
+#include "tabactivity.h"
 #include "../seethrough.h"
 
 #include "growthlimits.h"
@@ -221,7 +222,7 @@ void ToolGraph::paintEvent(QPaintEvent *)
             continue;
         }
         const QPointF point(x(i), y(m_values[i]));
-        painter.setPen(QPen(palette().color(QPalette::Highlight), 2));
+        painter.setPen(QPen(markColour(palette(), palette().color(QPalette::Base)), 2));
         if (joined)
             painter.drawLine(before, point);
         else

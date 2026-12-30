@@ -3,6 +3,7 @@
 
 #include "localservers.h"
 
+#include "accentbutton.h"
 #include "growthlimits.h"
 #include "panelmenu.h"
 #include "filedialogs.h"
@@ -868,11 +869,18 @@ LocalServersWindow::LocalServersWindow(QWidget *parent) : QDialog(parent)
     intro->setWordWrap(true);
     auto *layout = new QVBoxLayout(this);
     layout->addWidget(intro);
-    layout->addWidget(buildCard(true));
-    layout->addWidget(buildCard(false));
+    // The cards keep their whole height and the log gives way: on macOS all
+    // were pressed together, the buttons square and low (no. 202).
+    for (const bool tftp : {true, false}) {
+        auto *card = buildCard(tftp);
+        card->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
+        layout->addWidget(card);
+    }
     layout->addWidget(new QLabel(QStringLiteral("Log:"), this));
     layout->addWidget(m_log, 1);
+    noButtonOnEnter(this);
     refresh();
+    resize(width(), qMax(height(), layout->minimumHeightForWidth(width())));
 }
 
 QWidget *LocalServersWindow::buildCard(bool tftp)

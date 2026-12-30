@@ -6,18 +6,23 @@
 #include "picturecolours.h"
 
 #include <QApplication>
+#include <QComboBox>
 #include <QEvent>
 #include <QGroupBox>
 #include <QImage>
 #include <QLabel>
 #include <QLineEdit>
+#include <QPainter>
 #include <QPalette>
+#include <QStyleOptionComboBox>
 #include <QPixmap>
 #include <QTabWidget>
 
 namespace {
 
 QColor warningColour(0xb9, 0x77, 0x0e);
+QColor notAvailableColour(0xc6, 0x2f, 0x3b);
+QList<QColor> currentGrounds;
 
 // A field, as it is drawn: macOS's own is lighter than its palette says.
 QColor fieldGround(const QPalette &palette)
@@ -60,6 +65,49 @@ void colourWarning(QLabel *label)
         label->setStyleSheet(sheet);
 }
 
+// As the look draws this drop-down, in the middle of its text.
+QColor groundOf(const QComboBox *box)
+{
+    QStyleOptionComboBox option;
+    option.initFrom(box);
+    option.editable = true;
+    option.rect = QRect(QPoint(), box->size());
+    QImage image(box->size(), QImage::Format_RGB32);
+    image.fill(box->palette().color(QPalette::Window));
+    QPainter painter(&image);
+    box->style()->drawComplexControl(QStyle::CC_ComboBox, &option, &painter, box);
+    painter.end();
+    return image.pixelColor(image.rect().center());
+}
+
+class HintWatcher final : public QObject
+{
+public:
+    using QObject::QObject;
+
+protected:
+    bool eventFilter(QObject *object, QEvent *event) override
+    {
+        if (event->type() != QEvent::PaletteChange && event->type() != QEvent::Show)
+            return false;
+        auto *field = static_cast<QLineEdit *>(object);
+        const auto *box = qobject_cast<QComboBox *>(field->parentWidget());
+        if (!box || box->size().isEmpty())
+            return false;
+        QPalette palette = field->palette();
+        const QColor hint = palette.color(QPalette::Active, QPalette::PlaceholderText), ground = groundOf(box);
+        if (contrastOf(mixed(ground, hint, hint.alphaF()), ground) >= Readable::Hints)
+            return false;
+        // A little more than asked: rounded, it must not come back here.
+        const QColor readable = readableShade(hint, {ground}, Readable::Hints * 1.02);
+        for (const auto group : {QPalette::Active, QPalette::Inactive})
+            palette.setColor(group, QPalette::PlaceholderText, readable);
+        if (readable != hint)
+            field->setPalette(palette);
+        return false;
+    }
+};
+
 // Another look: another shade.
 class WarningWatcher final : public QObject
 {
@@ -81,16 +129,30 @@ void Readable::apply(QPalette palette)
 {
     const QColor grey = palette.color(QPalette::Active, QPalette::PlaceholderText);
     const QList<QColor> grounds = groundsOf(palette);
+    currentGrounds = grounds;
     warningColour = readableShade(QColor(0xb9, 0x77, 0x0e), grounds, Texts);
+    notAvailableColour = readableShade(QColor(0xc6, 0x2f, 0x3b), grounds, Texts);
     const QList<QColor> inFields{palette.color(QPalette::Base), fieldGround(palette)};
     QPalette fields = palette;
     for (const auto group : {QPalette::Active, QPalette::Inactive}) {
         palette.setColor(group, QPalette::PlaceholderText, readableShade(grey, grounds, Texts));
         fields.setColor(group, QPalette::PlaceholderText, readableShade(grey, inFields, Hints));
     }
+    // Text chosen in a field: WhiteSur, dark, writes white on pale blue. Lists
+    // are written by the look itself.
+    for (const auto group : {QPalette::Active, QPalette::Inactive}) {
+        const QColor chosen = palette.color(group, QPalette::Highlight);
+        fields.setColor(group, QPalette::HighlightedText,
+                        onAccent(palette.color(group, QPalette::HighlightedText), mixed(palette.color(group, QPalette::Base), chosen, chosen.alphaF())));
+    }
     QApplication::setPalette(palette);
     for (const char *kind : {"QLineEdit", "QPlainTextEdit", "QTextEdit"})
         QApplication::setPalette(fields, kind);
+}
+
+QList<QColor> Readable::grounds()
+{
+    return currentGrounds.isEmpty() ? QList<QColor>{QApplication::palette().color(QPalette::Window)} : currentGrounds;
 }
 
 QColor Readable::onAccent(const QColor &text, const QColor &ground)
@@ -98,6 +160,14 @@ QColor Readable::onAccent(const QColor &text, const QColor &ground)
     if (contrastOf(mixed(ground, text, text.alphaF()), ground) >= OnAccent)
         return text;
     return contrastOf(Qt::white, ground) >= OnAccent ? QColor(Qt::white) : QColor(20, 20, 20);
+}
+
+QColor Readable::quieter(const QColor &text, const QColor &ground, double part, double least)
+{
+    const QColor quiet = mixed(ground, text, part * text.alphaF());
+    if (contrastOf(text, ground) >= Texts && contrastOf(quiet, ground) >= least)
+        return quiet;
+    return contrastOf(text, ground) >= Texts ? readableShade(quiet, {ground}, least) : onAccent(text, ground);
 }
 
 QColor Readable::on(const QColor &ground)
@@ -141,6 +211,22 @@ QIcon Readable::icon(const QIcon &icon, const QSize &size, double scale, const Q
         }
     }
     return readable;
+}
+
+void Readable::keepHint(QComboBox *box)
+{
+    static auto *watcher = new HintWatcher(qApp);
+    box->lineEdit()->installEventFilter(watcher);
+}
+
+QColor Readable::warning()
+{
+    return warningColour;
+}
+
+QColor Readable::notAvailable()
+{
+    return notAvailableColour;
 }
 
 void Readable::setWarning(QLabel *label, bool warning)

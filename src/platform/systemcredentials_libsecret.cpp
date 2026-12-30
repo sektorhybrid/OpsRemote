@@ -48,6 +48,22 @@ using StoreFunction = int (*)(const Schema *, const char *, const char *, const 
                               GlibError **, ...);
 using LookupFunction = char *(*)(const Schema *, void *, GlibError **, ...);
 using ClearFunction = int (*)(const Schema *, void *, GlibError **, ...);
+// For the list of keys: GLib's hash tables and lists, and the service's search.
+struct List
+{
+    void *data;
+    List *next, *previous;
+};
+using HashFunction = unsigned (*)(const void *);
+using EqualFunction = int (*)(const void *, const void *);
+using TableNewFunction = void *(*)(HashFunction, EqualFunction);
+using TableInsertFunction = int (*)(void *, void *, void *);
+using TableLookupFunction = void *(*)(void *, const void *);
+using PointerFunction = void (*)(void *);
+using ListFreeFunction = void (*)(List *, PointerFunction);
+using SearchFunction = List *(*)(void *, const Schema *, void *, int, void *, GlibError **);
+using AttributesFunction = void *(*)(void *);
+
 using FreeFunction = void (*)(char *);
 using ErrorFreeFunction = void (*)(GlibError *);
 
@@ -58,7 +74,20 @@ struct Library
     ClearFunction clear = nullptr;
     FreeFunction free = nullptr;
     ErrorFreeFunction errorFree = nullptr;
-    bool loaded() const { return store && lookup && clear && free && errorFree; }
+    SearchFunction search = nullptr;
+    AttributesFunction attributes = nullptr;
+    HashFunction stringHash = nullptr;
+    EqualFunction stringEqual = nullptr;
+    TableNewFunction tableNew = nullptr;
+    TableInsertFunction tableInsert = nullptr;
+    TableLookupFunction tableLookup = nullptr;
+    PointerFunction tableUnref = nullptr, objectUnref = nullptr;
+    ListFreeFunction listFree = nullptr;
+    bool loaded() const
+    {
+        return store && lookup && clear && free && errorFree && search && attributes && stringHash && stringEqual && tableNew
+               && tableInsert && tableLookup && tableUnref && objectUnref && listFree;
+    }
     QString problem; // why it could not be loaded (dlerror), if so
 };
 
@@ -79,6 +108,17 @@ const Library &library()
         result.clear = reinterpret_cast<ClearFunction>(dlsym(secret, "secret_password_clear_sync"));
         result.free = reinterpret_cast<FreeFunction>(dlsym(secret, "secret_password_free"));
         result.errorFree = reinterpret_cast<ErrorFreeFunction>(dlsym(glib, "g_error_free"));
+        result.search = reinterpret_cast<SearchFunction>(dlsym(secret, "secret_service_search_sync"));
+        result.attributes = reinterpret_cast<AttributesFunction>(dlsym(secret, "secret_item_get_attributes"));
+        result.stringHash = reinterpret_cast<HashFunction>(dlsym(glib, "g_str_hash"));
+        result.stringEqual = reinterpret_cast<EqualFunction>(dlsym(glib, "g_str_equal"));
+        result.tableNew = reinterpret_cast<TableNewFunction>(dlsym(glib, "g_hash_table_new"));
+        result.tableInsert = reinterpret_cast<TableInsertFunction>(dlsym(glib, "g_hash_table_insert"));
+        result.tableLookup = reinterpret_cast<TableLookupFunction>(dlsym(glib, "g_hash_table_lookup"));
+        result.tableUnref = reinterpret_cast<PointerFunction>(dlsym(glib, "g_hash_table_unref"));
+        result.listFree = reinterpret_cast<ListFreeFunction>(dlsym(glib, "g_list_free_full"));
+        // From GObject, which libsecret brings with it.
+        result.objectUnref = reinterpret_cast<PointerFunction>(dlsym(secret, "g_object_unref"));
         return result;
     }();
     return loaded;
@@ -119,6 +159,36 @@ bool isAvailable(QString *why)
                                    "Keyring, KWallet, or KeePassXC as the keyring).")
                   : QStringLiteral("libsecret could not be loaded: %1").arg(problem));
     return false;
+}
+
+QStringList keys(QString *error)
+{
+    QStringList found;
+    if (!isAvailable(error))
+        return found;
+    const auto &lib = library();
+    GlibError *glibError = nullptr;
+    // Without a schema, but by its name: libsecret refuses to search for a
+    // schema without one of its attributes.
+    void *wanted = lib.tableNew(lib.stringHash, lib.stringEqual);
+    char name[] = "xdg:schema", value[] = "org.opsremote.Password";
+    lib.tableInsert(wanted, name, value);
+    constexpr int All = 1 << 1;
+    List *items = lib.search(nullptr, nullptr, wanted, All, nullptr, &glibError);
+    lib.tableUnref(wanted);
+    if (!check(glibError, error))
+        return found;
+    for (const List *item = items; item; item = item->next) {
+        void *attributes = lib.attributes(item->data);
+        if (!attributes)
+            continue;
+        if (const auto *key = static_cast<const char *>(lib.tableLookup(attributes, "key")))
+            found << QString::fromUtf8(key);
+        lib.tableUnref(attributes);
+    }
+    if (items)
+        lib.listFree(items, lib.objectUnref);
+    return found;
 }
 
 QString read(const QString &key, QString *error)

@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Thanos Athanasopoulos
+name: Arc
+overrides:
+  control: {height: theme}  # as its makers drew it
+  list: {arrow: pointed}
+# The first one is the default. An id is what settings save: it never changes.
+flavors:
+  - id: kvantum-arc
+    name: Light
+    title: Arc
+    colors: system
+    style: kvantum:KvArc
+    icons: Papirus
+    terminal: Atom One Light
+  - id: kvantum-arc-dark
+    name: Dark
+    title: Arc Dark
+    colors: system
+    style: kvantum:KvArcDark
+    icons: Papirus-Dark
+    terminal: Atom One Dark

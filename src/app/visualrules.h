@@ -15,6 +15,10 @@ class QWidget;
 namespace VisualRules {
 
 bool wanted();
+// In front as Qt sees it, whatever the system does with it: in a round with
+// several programs at once Windows and macOS keep some behind, and looks draw
+// those paler (no. 197, 199). False: not within 2 s.
+bool bringToFront(QWidget *window);
 // The colours of the look itself; once.
 void inspectLook();
 // window as it is in picture, saved as file.

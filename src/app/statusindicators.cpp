@@ -2,6 +2,9 @@
 // SPDX-FileCopyrightText: 2026 Thanos Athanasopoulos
 
 #include "statusindicators.h"
+
+#include "picturecolours.h"
+#include "readable.h"
 #include "tabactivity.h"
 #include "transfers.h"
 #include "seethrough.h"
@@ -253,9 +256,7 @@ void StatusIndicator::paintEvent(QPaintEvent *)
     const int iconSide = style()->pixelMetric(QStyle::PM_SmallIconSize);
     const QRect iconRect(Padding, (height() - iconSide) / 2, iconSide, iconSide);
     icon().paint(&painter, iconRect, Qt::AlignCenter, m_active && isEnabled() ? QIcon::Normal : QIcon::Disabled);
-    const QColor accent = visibleColor(pal.color(QPalette::Window),
-                                       {pal.color(QPalette::Highlight), pal.color(QPalette::Link),
-                                        QColor(0xf0, 0xa0, 0x30), QColor(0x3d, 0xae, 0xe9)});
+    const QColor accent = readableShade(markColour(pal, pal.color(QPalette::Window)), Readable::grounds(), Readable::Texts);
     painter.setPen(m_active ? accent : pal.color(QPalette::PlaceholderText));
     const QRect textRect(iconRect.right() + 1 + Gap, 0, width() - iconRect.right() - 1 - Gap - Padding, height());
     const QString shown = fontMetrics().elidedText(m_text, Qt::ElideRight, textRect.width());
@@ -814,8 +815,7 @@ void TabMessageStrip::paintEvent(QPaintEvent *)
         QColor dots = pal.color(QPalette::Text);
         dots.setAlphaF(0.4);
         if (m_hoverHandle)
-            dots = visibleColor(ground, {pal.color(QPalette::Highlight), pal.color(QPalette::Link),
-                                         QColor(0xf0, 0xa0, 0x30), QColor(0x3d, 0xae, 0xe9)});
+            dots = markColour(pal, ground);
         painter.setRenderHint(QPainter::Antialiasing);
         painter.setPen(Qt::NoPen);
         painter.setBrush(dots);
@@ -846,9 +846,7 @@ void TabMessageStrip::paintEvent(QPaintEvent *)
                                                            : m_transfer.ended;
         int barWidth = fontMetrics().averageCharWidth() * 5;
         int x = cancel.left() - 6;
-        const QColor accent = visibleColor(pal.color(QPalette::Window),
-                                           {pal.color(QPalette::Highlight), pal.color(QPalette::Link),
-                                            QColor(0xf0, 0xa0, 0x30), QColor(0x3d, 0xae, 0xe9)});
+        const QColor accent = readableShade(markColour(pal, ground), Readable::grounds() << ground, Readable::Texts);
         if (!more.isEmpty()) {
             const int w = fontMetrics().horizontalAdvance(more);
             painter.setPen(accent);

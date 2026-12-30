@@ -7,6 +7,7 @@
 #include "mainwindow_p.h"
 #include "nettoolstest.h"
 #include "seethroughtest.h"
+#include "passwordstest.h"
 #include "tabletest.h"
 #include "themetest.h"
 #include "networktools.h"
@@ -2553,11 +2554,16 @@ void installWindowTestHooks(MainWindow &window)
     // OPSREMOTE_TEST_THEMES=folder: every theme can be read (themetest.h).
     if (const auto folder = qEnvironmentVariable("OPSREMOTE_TEST_THEMES"); !folder.isEmpty())
         QTimer::singleShot(500, &window, [folder] { ThemeTest::run(folder); });
+    if (const auto folder = qEnvironmentVariable("OPSREMOTE_TEST_USE_LOOKS"); !folder.isEmpty())
+        QTimer::singleShot(1500, &window, [&window, folder] { ThemeTest::useLooks(&window, folder); });
     if (qEnvironmentVariableIsSet("OPSREMOTE_TEST_LOOK_MENU"))
         QTimer::singleShot(1500, &window, [&window] { ThemeTest::listLooks(&window); });
     // OPSREMOTE_TEST_TABLES=what: uses the tables of a window (tabletest.h).
     if (const auto what = qEnvironmentVariable("OPSREMOTE_TEST_TABLES"); !what.isEmpty())
         QTimer::singleShot(500, &window, [&window, what] { TableTest::run(&window, what); });
+    // OPSREMOTE_TEST_PASSWORDS=folder: uses the page of the passwords (passwordstest.h).
+    if (const auto folder = qEnvironmentVariable("OPSREMOTE_TEST_PASSWORDS"); !folder.isEmpty())
+        QTimer::singleShot(500, &window, [&window, folder] { PasswordsTest::run(&window, folder); });
     // OPSREMOTE_TEST_NETTOOLS=file: Network Tools runs the cases of this JSON
     // file and prints what they show (nettoolstest.h), then OpsRemote ends.
     // OPSREMOTE_TEST_NETTOOLS_SERVERS=ssh://…,ssh://…: opened first, for "from".

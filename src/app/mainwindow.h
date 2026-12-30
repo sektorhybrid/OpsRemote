@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include "listarrow.h"
 #include "transfers.h"
 #include "panedrag.h"
 
@@ -46,6 +47,7 @@ class VncOptionsEditor;
 class FtpOptionsEditor;
 struct FtpOptions;
 struct VncOptions;
+struct PasswordSources;
 class PreferencesWindow;
 class QTreeWidget;
 class AutomationEditor;
@@ -159,7 +161,6 @@ public:
     // A local program (e.g. kinit) in a new terminal tab.
     void openLocalProgram(const QString &program, const QStringList &arguments, const QString &label);
     void updateMultiExecIndicator();
-    QString copyPasswords(bool toSystem);
     QComboBox *passwordStoreChoice(const QString &value, QWidget *parent) const;
     void validateSessionDialog(QDialog *dialog, QFormLayout *form, QDialogButtonBox *buttons,
                                QComboBox *protocolCombo, QLineEdit *nameEdit, QLineEdit *hostEdit,
@@ -177,8 +178,13 @@ public:
     Look currentLook() const;
     QString matchingLookId() const;
     void applyLook(const Look &look);
-    bool saveCurrentLookAs(const QString &name);
-    void renameLook(const QString &id, const QString &name);
+    QList<Look> ownLooks() const { return m_userLooks; }
+    // named: the names of the new look (theme and variant).
+    bool saveCurrentLookAs(const Look &named);
+    // The theme's name changes for all its variants.
+    void renameLook(const QString &id, const QString &theme, const QString &variant);
+    // "Light", "Dark" or "Auto", by its colours.
+    QString lookKind(const Look &look) const;
     void deleteLook(const QString &id);
     // The look the current appearance started from (applied, saved or
     // overwritten last), also once it was changed by hand; empty if none.
@@ -208,6 +214,7 @@ public:
     // Of the tabs and the side panel's list: 0 (square) to 10 px.
     int cornerRadius() const;
     void setCornerRadius(int radius);
+    void setListArrow(ListArrow::Kind kind);
     // The Messages and Transfers lists: slightly see-through, or solid.
     void setTransparency(const SeeThrough::Transparency &transparency);
     TerminalAppearance defaultTerminalAppearance() const { return m_terminalAppearance; }
@@ -254,6 +261,8 @@ public:
     CredentialVault &vault() { return m_vault; }
     // Prompts for the master password as needed; false if the user gave up.
     bool unlockVault() { return ensureVaultUnlocked(); }
+    // For the page of the passwords (mainwindow_passwords.cpp).
+    PasswordSources passwordSources();
     void setPresentationMode(bool on);
     // Opens (or raises) the Preferences window at a page id, e.g. "about".
     void showPreferences(const QString &page = QString());
@@ -335,6 +344,8 @@ private:
     void syncMenuChecks();
     TerminalAppearance effectiveTerminalAppearance() const;
     bool ensureVaultUnlocked();
+    bool enterMasterPassword(QWidget *over);
+    void passwordChanged(const QString &key, bool saved);
     // Says once per run that the vault could not be re-keyed at the unlock.
     void reportVaultUpgradeProblem();
     // After page logged on with a password typed at a prompt: asks in the

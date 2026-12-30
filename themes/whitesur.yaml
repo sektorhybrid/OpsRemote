@@ -1,0 +1,35 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Thanos Athanasopoulos
+name: WhiteSur
+overrides:
+  control: {height: theme}  # as its makers drew it
+# The first one is the default. An id is what settings save: it never changes.
+flavors:
+  - id: kvantum-whitesur
+    name: Light
+    title: WhiteSur
+    colors: system
+    style: kvantum:WhiteSur-opaque
+    icons: WhiteSur
+    terminal: Apple System Colors Light
+  - id: kvantum-whitesur-orange
+    name: Light Orange
+    title: WhiteSur Orange
+    colors: system
+    style: kvantum:WhiteSur-opaqueOrange
+    icons: WhiteSur-Orange
+    terminal: Apple System Colors Light
+  - id: kvantum-whitesur-dark
+    name: Dark
+    title: WhiteSur Dark
+    colors: system
+    style: kvantum:WhiteSur-opaqueDark
+    icons: WhiteSur-Dark
+    terminal: Apple System Colors
+  - id: kvantum-whitesur-dark-orange
+    name: Dark Orange
+    title: WhiteSur Dark Orange
+    colors: system
+    style: kvantum:WhiteSur-opaqueDarkOrange
+    icons: WhiteSur-Dark-Orange
+    terminal: Apple System Colors

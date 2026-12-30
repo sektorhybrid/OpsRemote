@@ -303,6 +303,18 @@ struct Run
 
 void runNext(const std::shared_ptr<Run> &run);
 
+// Whether a line lies out of sight above or below: the table needs its bar.
+bool needsBar(const QAbstractItemView *table)
+{
+    const auto *model = table->model();
+    for (int row = model->rowCount() - 1; row >= 0; --row) {
+        const QRect place = table->visualRect(model->index(row, 0));
+        if (place.isValid() && (place.top() < 0 || place.bottom() > table->viewport()->height()))
+            return true;
+    }
+    return false;
+}
+
 void report(const std::shared_ptr<Run> &run, const QJsonObject &one, const char *how)
 {
     auto *tools = run->tools.data();
@@ -334,6 +346,19 @@ void report(const std::shared_ptr<Run> &run, const QJsonObject &one, const char 
             QTimer::singleShot(300, &settle, &QEventLoop::quit);
             settle.exec();
         }
+        // The bar comes with the table's next layout, late in a slow build
+        // (the memory check, no. 191). One that never comes is a fault.
+        QElapsedTimer waited;
+        waited.start();
+        while (needsBar(table) && !table->verticalScrollBar()->isVisible() && waited.elapsed() < 2000) {
+            QEventLoop turn;
+            QTimer::singleShot(20, &turn, &QEventLoop::quit);
+            turn.exec();
+        }
+        if (waited.elapsed() >= 20)
+            say("while filling: ", QStringLiteral("the bar came after %1 ms").arg(waited.elapsed()));
+        if (needsBar(table) && !table->verticalScrollBar()->isVisible())
+            say("BAR MISSING: ", table->objectName());
         for (const auto &fault : TableTest::faults(box))
             say(qPrintable(fault + QStringLiteral(": ")), table->objectName());
         if (table->verticalScrollBar()->isVisible())

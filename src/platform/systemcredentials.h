@@ -4,6 +4,7 @@
 #pragma once
 
 #include <QString>
+#include <QStringList>
 
 // The operating system's credential store: Windows Credential Manager, the
 // macOS login keychain, or on Linux the Secret Service (GNOME Keyring,
@@ -14,6 +15,8 @@ namespace SystemCredentials {
 
 // Whether there is a store to use; *why says what is missing.
 bool isAvailable(QString *why = nullptr);
+// The keys of everything OpsRemote keeps there.
+QStringList keys(QString *error = nullptr);
 // The stored password, or a null QString when there is none.
 QString read(const QString &key, QString *error = nullptr);
 bool write(const QString &key, const QString &password, QString *error = nullptr);

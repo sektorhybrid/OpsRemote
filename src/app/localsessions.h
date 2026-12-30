@@ -255,4 +255,5 @@ private:
     QComboBox *m_pod = nullptr;
     QLabel *m_listStatus = nullptr;
     AvailabilityNote *m_note = nullptr;
+    AvailabilityNote *m_wslNote = nullptr;
 };

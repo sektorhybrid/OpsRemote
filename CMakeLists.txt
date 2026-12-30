@@ -152,8 +152,53 @@ add_executable(accent-colour-test EXCLUDE_FROM_ALL
 )
 target_include_directories(accent-colour-test PRIVATE src/app)
 target_link_libraries(accent-colour-test PRIVATE Qt6::Widgets)
+# What cannot be used here: a warning icon beside the option.
+add_executable(availability-test EXCLUDE_FROM_ALL
+    tests/availabilitynotetest.cpp
+    src/app/availabilitynote.cpp
+    src/app/formlabels.cpp
+    src/app/infoicon.cpp
+    src/app/longwords.cpp
+    src/app/picturecolours.cpp
+    src/app/plaintexts.cpp
+    src/app/readable.cpp
+    src/app/tabactivity.cpp
+    src/app/windowfit.cpp
+    src/app/workerthreads.cpp
+    src/platform/capabilities.cpp
+    $<$<PLATFORM_ID:Linux>:src/platform/compositing_linux.cpp>
+)
+target_include_directories(availability-test PRIVATE src/app src/platform)
+target_link_libraries(availability-test PRIVATE Qt6::Widgets)
+add_test(NAME availability COMMAND availability-test)
+set_tests_properties(availability PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+# The themes' files, and every look an older version may have saved.
+add_executable(themes-test EXCLUDE_FROM_ALL
+    tests/themestest.cpp
+    src/app/listarrow.cpp
+    src/app/looknames.cpp
+    src/app/themes.cpp
+    themes/themes.qrc
+)
+target_include_directories(themes-test PRIVATE src/app)
+target_link_libraries(themes-test PRIVATE Qt6::Gui yaml-cpp::yaml-cpp)
+add_test(NAME themes COMMAND themes-test "${CMAKE_CURRENT_SOURCE_DIR}/tests/looks-0.7.1.tsv")
 add_test(NAME accent-colour COMMAND accent-colour-test)
 set_tests_properties(accent-colour PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+# The list of Preferences: what a click, a key and a search open.
+add_executable(settings-navigation-test EXCLUDE_FROM_ALL
+    tests/settingsnavigationtest.cpp
+    src/app/picturecolours.cpp
+    src/app/readable.cpp
+    src/app/resources/opsremote.qrc
+    src/app/settingsnavigation.cpp
+    src/app/settingsnavigation.h
+    src/app/tabactivity.cpp
+)
+target_include_directories(settings-navigation-test PRIVATE src/app)
+target_link_libraries(settings-navigation-test PRIVATE Qt6::Widgets Qt6::Svg)
+add_test(NAME settings-navigation COMMAND settings-navigation-test)
+set_tests_properties(settings-navigation PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 # Tables as CSV: quotes, no formulas.
 add_executable(csv-test EXCLUDE_FROM_ALL
     tests/csvtest.cpp
@@ -162,6 +207,22 @@ add_executable(csv-test EXCLUDE_FROM_ALL
 target_include_directories(csv-test PRIVATE src/app)
 target_link_libraries(csv-test PRIVATE Qt6::Core)
 add_test(NAME csv COMMAND csv-test)
+# The saved passwords of all places side by side.
+add_executable(password-list-test EXCLUDE_FROM_ALL
+    tests/passwordlisttest.cpp
+    src/app/passwordlist.cpp
+)
+target_include_directories(password-list-test PRIVATE src/app)
+target_link_libraries(password-list-test PRIVATE Qt6::Core)
+add_test(NAME password-list COMMAND password-list-test)
+# What is kept of a long output.
+add_executable(kept-output-test EXCLUDE_FROM_ALL
+    tests/keptoutputtest.cpp
+    src/app/keptoutput.cpp
+)
+target_include_directories(kept-output-test PRIVATE src/app)
+target_link_libraries(kept-output-test PRIVATE Qt6::Core)
+add_test(NAME kept-output COMMAND kept-output-test)
 # Which session logs are deleted, and input a server does not take.
 add_executable(limits-test EXCLUDE_FROM_ALL
     tests/limitstest.cpp
@@ -235,6 +296,7 @@ qt_add_executable(opsremote
     src/app/mainwindow_sessionwindow.cpp
     src/app/mainwindow_tabs.cpp
     src/app/mainwindow_connectioninfo.cpp
+    src/app/mainwindow_passwords.cpp
     src/app/mainwindow_tools.cpp
     src/app/mainwindow.h
     src/app/session.cpp
@@ -242,6 +304,10 @@ qt_add_executable(opsremote
     src/app/panedrag.cpp
     src/app/panebars.h
     src/app/panedrag.h
+    src/app/keptoutput.cpp
+    src/app/keptoutput.h
+    src/app/listarrow.cpp
+    src/app/listarrow.h
     src/app/roundedcorners.cpp
     src/app/roundedcorners.h
     src/app/statusindicators.cpp
@@ -269,6 +335,7 @@ qt_add_executable(opsremote
     src/app/statusline.cpp
     src/app/fieldcheck.cpp
     src/app/formcard.cpp
+    src/app/formlabels.cpp
     src/app/filedrop.cpp
     src/app/filedialogs.cpp
     src/app/clipboard.cpp
@@ -346,7 +413,13 @@ qt_add_executable(opsremote
     src/app/tablebox.cpp
     src/app/tabletest.cpp
     src/app/tabletest.h
+    src/app/looknamedialog.cpp
+    src/app/looknamedialog.h
+    src/app/looknames.cpp
     src/app/looks.cpp
+    src/app/themes.cpp
+    src/app/themes.h
+    themes/themes.qrc
     src/app/looks.h
     src/app/opsremotestyle.cpp
     src/app/opsremotestyle.h
@@ -367,7 +440,19 @@ qt_add_executable(opsremote
     src/app/seethrough.cpp
     src/app/seethroughtest.cpp
     src/app/themetest.cpp
+    src/app/checktitle.cpp
+    src/app/checktitle.h
     src/app/panelmenu.cpp
+    src/app/passworddialogs.cpp
+    src/app/passworddialogs.h
+    src/app/passwordlist.cpp
+    src/app/passwordlist.h
+    src/app/passwordspanel.cpp
+    src/app/passwordspanel.h
+    src/app/passwordstest.cpp
+    src/app/passwordstest.h
+    src/app/secretcopy.cpp
+    src/app/secretcopy.h
     src/app/panelmenu.h
     src/app/portforward.cpp
     src/app/proxy.cpp
@@ -375,6 +460,10 @@ qt_add_executable(opsremote
     src/app/portforward.h
     src/app/tunnels.cpp
     src/app/tunnels.h
+    src/app/infoicon.cpp
+    src/app/infoicon.h
+    src/app/settingsnavigation.cpp
+    src/app/settingsnavigation.h
     src/app/tunneleditor.cpp
     src/app/elidedcombobox.h
     src/app/tunneleditor.h
@@ -464,6 +553,8 @@ qt_add_executable(opsremote
     src/app/formstyle.cpp
     src/app/formstyle.h
     src/app/layoutcheck.cpp
+    src/app/paintedtexts.cpp
+    src/app/paintedtexts.h
     src/app/visualrules.cpp
     src/app/readable.cpp
     src/app/layoutcheck.h
@@ -567,9 +658,10 @@ add_custom_target(opsremote-data ALL
     COMMAND ${CMAKE_COMMAND} -E copy_directory
         "${CMAKE_CURRENT_SOURCE_DIR}/third_party/icon-themes"
         "${OPSREMOTE_DATA}/icons"
-    # Kvantum themes (GPL-3.0-or-later, see third_party/kvantum).
+    # Kvantum themes (GPL-3.0-or-later, see third_party/kvantum), as published;
+    # those that are ours are inside the program (themes/themes.qrc).
     COMMAND ${CMAKE_COMMAND} -E copy_directory
-        "${CMAKE_CURRENT_SOURCE_DIR}/third_party/kvantum/themes"
+        "${CMAKE_CURRENT_SOURCE_DIR}/third_party/kvantum/vendor"
         "${OPSREMOTE_DATA}/Kvantum"
     # The program's icon as a file, for the Linux taskbar entry (desktopentry.h).
     COMMAND ${CMAKE_COMMAND} -E copy

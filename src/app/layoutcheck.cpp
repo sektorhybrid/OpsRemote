@@ -5,7 +5,10 @@
 
 #include "elidedcombobox.h"
 #include "mainwindow.h"
+#include "nettools/toolpage.h"
 #include "picturecolours.h"
+#include "settingsnavigation.h"
+#include "statusindicators.h"
 #include "statusline.h"
 #include "visualrules.h"
 
@@ -17,6 +20,7 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDialog>
+#include <QDialogButtonBox>
 #include <QDir>
 #include <QEventLoop>
 #include <QFormLayout>
@@ -30,6 +34,7 @@
 #include <QMenu>
 #include <QAction>
 #include <QLabel>
+#include <QKeyEvent>
 #include <QLineEdit>
 #include <QListWidget>
 #include <QPlainTextEdit>
@@ -396,8 +401,9 @@ void picture(QWidget *window, const QString &name, Totals &totals)
     auto file = base + QStringLiteral(".png");
     for (int number = 2; folder.exists(file); ++number)
         file = QStringLiteral("%1-%2.png").arg(base).arg(number);
-    if (VisualRules::wanted() && !window->isActiveWindow()) {
-        window->activateWindow(); // looks draw one in the background paler
+    if (VisualRules::wanted() && !window->isActiveWindow() && window->windowType() != Qt::Popup) {
+        if (!VisualRules::bringToFront(window)) // looks draw one in the background paler
+            std::printf("layout note: not in front: %s\n", qPrintable(name));
         settle();
     }
     const auto shot = window->grab().toImage().convertToFormat(QImage::Format_RGB32);
@@ -405,6 +411,37 @@ void picture(QWidget *window, const QString &name, Totals &totals)
         ++totals.pictures;
     if (VisualRules::wanted())
         VisualRules::inspect(window, name, shot, file);
+    // What a page shows only further down.
+    static bool scrolling = false;
+    if (!VisualRules::wanted() || scrolling)
+        return;
+    scrolling = true;
+    for (auto *area : window->findChildren<QScrollArea *>()) {
+        auto *bar = area->verticalScrollBar();
+        const int before = bar->value();
+        for (int down = 1; area->isVisible() && bar->value() < bar->maximum() && down <= 20; ++down) {
+            bar->setValue(bar->value() + bar->pageStep());
+            settle();
+            picture(window, QStringLiteral("%1 / down %2").arg(name).arg(down), totals);
+        }
+        bar->setValue(before);
+    }
+    scrolling = false;
+}
+
+// The system cuts a title that has no room beside its buttons, at both ends on
+// some desktops ("og On to backup.examp", no. 171). Its frame is not in our
+// pictures: the room is counted.
+void inspectTitle(const QWidget *window, const QString &name, Totals &totals)
+{
+    constexpr int IconAndButtons = 150;
+    const int title = window->fontMetrics().horizontalAdvance(window->windowTitle());
+    const int room = window->width() - IconAndButtons;
+    // Half the screen is enough for any window.
+    if (window->windowType() == Qt::Sheet || title <= room || window->width() >= window->screen()->availableGeometry().width() / 2)
+        return;
+    ++totals.cut;
+    say(QStringLiteral("layout CUT %1: the window's title \"%2\" needs %3 px and has %4").arg(name, window->windowTitle()).arg(title).arg(room));
 }
 
 // The fields above and below the tabs (a session's name, host, port).
@@ -425,6 +462,11 @@ void inspectTabs(QWidget *window, const QString &name, Totals &totals)
                 continue;
             tools->setCurrentRow(row);
             settle();
+            // As after a run: a graph writes its scale only then.
+            for (auto *graph : window->findChildren<ToolGraph *>())
+                if (VisualRules::wanted() && graph->isVisible())
+                    for (const double value : {12.0, 18.0, 9.0, 31.0, 14.0})
+                        graph->add(value);
             const auto title = name + QStringLiteral(" / ") + tools->item(row)->text().trimmed();
             inspect(window, title, totals);
             picture(window, title, totals);
@@ -470,19 +512,31 @@ void checkPreferences(MainWindow &window, Totals &totals)
         if (!preferences->isVisible() || preferences->windowTitle() != QStringLiteral("Preferences"))
             continue;
         auto *pages = preferences->findChild<QStackedWidget *>();
-        QListWidget *navigation = nullptr;
-        for (auto *list : preferences->findChildren<QListWidget *>())
-            if (pages && !pages->isAncestorOf(list) && list->count() == pages->count())
-                navigation = list;
-        if (!navigation) {
+        auto *navigation = preferences->findChild<SettingsNavigation *>();
+        if (!pages || !navigation) {
             say(QStringLiteral("layout NOT SHOWN Preferences (no page list found)"));
             ++totals.notShown;
             return;
         }
-        for (int row = 0; row < navigation->count(); ++row) {
-            navigation->setCurrentRow(row);
+        for (int page = 0; page < navigation->pageCount(); ++page) {
+            navigation->showPage(page);
             settle();
-            inspectTabs(pages->currentWidget(), QStringLiteral("Preferences / ") + navigation->item(row)->text(), totals);
+            const auto title = QStringLiteral("Preferences / ") + navigation->pageName(page);
+            inspect(pages->currentWidget(), title, totals);
+            picture(pages->currentWidget(), title, totals);
+            for (const auto &name : navigation->cutNames()) {
+                say(QStringLiteral("layout CUT %1: \"%2\" in the list at the left").arg(title, name));
+                ++totals.cut;
+            }
+            // The list itself, at its longest.
+            if (title.endsWith(QStringLiteral("/ SSH")))
+                picture(preferences, QStringLiteral("Preferences"), totals);
+        }
+        for (int row = 0; row < navigation->count(); ++row) {
+            if (!navigation->item(row)->icon().isNull())
+                continue;
+            say(QStringLiteral("layout NOT SHOWN Preferences: no icon for %1").arg(navigation->item(row)->text()));
+            ++totals.notShown;
         }
         preferences->close();
         return;
@@ -524,6 +578,51 @@ QList<QWidget *> shownWindows()
     return shown;
 }
 
+// Enter in each field and list of a window presses no button but an answer
+// (no. 200: a port typed in Local Servers started the TFTP server). A button
+// that is pressed after all does not do its work.
+void pressEnter(QWidget *window, const QString &name, Totals &totals)
+{
+    if (!qobject_cast<QDialog *>(window))
+        return;
+    for (const auto *box : window->findChildren<QDialogButtonBox *>())
+        for (const auto *answer : box->findChildren<QPushButton *>())
+            if (answer->isDefault())
+                return;
+    QStringList pressed;
+    QObject here; // ends the connections
+    const auto buttons = window->findChildren<QAbstractButton *>();
+    for (auto *button : buttons)
+        QObject::connect(button, &QAbstractButton::pressed, &here, [button, &pressed] {
+            pressed.append(button->text());
+            button->blockSignals(true);
+        });
+    QList<QWidget *> places;
+    for (auto *edit : window->findChildren<QLineEdit *>())
+        if (!edit->isReadOnly())
+            places.append(qobject_cast<QAbstractSpinBox *>(edit->parentWidget()) ? edit->parentWidget() : edit);
+    for (auto *list : window->findChildren<QAbstractItemView *>())
+        if (!qobject_cast<QHeaderView *>(list))
+            places.append(list);
+    int fields = 0;
+    for (auto *field : std::as_const(places)) {
+        if (!field->isVisible() || !field->isEnabled())
+            continue;
+        field->setFocus();
+        QKeyEvent enter(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier, QStringLiteral("\r"));
+        QCoreApplication::sendEvent(field, &enter);
+        settle(150); // a button pressed by a key is let go later
+        for (auto *button : buttons)
+            button->blockSignals(false);
+        ++fields;
+    }
+    if (!pressed.isEmpty()) {
+        say(QStringLiteral("layout ENTER %1: Enter in a field presses \"%2\"").arg(name, pressed.constFirst()));
+        ++totals.cut;
+    }
+    say(QStringLiteral("layout enter %1: %2 fields").arg(name).arg(fields));
+}
+
 // Runs open() and checks the window it opens, then the windows behind that
 // one's "New…" and "Add…" buttons, and closes them again.
 void checkWindow(const QString &name, const std::function<void()> &open, Totals &totals, int depth = 0)
@@ -543,6 +642,7 @@ void checkWindow(const QString &name, const std::function<void()> &open, Totals 
             return;
         }
         const QPointer<QWidget> guard(opened);
+        inspectTitle(opened, name, totals);
         inspectTabs(opened, name, totals);
         static const QRegularExpression opens(QStringLiteral("^(New|Add|Generate|Create)\\b.*…$"));
         QList<QPointer<QAbstractButton>> buttons;
@@ -554,6 +654,8 @@ void checkWindow(const QString &name, const std::function<void()> &open, Totals 
             if (button)
                 checkWindow(name + QStringLiteral(" / ") + withoutMnemonic(button->text()),
                             [button] { button->click(); }, totals, depth + 1);
+        if (guard)
+            pressEnter(guard, name, totals);
         // SSH Tunnels fills itself anew for every kind, and shows More Options
         // as a panel: the window again with each of them.
         QPointer<QComboBox> kinds;
@@ -668,6 +770,37 @@ void checkTooltip(QWidget *window)
     say(QStringLiteral("layout NOT SHOWN a tooltip"));
 }
 
+// What is written only while something goes on: the status bar's parts
+// active, a message, a transfer, a prompt; then every open menu.
+void checkAtWork(MainWindow &window, const QString &name, Totals &totals)
+{
+    if (!VisualRules::wanted())
+        return;
+    for (auto *part : window.findChildren<StatusIndicator *>())
+        if (!part->stateText().isEmpty())
+            part->setState(part->stateText(), true);
+    const auto strips = window.findChildren<TabMessageStrip *>();
+    for (auto *strip : strips) {
+        strip->showEntry({QDateTime::currentDateTime(), QStringLiteral("The connection was lost")}, QStringLiteral("left"));
+        strip->showTransfer(QStringLiteral("backup.tar.gz"), true, 42, 3, QString());
+    }
+    settle();
+    picture(&window, name + QStringLiteral(" / at work"), totals);
+    for (auto *strip : strips) {
+        strip->clearTransfer();
+        strip->clear();
+    }
+    for (auto *menu : window.menuBar()->findChildren<QMenu *>()) {
+        menu->popup(window.mapToGlobal(QPoint(20, 40)));
+        settle();
+        if (menu->isVisible() && !menu->actions().isEmpty())
+            picture(menu, name + QStringLiteral(" / menu ") + withoutMnemonic(menu->title()), totals);
+        menu->close();
+    }
+    VisualRules::bringToFront(&window);
+    settle();
+}
+
 // The main window with its panes, then every window the menus open ("…").
 void checkOtherWindows(MainWindow &window, Totals &totals)
 {
@@ -675,6 +808,7 @@ void checkOtherWindows(MainWindow &window, Totals &totals)
     window.openLocalTerminal();
     settle(600);
     inspectTabs(&window, QStringLiteral("Main window"), totals);
+    checkAtWork(window, QStringLiteral("Main window"), totals);
     if (auto *tree = window.findChild<QTreeWidget *>(); tree && tree->topLevelItemCount() > 0)
         tree->setCurrentItem(tree->topLevelItem(0));
     // Checked on their own, or only a file chooser.
@@ -716,6 +850,7 @@ void checkConnected(MainWindow &window, int milliseconds)
                 continue;
             seen->append(top);
             const auto title = QStringLiteral("%1 / question %2").arg(name).arg(seen->size());
+            inspectTitle(top, title, *totals);
             inspect(top, title, *totals);
             picture(top, title, *totals);
         }

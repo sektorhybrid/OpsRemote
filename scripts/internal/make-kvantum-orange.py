@@ -1,16 +1,30 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 Thanos Athanasopoulos
-"""Makes the orange Kvantum themes from their originals (VARIANTS below): the
+"""Makes themes/made from the themes as their makers published them
+(third_party/kvantum/vendor, never edited): the few with a correction of ours
+(themes/fixes/<theme>.patch), and the orange ones (VARIANTS below): the
 themes' blue accents (buttons, selections, focus, sliders, links) become a
 pale, matte orange matching the OpsRemote icon; greys and other colours stay
-as they are. Themes with a grey selection get the accent there too."""
+as they are. Themes with a grey selection get the accent there too.
+The build lays themes/made over the originals (CMakeLists.txt).
+
+--check: writes nothing, fails when themes/made is not what this makes, or
+when the program (themes/themes.qrc) does not take one of its files."""
 import colorsys
+import filecmp
 import os
 import re
 import shutil
+import subprocess
+import sys
+import tempfile
 
-THEMES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "third_party", "kvantum", "themes")
+PROJECT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
+VENDOR = os.path.join(PROJECT, "third_party", "kvantum", "vendor")
+FIXES = os.path.join(PROJECT, "themes", "fixes")
+MADE = os.path.join(PROJECT, "themes", "made")
+RESOURCES = os.path.join(PROJECT, "themes", "themes.qrc")
 TINT_HUE = colorsys.rgb_to_hls(0xE0 / 255, 0x95 / 255, 0x5A / 255)[0]
 # #rrggbb, or #rrggbbaa (the alpha is kept).
 HEX = re.compile(r"#([0-9a-fA-F]{6})([0-9a-fA-F]{2})?\b")
@@ -75,9 +89,19 @@ def orange(match):
     return "#%02x%02x%02x" % tuple(round(c * 255) for c in (r, g, b)) + alpha
 
 
-def make(base, name, replacements):
-    source, target = os.path.join(THEMES, base), os.path.join(THEMES, name)
-    shutil.rmtree(target, ignore_errors=True)
+def make_fixed(themes, made):
+    """The corrected themes: whole in THEMES (the orange ones start there), the changed files in MADE."""
+    for patch in sorted(os.listdir(FIXES)):
+        with open(os.path.join(FIXES, patch)) as file:
+            changed = re.findall(r"^\+\+\+ b/(\S+)", file.read(), re.M)
+        subprocess.run(["patch", "-s", "-p1", "--fuzz=0", "--no-backup-if-mismatch", "-d", themes, "-i", os.path.abspath(os.path.join(FIXES, patch))], check=True)
+        for name in changed:
+            os.makedirs(os.path.dirname(os.path.join(made, name)), exist_ok=True)
+            shutil.copy(os.path.join(themes, name), os.path.join(made, name))
+
+
+def make(themes, made, base, name, replacements):
+    source, target = os.path.join(themes, base), os.path.join(made, name)
     os.makedirs(target)
     with open(os.path.join(source, base + ".svg")) as file:
         svg = file.read()
@@ -132,12 +156,34 @@ def make(base, name, replacements):
             file.write(f"{name}: {base} with its blue accents made orange by "
                        f"scripts/internal/make-kvantum-orange.py (OpsRemote, 2026).\n"
                        f"{base} itself:\n{origin}")
-    print(f"Wrote {target}")
+
+
+def files(folder):
+    return sorted(os.path.relpath(os.path.join(where, name), folder) for where, _, names in os.walk(folder) for name in names)
 
 
 def main():
-    for base, name, replacements in VARIANTS:
-        make(base, name, replacements)
+    with tempfile.TemporaryDirectory() as work:
+        themes, made = os.path.join(work, "themes"), os.path.join(work, "made")
+        shutil.copytree(VENDOR, themes)
+        make_fixed(themes, made)
+        for base, name, replacements in VARIANTS:
+            make(themes, made, base, name, replacements)
+        if sys.argv[1:] == ["--check"]:
+            other = sorted(set(files(made)) ^ set(files(MADE)))
+            other += [name for name in files(made) if name not in other and not filecmp.cmp(os.path.join(made, name), os.path.join(MADE, name), shallow=False)]
+            if other:
+                raise SystemExit("themes/made is not what make-kvantum-orange.py makes: " + ", ".join(other))
+            with open(RESOURCES, encoding="utf-8") as file:
+                inside = file.read()
+            left_out = [name for name in files(made) if f'<file alias="Kvantum/{name}">made/{name}</file>' not in inside]
+            if left_out:
+                raise SystemExit("themes/themes.qrc does not put these of themes/made into the program: " + ", ".join(left_out))
+            print(f"themes/made: {len(files(made))} files, as made from the originals")
+            return
+        shutil.rmtree(MADE, ignore_errors=True)
+        shutil.copytree(made, MADE)
+        print(f"Wrote {len(files(MADE))} files in themes/made")
 
 
 if __name__ == "__main__":

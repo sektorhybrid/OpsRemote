@@ -22,6 +22,8 @@ constexpr int InheritedRole = Qt::UserRole + 100;
 
 // The space before every field of a session window: the ↺ button's place,
 // kept free on rows without one so all fields start at the same line.
+constexpr int SlotGap = 4; // from the ↺ to the field
+
 int revertWidth()
 {
     static const int width = QToolButton().fontMetrics().horizontalAdvance(QStringLiteral("↺")) + 8;
@@ -36,7 +38,7 @@ QWidget *row(Control *control, Signal changed, std::function<bool()> own, std::f
     auto *widget = new QWidget;
     auto *layout = new QHBoxLayout(widget);
     layout->setContentsMargins(0, 0, 0, 0);
-    layout->setSpacing(4);
+    layout->setSpacing(SlotGap);
     auto *slot = new QWidget(widget);
     slot->setFixedWidth(revertWidth());
     auto *slotLayout = new QHBoxLayout(slot);
@@ -154,8 +156,8 @@ void applyInheritance(QWidget *editor)
                 auto *indented = new QWidget;
                 auto *layout = new QHBoxLayout(indented);
                 layout->setContentsMargins(0, 0, 0, 0);
-                layout->setSpacing(4);
-                layout->addSpacing(revertWidth());
+                // As far as in row(): a layout puts no gap of its own beside this.
+                layout->addSpacing(revertWidth() + SlotGap);
                 if (field) {
                     delete item;
                     field->setParent(indented);

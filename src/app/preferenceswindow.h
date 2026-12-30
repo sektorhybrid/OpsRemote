@@ -9,10 +9,9 @@
 
 class MainWindow;
 class QLineEdit;
-class QListWidget;
 class QStackedWidget;
-class QTabWidget;
 class SettingsCard;
+class SettingsNavigation;
 class SettingsPage;
 
 // Settings window in the style of Windows 11: pages listed on the left with a
@@ -39,13 +38,9 @@ private:
                     const QString &where, const QString &pageId, const QString &keywords,
                     const QStringList &targets = {});
     void markTargets(QWidget *page, const QStringList &targets);
-    // Pages added between beginCategory() and endCategory() become tabs of
-    // one category in the navigation list; others are categories of their own.
-    void beginCategory(const QString &id, const QString &title, const QString &iconName,
-                       int fallbackIcon);
-    void endCategory();
-    SettingsPage *addPage(const QString &id, const QString &title, const QString &iconName,
-                          int fallbackIcon);
+    // The pages added after a category belong to it.
+    void addCategory(const QString &id, const QString &title);
+    SettingsPage *addPage(const QString &id, const QString &title);
     void buildAppearancePage();
     void buildTerminalPage();
     void buildTabActivityCard(SettingsPage *page);
@@ -74,6 +69,8 @@ private:
     void buildProxyPage();
     SettingsPage *buildLooksPage();
     void buildPages();
+    // The list at the left as wide as its longest name.
+    void fitNavigation();
     // Builds every page again (after a look changed many settings at once).
     void rebuild();
     void buildSftpPage();
@@ -92,15 +89,14 @@ private:
 
     MainWindow *m_mainWindow = nullptr;
     QLineEdit *m_search = nullptr;
-    QListWidget *m_navigation = nullptr;
+    SettingsNavigation *m_navigation = nullptr;
     QStackedWidget *m_pages = nullptr;
     struct Category
     {
         QString id;
-        QTabWidget *tabs = nullptr; // nullptr: a single page
-        QList<SettingsPage *> pages;
+        int firstPage = 0;
     };
     QList<Category> m_categories;
-    bool m_inCategory = false;
+    QList<SettingsPage *> m_settingsPages;
     bool m_applyingStyle = false;
 };

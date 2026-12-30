@@ -8,10 +8,10 @@
 
 class QVariantAnimation;
 
-// Of the candidates, the first that stands out against background (a WCAG
-// contrast ratio of 3 or more), else the one that stands out most. Used for
-// marks that must show with every look.
-QColor visibleColor(const QColor &background, const QList<QColor> &candidates);
+// The look's own accent for marks and words that must show on ground: its
+// selection colour, its links' or amber or blue, whichever stands out first (a
+// contrast of 3 or more). A see-through one counts as it looks on ground (WhiteSur's selection, no. 170).
+QColor markColour(const QPalette &palette, const QColor &ground);
 
 // The mark of a background tab with new output: a dot beside its title,
 // painted by OpsRemote so it shows with every style. Pulsing, it fades

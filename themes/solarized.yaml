@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Thanos Athanasopoulos
+name: Solarized
+# The first one is the default. An id is what settings save: it never changes.
+flavors:
+  - id: solarized
+    name: Light
+    title: Solarized
+    colors: solarized-light
+    style: opsremote
+    icons: Papirus
+    terminal: SolarizedLight

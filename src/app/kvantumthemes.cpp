@@ -29,9 +29,23 @@ QString opsremoteKvantumConfigHome()
     return portableFilePath(QStringLiteral("settings"));
 }
 
-QString opsremoteKvantumDataDir()
+// Of the theme being made: OpsRemote's own ones are inside the program and go
+// before one of the same name in data, which is its maker's.
+static bool ownTheme = false;
+
+static QString makersFolder()
 {
     return portableFilePath(QStringLiteral("data"));
+}
+
+static QString ownFolder()
+{
+    return QStringLiteral(":/own");
+}
+
+QString opsremoteKvantumDataDir()
+{
+    return ownTheme ? ownFolder() : makersFolder();
 }
 
 // Kvantum's fallback theme (:/Kvantum/default.*) is in a static library, so
@@ -82,6 +96,8 @@ public:
         for (const auto group : {QPalette::Active, QPalette::Inactive}) {
             // See-through where it can be read: it fits fields of every colour.
             const QColor hint = palette.color(group, QPalette::PlaceholderText);
+            const QColor chosen = palette.color(group, QPalette::Highlight);
+            palette.setColor(group, QPalette::HighlightedText, Readable::onAccent(palette.color(group, QPalette::HighlightedText), mixed(base, chosen, chosen.alphaF())));
             if (contrastOf(mixed(base, hint, hint.alphaF()), base) < Readable::Hints)
                 palette.setColor(group, QPalette::PlaceholderText, readableShade(hint, {base}, Readable::Hints));
         }
@@ -229,7 +245,7 @@ private:
 
 QStringList KvantumThemes::available()
 {
-    QStringList themes = themesIn(opsremoteKvantumDataDir()) + themesIn(opsremoteKvantumConfigHome());
+    QStringList themes = themesIn(ownFolder()) + themesIn(makersFolder()) + themesIn(opsremoteKvantumConfigHome());
     themes.removeDuplicates();
     themes.sort(Qt::CaseInsensitive);
     return themes;
@@ -239,7 +255,7 @@ QList<QColor> KvantumThemes::colours(const QString &styleKey)
 {
     const QString theme = styleKey.mid(Prefix.size());
     // The user's copy first, as Kvantum itself prefers it.
-    for (const auto &folder : {opsremoteKvantumConfigHome(), opsremoteKvantumDataDir()}) {
+    for (const auto &folder : {opsremoteKvantumConfigHome(), ownFolder(), makersFolder()}) {
         const QString file = QDir(folder).filePath(QStringLiteral("Kvantum/%1/%1.kvconfig").arg(theme));
         if (!QFile::exists(file))
             continue;
@@ -271,6 +287,7 @@ QStyle *KvantumThemes::create(const QString &styleKey)
     if (!available().contains(theme))
         return nullptr;
     initKvantumResources();
+    ownTheme = themesIn(ownFolder()).contains(theme);
     // Kvantum reads its theme from kvantum.kvconfig when the style is made.
     const QString folder = QDir(opsremoteKvantumConfigHome()).filePath(QStringLiteral("Kvantum"));
     QDir().mkpath(folder);

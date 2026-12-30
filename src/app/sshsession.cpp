@@ -345,7 +345,7 @@ signals:
     void forwardConnectionFailed(int index, const QString &message);
     void forwardStats(int index, int connections, qint64 received, qint64 sent);
     void probeFinished(int id, bool reachable, const QString &message, int milliseconds);
-    void commandFinished(int id, int exitStatus, const QByteArray &output, bool truncated,
+    void commandFinished(int id, int exitStatus, const KeptOutput &output,
                          const QString &error, int milliseconds);
     void sideOpened(int id);
     void sideData(int id, const QByteArray &data);
@@ -1889,7 +1889,7 @@ void SshWorker::runCommand(int id, QByteArray command, bool terminal, int timeou
     timer.start();
     if (!m_session || m_finished) {
         sodium_memzero(file.data(), size_t(file.size()));
-        emit commandFinished(id, -1, {}, false, QStringLiteral("Not connected."), 0);
+        emit commandFinished(id, -1, KeptOutput(), QStringLiteral("Not connected."), 0);
         return;
     }
     if (!file.isEmpty()) {
@@ -1897,7 +1897,7 @@ void SshWorker::runCommand(int id, QByteArray command, bool terminal, int timeou
         const QString path = storeRemoteFile(file, &error);
         sodium_memzero(file.data(), size_t(file.size()));
         if (path.isEmpty()) {
-            emit commandFinished(id, -1, {}, false, error, int(timer.elapsed()));
+            emit commandFinished(id, -1, KeptOutput(), error, int(timer.elapsed()));
             return;
         }
         command = withRemoteFile(command, path, !keepFile);
@@ -1910,11 +1910,10 @@ void SshWorker::runCommand(int id, QByteArray command, bool terminal, int timeou
         const QString error = QStringLiteral("The server refused to run the command: %1").arg(lastError());
         if (channel)
             ssh_channel_free(channel);
-        emit commandFinished(id, -1, {}, false, error, int(timer.elapsed()));
+        emit commandFinished(id, -1, KeptOutput(), error, int(timer.elapsed()));
         return;
     }
-    QByteArray output;
-    bool truncated = false;
+    KeptOutput output(outputLimit);
     QString error;
     char buffer[16384];
     for (;;) {
@@ -1944,11 +1943,8 @@ void SshWorker::runCommand(int id, QByteArray command, bool terminal, int timeou
             if (count <= 0)
                 continue;
             read = true;
-            // Past the limit the rest is read and dropped, so the command
-            // can finish.
-            const int room = qMax(0, outputLimit - int(output.size()));
-            output.append(buffer, qMin(count, room));
-            truncated = truncated || count > room;
+            // All of it is read, so the command can finish.
+            output.append(buffer, count);
         }
         if (!error.isEmpty() || (!open && !read))
             break;
@@ -1973,7 +1969,8 @@ void SshWorker::runCommand(int id, QByteArray command, bool terminal, int timeou
     ssh_channel_close(channel);
     ssh_channel_free(channel);
     schedulePump();
-    emit commandFinished(id, status, output, truncated, error, int(timer.elapsed()));
+    output.finish();
+    emit commandFinished(id, status, output, error, int(timer.elapsed()));
 }
 
 void SshWorker::openSide(int id, const QString &host, quint16 port, const QByteArray &script)

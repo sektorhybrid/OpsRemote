@@ -1,0 +1,43 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Thanos Athanasopoulos
+name: Mojave
+overrides:
+  control: {height: theme}  # as its makers drew it
+  list: {arrow: pointed}
+# accent: for the preview; Mojave selects in grey, its buttons have the colour.
+# The first one is the default. An id is what settings save: it never changes.
+flavors:
+  - id: kvantum-mojave
+    name: Light
+    title: Mojave
+    colors: system
+    style: kvantum:KvMojaveLight
+    accent: "#3273c3"
+    icons: WhiteSur
+    terminal: Atom One Light
+  - id: kvantum-mojave-orange
+    name: Light Orange
+    title: Mojave Orange
+    colors: system
+    style: kvantum:KvMojaveLightOrange
+    accent: "#c07d49"
+    main_button: "#c4743a"  # white letters can be read on it (user, 2026-12-29)
+    icons: Papirus-Orange
+    terminal: Nord
+  - id: kvantum-mojave-dark
+    name: Dark
+    title: Mojave Dark
+    colors: system
+    style: kvantum:KvMojave
+    accent: "#3273c3"
+    icons: WhiteSur-Dark
+    terminal: Apple System Colors
+  - id: kvantum-mojave-dark-orange
+    name: Dark Orange
+    title: Mojave Dark Orange
+    colors: system
+    style: kvantum:KvMojaveDarkOrange
+    accent: "#c07d49"
+    main_button: "#c4743a"  # white letters can be read on it (user, 2026-12-29)
+    icons: WhiteSur-Dark-Orange
+    terminal: Apple System Colors

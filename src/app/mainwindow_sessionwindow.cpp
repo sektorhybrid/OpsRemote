@@ -104,6 +104,8 @@ MainWindow::SessionWindow MainWindow::buildSessionWindow(QDialog &dialog, const 
     window.name = new QLineEdit(value.name, &dialog);
     window.protocol = new QComboBox(&dialog);
     window.protocol->addItems(sessionProtocols());
+    // Shown, not offered: a session saved on Windows still says what it is.
+    markOtherSystem(window.protocol, window.protocol->findText(QStringLiteral("WSL")), Platform::Feature::WslSessions);
     // Before the protocol's tabs are made, which show for the chosen one.
     if (!value.protocol.isEmpty())
         window.protocol->setCurrentText(value.protocol);
@@ -136,15 +138,12 @@ MainWindow::SessionWindow MainWindow::buildSessionWindow(QDialog &dialog, const 
     window.local = addLocalSessionTab(protocolCombo, window.appearance, value.local, window.password, value.id);
     connectHostField(protocolCombo, window.host, window.port);
     // Mosh needs the mosh program on this computer.
-    auto *moshNote = new AvailabilityNote(
-        [protocolCombo] {
+    auto *moshNote = AvailabilityNote::beside(
+        protocolCombo, [protocolCombo] {
             return protocolCombo->currentText() == QStringLiteral("Mosh") ? LocalResources::moshProblem()
                                                                           : QString();
         },
-        {}, &dialog);
-    int protocolRow = -1;
-    form->getWidgetPosition(protocolCombo, &protocolRow, nullptr);
-    form->insertRow(protocolRow + 1, QString(), moshNote);
+        {});
     connect(protocolCombo, &QComboBox::currentTextChanged, moshNote, &AvailabilityNote::check);
     window.rdp = addProtocolOptions(form, protocolCombo, QStringLiteral("RDP"), new RdpOptionsEditor(value.rdp, loadRdpDefaults()));
     window.vnc = addProtocolOptions(form, protocolCombo, QStringLiteral("VNC"), new VncOptionsEditor(value.vnc, loadVncDefaults()));
@@ -1054,175 +1053,11 @@ QList<QPair<QString, QString>> MainWindow::jumpHostChoices() const
     return choices;
 }
 
-// Preferences → Security → Password storage: copies saved passwords from the
-// vault to the system store, or the saved sessions' ones back. A window
-// shows first what would happen (passwords themselves are never shown):
-// new ones are added, ones the target has with another value are replaced
-// only when ticked. Returns what happened, for a message; empty when the
-// user cancelled.
-QString MainWindow::copyPasswords(bool toSystem)
-{
-    QString why;
-    if (!SystemCredentials::isAvailable(&why))
-        return why;
-    if (m_vault.exists() && !m_vault.isUnlocked() && !ensureVaultUnlocked())
-        return QStringLiteral("The vault stays locked; nothing was copied.");
-    if (!toSystem && !m_vault.exists() && !ensureVaultUnlocked())
-        return QStringLiteral("There is no vault to copy into.");
-
-    // What would be copied, and what the target holds for it now.
-    struct Entry
-    {
-        QString key, name, password;
-        enum { New, Same, Different } status;
-    };
-    QList<Entry> entries;
-    const auto nameOf = [this](const QString &key) {
-        for (const auto &session : std::as_const(m_sessions))
-            if (session.id == key)
-                return session.name;
-        if (key.startsWith(QStringLiteral("tunnel:")))
-            return QStringLiteral("SSH tunnel to %1").arg(key.section(QLatin1Char(':'), 1));
-        return key; // not a session's password
-    };
-    const auto add = [&](const QString &key, const QString &password, const QString &existing) {
-        entries.append({key, nameOf(key), password,
-                        existing.isEmpty() ? Entry::New
-                        : existing == password ? Entry::Same
-                                               : Entry::Different});
-    };
-    if (toSystem) {
-        for (const auto &key : m_vault.vaultKeys())
-            add(key, m_vault.vaultPassword(key), SystemCredentials::read(key));
-    } else {
-        for (const auto &session : std::as_const(m_sessions)) {
-            const QString password = SystemCredentials::read(session.id);
-            if (!password.isEmpty())
-                add(session.id, password, m_vault.vaultPassword(session.id));
-        }
-        QSet<QString> seen;
-        for (const auto &tunnel : loadTunnels()) {
-            const QString key = tunnelPasswordKey(tunnel.server);
-            if (!key.startsWith(QStringLiteral("tunnel:")) || seen.contains(key))
-                continue;
-            seen.insert(key);
-            const QString password = SystemCredentials::read(key);
-            if (!password.isEmpty())
-                add(key, password, m_vault.vaultPassword(key));
-        }
-    }
-    const auto target = toSystem ? SystemCredentials::name() : QStringLiteral("the vault");
-    if (entries.isEmpty())
-        return QStringLiteral("There are no saved passwords to copy to %1.").arg(target);
-    std::sort(entries.begin(), entries.end(), [](const Entry &a, const Entry &b) {
-        return a.name.localeAwareCompare(b.name) < 0;
-    });
-    int counts[3] = {0, 0, 0};
-    for (const auto &entry : entries)
-        ++counts[entry.status];
-
-    QDialog dialog(QApplication::activeWindow() ? QApplication::activeWindow() : this);
-    dialog.setWindowTitle(QStringLiteral("Copy Passwords to %1").arg(toSystem ? QStringLiteral("the System Store")
-                                                                              : QStringLiteral("the Vault")));
-    dialog.setSizeGripEnabled(true);
-    auto *layout = new QVBoxLayout(&dialog);
-    auto *summary = new QLabel(QStringLiteral("<b>New: %1</b> · Same: %2 · <b>Different: %3</b>")
-                                   .arg(counts[Entry::New]).arg(counts[Entry::Same]).arg(counts[Entry::Different]));
-    summary->setTextFormat(Qt::RichText);
-    layout->addWidget(summary);
-    auto *explanation = new QLabel(
-        QStringLiteral("New passwords are added to %1. A different one replaces the one there only "
-                       "if you tick it. Nothing is deleted, and the passwords are not shown.")
-            .arg(target));
-    explanation->setWordWrap(true);
-    layout->addWidget(explanation);
-    if (toSystem) {
-        auto *warning = new QLabel(QStringLiteral(
-            "The system store opens with your login, while the vault needs its own master "
-            "password: copied passwords are protected less there."));
-        warning->setWordWrap(true);
-        warning->setStyleSheet(QStringLiteral("color: palette(placeholder-text);"));
-        layout->addWidget(warning);
-    }
-    auto *table = new QTableWidget(int(entries.size()), 3);
-    table->setHorizontalHeaderLabels({QStringLiteral("Password of"), QStringLiteral("In %1").arg(target),
-                                      QStringLiteral("Replace")});
-    table->verticalHeader()->hide();
-    table->setEditTriggers(QAbstractItemView::NoEditTriggers);
-    table->setSelectionMode(QAbstractItemView::NoSelection);
-    table->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
-    QList<QCheckBox *> replaceBoxes;
-    for (int row = 0; row < entries.size(); ++row) {
-        const auto &entry = entries.at(row);
-        table->setItem(row, 0, new QTableWidgetItem(entry.name));
-        table->setItem(row, 1, new QTableWidgetItem(entry.status == Entry::New    ? QStringLiteral("not there: added")
-                                                    : entry.status == Entry::Same ? QStringLiteral("the same")
-                                                                                  : QStringLiteral("different")));
-        if (entry.status == Entry::Different) {
-            auto *box = new QCheckBox;
-            box->setToolTip(QStringLiteral("Replace the password in %1 with this one").arg(target));
-            table->setCellWidget(row, 2, box);
-            replaceBoxes.append(box);
-        } else {
-            replaceBoxes.append(nullptr);
-        }
-    }
-    layout->addWidget(new TableBox(table), 1);
-    new PanelMenu(table, [] { return QStringList{QStringLiteral("passwords-compared")}; });
-    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Cancel);
-    auto *copy = buttons->addButton(QStringLiteral("Copy"), QDialogButtonBox::AcceptRole);
-    if (counts[Entry::Different] > 0) {
-        auto *all = buttons->addButton(QStringLiteral("Replace All"), QDialogButtonBox::ActionRole);
-        auto *none = buttons->addButton(QStringLiteral("Replace None"), QDialogButtonBox::ActionRole);
-        for (auto [button, on] : {std::pair{all, true}, std::pair{none, false}})
-            QObject::connect(button, &QPushButton::clicked, &dialog, [replaceBoxes, on] {
-                for (auto *box : replaceBoxes)
-                    if (box)
-                        box->setChecked(on);
-            });
-    }
-    copy->setDefault(true);
-    QObject::connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
-    QObject::connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
-    layout->addWidget(buttons);
-    dialog.resize(560, 420);
-    if (dialog.exec() != QDialog::Accepted) {
-        for (auto &entry : entries)
-            entry.password.fill(QChar(0));
-        return QString();
-    }
-
-    int added = 0, replaced = 0;
-    QStringList problems;
-    for (int row = 0; row < entries.size(); ++row) {
-        auto &entry = entries[row];
-        const bool write = entry.status == Entry::New
-                           || (entry.status == Entry::Different && replaceBoxes.at(row)->isChecked());
-        if (write) {
-            QString error;
-            const bool ok = toSystem ? SystemCredentials::write(entry.key, entry.password, &error)
-                                     : m_vault.setVaultPassword(entry.key, entry.password, &error);
-            if (ok)
-                ++(entry.status == Entry::New ? added : replaced);
-            else
-                problems.append(error);
-        }
-        entry.password.fill(QChar(0));
-    }
-    problems.removeDuplicates();
-    QString message = QStringLiteral("%1 added and %2 replaced in %3; %4 left as they were.")
-                          .arg(added).arg(replaced).arg(target)
-                          .arg(entries.size() - added - replaced);
-    if (!problems.isEmpty())
-        message += QStringLiteral("\n\n") + problems.join(QLatin1Char('\n'));
-    return message;
-}
-
 // "Keep the password in": the session's own store, or the Preferences'.
 QComboBox *MainWindow::passwordStoreChoice(const QString &value, QWidget *parent) const
 {
-    static const QHash<QString, QString> labels{{QStringLiteral("vault"), QStringLiteral("OpsRemote vault")},
-                                                {QStringLiteral("system"), QStringLiteral("System credential store")},
+    static const QHash<QString, QString> labels{{QStringLiteral("vault"), QStringLiteral("Vault")},
+                                                {QStringLiteral("system"), QStringLiteral("System")},
                                                 {QStringLiteral("both"), QStringLiteral("Both")}};
     auto *box = new QComboBox(parent);
     addInheritedItem(box, labels.value(m_security.passwordStore), QString());

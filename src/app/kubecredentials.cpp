@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Thanos Athanasopoulos
 
 #include "kubecredentials.h"
+#include "accentbutton.h"
 #include "panelmenu.h"
 #include "tablebox.h"
 #include "filedialogs.h"
@@ -184,6 +185,7 @@ KubeCredentialsWindow::KubeCredentialsWindow(Read read, Write write, Remove remo
     layout->addLayout(buttons);
     auto *close = new QDialogButtonBox(QDialogButtonBox::Close, this);
     layout->addWidget(close);
+    noButtonOnEnter(this);
     connect(close, &QDialogButtonBox::rejected, this, &QDialog::reject);
     connect(import, &QPushButton::clicked, this, &KubeCredentialsWindow::importFile);
     connect(pasteButton, &QPushButton::clicked, this, &KubeCredentialsWindow::paste);

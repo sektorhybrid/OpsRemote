@@ -3,14 +3,20 @@
 
 #pragma once
 
+#include "accentbutton.h"
+#include "listarrow.h"
+#include "picturecolours.h"
 #include "readable.h"
 #include "seethrough.h"
+#include "themes.h"
 
+#include <QBoxLayout>
 #include <QImage>
 #include <QMainWindow>
 #include <QMap>
 #include <QMenuBar>
 #include <QPainter>
+#include <QPainterPath>
 #include <QStyleOption>
 #include <QToolBar>
 
@@ -22,6 +28,11 @@ class SeeThroughLayer
 {
 public:
     virtual ~SeeThroughLayer() = default;
+    // The sizes laid over the style (themes/baseline.yaml).
+    void setValues(const ThemeValues &values) { m_values = values; }
+
+protected:
+    ThemeValues m_values;
 };
 
 // Any style (Base), with what OpsRemote adds to all of them: one solid colour
@@ -34,8 +45,49 @@ class SeeThroughStyle : public Base, public SeeThroughLayer
 public:
     using Base::Base;
 
+    using Base::polish;
+    void polish(QWidget *widget) override
+    {
+        Base::polish(widget);
+        if (m_values.gap >= 0 && m_values.rows >= 0 && widget->layout())
+            spaceRows(widget->layout());
+    }
+
+    int pixelMetric(QStyle::PixelMetric metric, const QStyleOption *option = nullptr, const QWidget *widget = nullptr) const override
+    {
+        switch (metric) {
+        case QStyle::PM_LayoutHorizontalSpacing:
+            return m_values.gap >= 0 ? m_values.gap : Base::pixelMetric(metric, option, widget);
+        case QStyle::PM_LayoutVerticalSpacing:
+            return m_values.rows >= 0 ? m_values.rows : Base::pixelMetric(metric, option, widget);
+        case QStyle::PM_LayoutLeftMargin:
+        case QStyle::PM_LayoutTopMargin:
+        case QStyle::PM_LayoutRightMargin:
+        case QStyle::PM_LayoutBottomMargin:
+            return m_values.edge >= 0 ? m_values.edge : Base::pixelMetric(metric, option, widget);
+        default:
+            return Base::pixelMetric(metric, option, widget);
+        }
+    }
+
+    QSize sizeFromContents(QStyle::ContentsType type, const QStyleOption *option, const QSize &contents, const QWidget *widget = nullptr) const override
+    {
+        QSize size = Base::sizeFromContents(type, option, contents, widget);
+        const bool control = type == QStyle::CT_PushButton || type == QStyle::CT_LineEdit || type == QStyle::CT_ComboBox || type == QStyle::CT_SpinBox;
+        // One height for all; a larger text of the user's gets its room.
+        if (control && m_values.control > 0)
+            size.setHeight(qMax(m_values.control, (option ? option->fontMetrics.height() : 0) + m_values.controlRoom));
+        if (type == QStyle::CT_ItemViewItem && option && size.height() > 0)
+            size.setHeight(qMax(size.height(), option->fontMetrics.height() + m_values.listRoom));
+        return size;
+    }
+
     void drawPrimitive(QStyle::PrimitiveElement element, const QStyleOption *option, QPainter *painter, const QWidget *widget = nullptr) const override
     {
+        if (element == QStyle::PE_IndicatorBranch && (option->state & QStyle::State_Children)) {
+            paintListArrow(option, painter, widget);
+            return;
+        }
         if (element == QStyle::PE_Widget && widget && widget->isWindow()) {
             painter->fillRect(option->rect, middleColour(option, widget));
             return;
@@ -60,6 +112,12 @@ public:
         // lets a little through.
         if (element == QStyle::PE_PanelItemViewItem && widget && (option->state & QStyle::State_Selected) && SeeThrough::solid(SeeThrough::Part::Tables) < 1)
             painter->fillRect(option->rect, SeeThrough::solidGround(widget));
+        // Before the first cell of a selected line, where a tree has its arrows:
+        // the cells' own pale colour (TableCells).
+        if (element == QStyle::PE_PanelItemViewRow && (option->state & QStyle::State_Selected) && widget && widget->parentWidget() && widget->parentWidget()->inherits("TableBox")) {
+            painter->fillRect(option->rect, mixed(option->palette.color(QPalette::Base), accentColour(option->palette), 0.24));
+            return;
+        }
         // Every second line of a table, shaded over its ground.
         if (const auto *item = qstyleoption_cast<const QStyleOptionViewItem *>(option);
             item && element == QStyle::PE_PanelItemViewRow && !(item->state & QStyle::State_Selected)) {
@@ -84,9 +142,10 @@ public:
         // Dark icons on a dark tool bar, or on a dark button.
         const auto *button = element == QStyle::CE_ToolButtonLabel && widget ? qstyleoption_cast<const QStyleOptionToolButton *>(option) : nullptr;
         const auto *bar = button ? qobject_cast<const QToolBar *>(widget->parentWidget()) : nullptr;
-        if (button && !button->icon.isNull() && (bar || !(button->state & QStyle::State_AutoRaise))) {
+        if (button && !button->icon.isNull()) {
+            const bool flat = !bar && (button->state & QStyle::State_AutoRaise); // on the window itself
             QStyleOptionToolButton readable(*button);
-            readable.icon = Readable::icon(button->icon, button->iconSize, widget->devicePixelRatioF(), behindIcon(option, bar));
+            readable.icon = Readable::icon(button->icon, button->iconSize, widget->devicePixelRatioF(), flat ? option->palette.color(QPalette::Window) : behindIcon(option, bar));
             Base::drawControl(element, &readable, painter, widget);
             return;
         }
@@ -105,6 +164,65 @@ public:
     }
 
 private:
+    // The lines of a tree are the style's, with room for the arrow, which is ours.
+    void paintListArrow(const QStyleOption *option, QPainter *painter, const QWidget *widget) const
+    {
+        QStyleOptionViewItem lines;
+        if (const auto *item = qstyleoption_cast<const QStyleOptionViewItem *>(option))
+            lines = *item;
+        else
+            lines.QStyleOption::operator=(*option);
+        lines.state &= ~QStyle::State_Children;
+        QPainterPath around, room;
+        around.addRect(option->rect);
+        room.addEllipse(QRectF(option->rect).center(), ListArrow::Room, ListArrow::Room);
+        painter->save();
+        painter->setClipPath(around.subtracted(room), Qt::IntersectClip);
+        Base::drawPrimitive(QStyle::PE_IndicatorBranch, &lines, painter, widget);
+        painter->restore();
+        const QColor base = option->palette.color(QPalette::Active, QPalette::Base);
+        ListArrow::paint(painter, option->rect, listArrow(option, widget), option->state & QStyle::State_Open, option->direction == Qt::RightToLeft,
+                         Readable::quieter(option->palette.color(QPalette::Active, QPalette::Text), base, 0.8, Readable::Texts));
+    }
+
+    ListArrow::Kind listArrow(const QStyleOption *option, const QWidget *widget) const
+    {
+        if (ListArrow::chosen() != ListArrow::Kind::AsTheme)
+            return ListArrow::chosen();
+        if (m_values.listArrow != ListArrow::Kind::AsTheme)
+            return m_values.listArrow;
+        if (!m_listArrow) { // a theme of the user's: as its own one looks
+            constexpr int Side = 24, Scale = 4;
+            QStyleOptionViewItem closed;
+            closed.QStyleOption::operator=(*option);
+            closed.rect = QRect(0, 0, Side, Side);
+            closed.state = QStyle::State_Children | QStyle::State_Enabled | QStyle::State_Active;
+            closed.direction = Qt::LeftToRight;
+            QImage image(Side * Scale, Side * Scale, QImage::Format_ARGB32_Premultiplied);
+            image.setDevicePixelRatio(Scale);
+            image.fill(Qt::transparent);
+            QPainter painter(&image);
+            Base::drawPrimitive(QStyle::PE_IndicatorBranch, &closed, &painter, widget);
+            painter.end();
+            m_listArrow = ListArrow::recognised(image);
+        }
+        return *m_listArrow;
+    }
+
+    // A row inside a column or a form takes the column's spacing, meant for lines one
+    // below the other: its parts get the one for side by side.
+    void spaceRows(QLayout *layout) const
+    {
+        for (int at = 0; at < layout->count(); ++at) {
+            auto *inner = layout->itemAt(at)->layout();
+            if (!inner)
+                continue;
+            if (auto *row = qobject_cast<QHBoxLayout *>(inner); row && !qobject_cast<QHBoxLayout *>(layout) && (row->spacing() < 0 || row->spacing() == m_values.rows))
+                row->setSpacing(m_values.gap);
+            spaceRows(inner);
+        }
+    }
+
     // Some themes shade their windows, which shows as stripes on large ones:
     // one colour everywhere, the middle of what the theme draws.
     QColor middleColour(const QStyleOption *option, const QWidget *widget) const
@@ -117,7 +235,9 @@ private:
         QStyleOption small(*option);
         small.rect = QRect(0, 0, Side, Side);
         QImage image(small.rect.size(), QImage::Format_ARGB32_Premultiplied);
-        image.fill(plain);
+        // Never see-through, as WhiteSur light has it for windows behind others:
+        // what was there before would stay under it (2026-12-29).
+        image.fill(plain.rgb());
         QPainter painter(&image);
         Base::drawPrimitive(QStyle::PE_Widget, &small, &painter, widget);
         painter.end();
@@ -199,6 +319,7 @@ private:
         m_inside = false;
     }
 
+    mutable std::optional<ListArrow::Kind> m_listArrow;
     mutable QMap<std::tuple<QRgb, bool, bool>, QColor> m_middles;
     mutable QMap<std::pair<QRgb, bool>, QColor> m_behindIcons;
     static inline bool m_inside = false; // for all: a style may draw through another

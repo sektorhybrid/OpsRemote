@@ -38,10 +38,11 @@ public:
     // Whether using this entry needs the master password now.
     bool needsUnlock(const QString &key) const;
     bool needsVault(const QString &key) const { return storeFor(key) != PasswordStore::System; }
-    // The vault's own entries, for copying between the stores.
+    // The vault's own entries, whichever store each one uses.
     QStringList vaultKeys() const;
     QString vaultPassword(const QString &key) const;
     bool setVaultPassword(const QString &key, const QString &password, QString *error = nullptr);
+    bool removeVaultPassword(const QString &key, QString *error = nullptr);
 
     explicit CredentialVault(QString filePath);
     ~CredentialVault();
@@ -53,6 +54,9 @@ public:
     bool isUnlocked() const;
     bool initialize(const QString &masterPassword, QString *error = nullptr);
     bool unlock(const QString &masterPassword, QString *error = nullptr);
+    // Whether this is the master password; an open vault stays open, and a
+    // locked one locked.
+    bool isMasterPassword(const QString &masterPassword, QString *error = nullptr) const;
     bool setPassword(const QString &sessionId, const QString &password,
                      QString *error = nullptr);
     // For a connection that is not saved (typed with its password): kept in

@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Thanos Athanasopoulos
 
 #include "splittab.h"
+#include "tabactivity.h"
 #include "terminalpage.h"
 
 #include <QApplication>
@@ -37,7 +38,7 @@ protected:
         if (!m_highlighted)
             return;
         QPainter painter(this);
-        painter.setPen(palette().color(QPalette::Highlight));
+        painter.setPen(markColour(palette(), palette().color(QPalette::Window)));
         painter.drawRect(rect().adjusted(0, 0, -1, -1));
     }
 

@@ -4,20 +4,28 @@
 #include "visualrules.h"
 
 #include "accentbutton.h"
+#include "paintedtexts.h"
 #include "picturecolours.h"
 #include "tablebox.h"
 
 #include <QAbstractButton>
+#include <QAbstractItemDelegate>
 #include <QAbstractItemView>
 #include <QAbstractScrollArea>
 #include <QAbstractSpinBox>
 #include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
+#include <QDialog>
+#include <QDialogButtonBox>
+#include <QEventLoop>
+#include <QFormLayout>
+#include <QGridLayout>
 #include <QHeaderView>
 #include <QImage>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMenu>
 #include <QMenuBar>
 #include <QPainter>
 #include <QPlainTextEdit>
@@ -28,10 +36,13 @@
 #include <QStyle>
 #include <QStyleOption>
 #include <QTabBar>
+#include <QTimer>
 #include <QToolButton>
 #include <QTreeView>
 
+#include <algorithm>
 #include <cstdio>
+#include <typeinfo>
 
 namespace {
 
@@ -39,8 +50,17 @@ namespace {
 constexpr double Texts = 4.5, Hints = 3, OnAccent = 3;
 // The edges of small letters are paler than their colour.
 constexpr double Edges = 0.9;
+// Its colour is known, but a button's ground goes from light to dark.
+constexpr double Shades = 0.95;
 // A picture without words.
 constexpr double Icons = 2;
+
+// A place already looked at, and what was asked of its text.
+struct Asked
+{
+    QRect where;
+    double least;
+};
 
 struct Place
 {
@@ -48,6 +68,7 @@ struct Place
     QString name;
     const QImage &picture;
     QString file;
+    mutable QList<Asked> asked;
 };
 
 QString plain(QString text)
@@ -75,7 +96,8 @@ QImage cut(const Place &place, const QRect &where)
     return place.picture.copy(QRectF(where.x() * scale, where.y() * scale, where.width() * scale, where.height() * scale).toRect());
 }
 
-void readable(const Place &place, const QWidget *widget, const QRect &part, const QString &text, double least, const char *rule = "READABLE")
+// colour: what the text is written in, when that is known; else it is looked for.
+void readable(const Place &place, const QWidget *widget, const QRect &part, const QString &text, double least, const char *rule = "READABLE", const QColor &colour = {})
 {
     const QRect where = seen(place, widget, part);
     // Half a line at the edge of a list tells nothing.
@@ -86,10 +108,13 @@ void readable(const Place &place, const QWidget *widget, const QRect &part, cons
     const auto *top = place.window->childAt(where.center());
     if (top && top != widget && !widget->isAncestorOf(top) && !top->isAncestorOf(widget))
         return;
+    if (qstrcmp(rule, "READABLE") == 0) // a picture beside a text asks less
+        place.asked.append({where, least});
     const QImage image = cut(place, where);
-    const QColor ground = mainColour(image), clearest = clearestColour(image, ground);
+    const QColor ground = mainColour(image, colour.isValid() ? mixed(mainColour(image), colour, colour.alphaF()) : QColor());
+    const QColor clearest = colour.isValid() ? mixed(ground, colour, colour.alphaF()) : clearestColour(image, ground);
     const double value = contrastOf(ground, clearest);
-    if (value < least * Edges)
+    if (value < least * (colour.isValid() ? Shades : Edges))
         fault(place, rule, widget, text, QStringLiteral("contrast %1, at least %2: %3 on %4")
               .arg(value, 0, 'f', 1).arg(least).arg(clearest.name(), ground.name()), where);
 }
@@ -128,16 +153,16 @@ void readableTexts(const Place &place, const QWidget *widget)
                          header->model()->headerData(section, Qt::Horizontal).toString(), Texts);
     } else if (auto *view = qobject_cast<const QAbstractItemView *>(widget)) {
         readableCells(place, view);
-    } else if (auto *label = qobject_cast<const QLabel *>(widget)) {
-        readable(place, label, all, label->text(), Texts);
     } else if (auto *tabs = qobject_cast<const QTabBar *>(widget)) {
         // Not a tab half under the arrows at the end.
         int end = tabs->width();
         for (const auto *arrow : tabs->findChildren<QToolButton *>(Qt::FindDirectChildrenOnly))
             if (arrow->isVisible())
                 end = qMin(end, arrow->x());
+        // Nor one half gone at the start, under the torn edge there.
+        const int start = tabs->count() && tabs->tabRect(0).left() < 0 ? 20 : 0;
         for (int tab = 0; tab < tabs->count(); ++tab)
-            if (tabs->isTabVisible(tab) && tabs->isTabEnabled(tab) && tabs->tabRect(tab).right() <= end)
+            if (tabs->isTabVisible(tab) && tabs->isTabEnabled(tab) && tabs->tabRect(tab).left() >= start && tabs->tabRect(tab).right() <= end)
                 readable(place, tabs, tabs->tabRect(tab).adjusted(6, 5, -6, -5), tabs->tabText(tab), tab == tabs->currentIndex() ? OnAccent : Texts);
     } else if (auto *button = qobject_cast<const QAbstractButton *>(widget)) {
         QRect inside = all.adjusted(5, 4, -5, -4);
@@ -183,6 +208,50 @@ void readableTexts(const Place &place, const QWidget *widget)
     }
 }
 
+// Whether this part is shown as not available, paler on purpose.
+bool inactive(const QWidget *widget, const QPoint &where)
+{
+    if (const auto *view = qobject_cast<const QAbstractItemView *>(widget->parentWidget()); view && view->viewport() == widget) {
+        const QModelIndex cell = view->indexAt(where);
+        return cell.isValid() && !cell.flags().testFlag(Qt::ItemIsEnabled);
+    }
+    if (const auto *tabs = qobject_cast<const QTabBar *>(widget))
+        return tabs->tabAt(where) >= 0 && !tabs->isTabEnabled(tabs->tabAt(where));
+    if (const auto *menu = qobject_cast<const QMenu *>(widget))
+        return menu->actionAt(where) && !menu->actionAt(where)->isEnabled();
+    if (const auto *menus = qobject_cast<const QMenuBar *>(widget))
+        return menus->actionAt(where) && !menus->actionAt(where)->isEnabled();
+    return !widget->isEnabled();
+}
+
+// Every text as it is painted, whoever paints it: the kinds above are asked
+// for their text, others have none to give (the status bar's "Encrypted",
+// no. 170), and a list's line can have two, of which only the clearer counted.
+void everyPaintedText(const Place &place, QWidget *widget)
+{
+    // Its colours are the scheme the user chose.
+    if (widget->inherits("Konsole::TerminalDisplay") || !widget->isEnabled())
+        return;
+    const auto texts = paintedTexts(widget);
+    if (texts.isEmpty())
+        return;
+    const auto *view = qobject_cast<const QAbstractItemView *>(widget->parentWidget());
+    const auto *delegate = view && view->viewport() == widget ? view->itemDelegate() : nullptr;
+    std::printf("visual painter: %s\n", delegate ? typeid(*delegate).name() : typeid(*widget).name());
+    const QList<Asked> asked = place.asked;
+    const auto *edit = qobject_cast<const QLineEdit *>(widget);
+    for (const auto &[text, part, colour] : texts) {
+        const QRect where = seen(place, widget, part);
+        if (where.isEmpty() || inactive(widget, part.center()))
+            continue;
+        double least = !edit ? Texts : edit->text().isEmpty() ? Hints : edit->hasSelectedText() ? OnAccent : Texts;
+        for (const auto &before : asked)
+            if (before.where.contains(where.center()))
+                least = qMin(least, before.least);
+        readable(place, widget, part, text, least, "READABLE", colour);
+    }
+}
+
 // The accent as the look itself paints it: a ticked box.
 QColor paintedAccent(const QWidget *window)
 {
@@ -222,6 +291,23 @@ void mainButton(const Place &place, const AccentButton *button)
     const int apart = qAbs(fill.hsvHue() - look.hsvHue()), turn = qMin(apart, 360 - apart);
     if (!coloured(fill) || turn > 25)
         fault(place, "ACCENT", button, button->text(), QStringLiteral("%1, the look's own is %2").arg(fill.name(), look.name()), where);
+}
+
+// Enter in a field presses the window's default button. Qt takes the first
+// button when none was chosen, and Enter in a port field started a server
+// (no. 200). Chosen is a main button, one of a row of answers, and one whose
+// neighbours were told not to be it (setAutoDefault(false)).
+void enterPresses(const Place &place, const QPushButton *button)
+{
+    if (!button->isDefault() || !qobject_cast<const QDialog *>(place.window) || dynamic_cast<const AccentButton *>(button))
+        return;
+    for (const QWidget *around = button->parentWidget(); around; around = around->parentWidget())
+        if (qobject_cast<const QDialogButtonBox *>(around))
+            return;
+    const auto others = place.window->findChildren<QPushButton *>();
+    if (others.size() > 1 && std::none_of(others.cbegin(), others.cend(), [button](const auto *other) { return other != button && other->autoDefault(); }))
+        return;
+    fault(place, "ENTER", button, button->text(), QStringLiteral("Enter in a field presses it"), seen(place, button, button->rect()));
 }
 
 void rowOfButtons(const Place &place, const QList<const QAbstractButton *> &buttons)
@@ -303,11 +389,62 @@ void columns(const Place &place, const QAbstractItemView *table)
     }
 }
 
+// Sizes, texts and distances, for the baseline (private/ci/visual/baseline.py).
+void measure(const Place &place, const QWidget *widget)
+{
+    const QPoint at = widget->mapTo(place.window, QPoint());
+    const auto *button = qobject_cast<const QAbstractButton *>(widget);
+    const auto *label = qobject_cast<const QLabel *>(widget);
+    const auto *push = qobject_cast<const QPushButton *>(widget);
+    const bool main = dynamic_cast<const AccentButton *>(widget) || (push && push->isDefault());
+    const char *kind = push ? "button" : qobject_cast<const QToolButton *>(widget) ? "tool button" : qobject_cast<const QCheckBox *>(widget) ? "check box"
+        : label ? "label" : qobject_cast<const QComboBox *>(widget) ? "drop-down" : qobject_cast<const QAbstractSpinBox *>(widget) ? "number"
+        : qobject_cast<const QLineEdit *>(widget) ? "field" : qobject_cast<const QHeaderView *>(widget) ? "heading" : nullptr;
+    if (kind)
+        std::printf("part\t%s\t%s\t%d\t%d\t%d\t%d\t%.2f\t%d\t%d\t%d\t%p\t%s\n", qPrintable(place.name), kind, at.x(), at.y(), widget->width(), widget->height(),
+                    widget->font().pointSizeF() / QApplication::font().pointSizeF(), int(widget->font().bold()), widget->fontMetrics().height(), int(main),
+                    static_cast<const void *>(widget->parentWidget()), qPrintable(plain(button ? button->text() : label ? label->text() : widget->objectName())));
+    if (const auto *view = qobject_cast<const QAbstractItemView *>(widget); view && !qobject_cast<const QHeaderView *>(widget) && view->model() && view->model()->rowCount())
+        std::printf("part\t%s\trow\t%d\t%d\t%d\t%d\t1\t0\t%d\t0\t0\t%s\n", qPrintable(place.name), at.x(), at.y(), view->width(), view->visualRect(view->model()->index(0, 0)).height(),
+                    view->fontMetrics().height(), qPrintable(view->objectName()));
+    QList<const QLayout *> layouts;
+    if (widget->layout()) {
+        layouts.append(widget->layout());
+        for (const auto *inner : widget->layout()->findChildren<QLayout *>())
+            layouts.append(inner);
+    }
+    for (const auto *layout : std::as_const(layouts)) {
+        const QMargins edge = layout->contentsMargins();
+        const auto *grid = qobject_cast<const QGridLayout *>(layout);
+        const auto *form = qobject_cast<const QFormLayout *>(layout);
+        if (layout->count() > 0)
+            std::printf("spacing\t%s\t%s\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\n", qPrintable(place.name), widget->metaObject()->className(),
+                        int(widget->isWindow()), layout->count(), grid ? grid->horizontalSpacing() : form ? form->horizontalSpacing() : layout->spacing(),
+                        grid ? grid->verticalSpacing() : form ? form->verticalSpacing() : layout->spacing(), edge.left(), edge.top(), edge.right(), edge.bottom());
+    }
+}
+
 }
 
 bool VisualRules::wanted()
 {
     return qEnvironmentVariableIntValue("OPSREMOTE_TEST_VISUAL") > 0;
+}
+
+bool VisualRules::bringToFront(QWidget *window)
+{
+    window->activateWindow();
+    for (int tries = 0; tries < 100 && !window->isActiveWindow(); ++tries) {
+        // The system's own answer may still come and take it back.
+        QT_WARNING_PUSH
+        QT_WARNING_DISABLE_DEPRECATED
+        QApplication::setActiveWindow(window);
+        QT_WARNING_POP
+        QEventLoop loop;
+        QTimer::singleShot(20, &loop, &QEventLoop::quit);
+        loop.exec();
+    }
+    return window->isActiveWindow();
 }
 
 void VisualRules::inspectLook()
@@ -336,12 +473,14 @@ void VisualRules::inspectLook()
 
 void VisualRules::inspect(QWidget *window, const QString &name, const QImage &picture, const QString &file)
 {
-    const Place place{window, name, picture, file};
+    const Place place{window, name, picture, file, {}};
     QList<const QAbstractButton *> buttons;
     QList<const QWidget *> fields;
     int looked = 0;
-    const auto all = window->findChildren<QWidget *>();
-    for (const auto *widget : all) {
+    auto all = window->findChildren<QWidget *>();
+    if (qobject_cast<QMenu *>(window)) // writes its lines itself
+        all.prepend(window);
+    for (auto *widget : all) {
         // A table without a frame is covered by its own content.
         const auto *area = qobject_cast<const QAbstractScrollArea *>(widget);
         // A page of Preferences is not a window of its own.
@@ -351,12 +490,30 @@ void VisualRules::inspect(QWidget *window, const QString &name, const QImage &pi
         // The inside of a drop-down or number field belongs to it.
         const auto *parent = widget->parentWidget();
         const bool part = qobject_cast<const QComboBox *>(parent) || qobject_cast<const QTabBar *>(parent);
+        // Every kind of part has its place in the baseline (private/ci/visual/categories.tsv).
+        static QSet<QByteArray> kinds;
+        if (const QByteArray kind(typeid(*widget).name()); !kinds.contains(kind)) {
+            kinds.insert(kind);
+            QSize size = widget->size();
+            if (const auto *menu = qobject_cast<const QMenu *>(widget); menu && !menu->isEmpty())
+                size = menu->actionGeometry(menu->actions().constFirst()).size();
+            else if (const auto *tabs = qobject_cast<const QTabBar *>(widget); tabs && tabs->count())
+                size = tabs->tabRect(0).size();
+            else if (kind == typeid(QCheckBox).name())
+                size = {widget->style()->pixelMetric(QStyle::PM_IndicatorWidth, nullptr, widget), widget->style()->pixelMetric(QStyle::PM_IndicatorHeight, nullptr, widget)};
+            std::printf("element\t%s\t%s\t%d\t%d\n", kind.constData(), qPrintable(name), size.width(), size.height());
+        }
+        if (!part && !qobject_cast<const QAbstractSpinBox *>(parent) && !name.contains(QStringLiteral(" / down ")))
+            measure(place, widget);
         if (!part)
             readableTexts(place, widget);
+        everyPaintedText(place, widget);
         if (const auto *main = dynamic_cast<const AccentButton *>(widget))
             mainButton(place, main);
         if (const auto *button = qobject_cast<const QAbstractButton *>(widget); button && !part && !button->text().isEmpty()) {
             menuArrow(place, button);
+            if (const auto *push = qobject_cast<const QPushButton *>(button))
+                enterPresses(place, push);
             if (qobject_cast<const QPushButton *>(button) || qobject_cast<const QToolButton *>(button))
                 buttons.append(button);
         }

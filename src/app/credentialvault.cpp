@@ -50,6 +50,17 @@ bool CredentialVault::exists() const
     return QFile::exists(m_filePath);
 }
 
+// Another vault on the same file does the work.
+bool CredentialVault::isMasterPassword(const QString &masterPassword, QString *error) const
+{
+    CredentialVault other(m_filePath);
+    if (!other.exists()) {
+        setError(error, QStringLiteral("No credential vault exists yet."));
+        return false;
+    }
+    return !other.m_initializationError && other.loadEncryptedData(masterPassword, error);
+}
+
 bool CredentialVault::isUnlocked() const
 {
     return m_unlocked;
@@ -168,6 +179,11 @@ bool CredentialVault::removePassword(const QString &sessionId, QString *error)
         return false;
     if (!needsVault(sessionId) && !m_unlocked)
         return true;
+    return removeVaultPassword(sessionId, error);
+}
+
+bool CredentialVault::removeVaultPassword(const QString &sessionId, QString *error)
+{
     if (!m_unlocked) {
         setError(error, QStringLiteral("Unlock the credential vault first."));
         return false;

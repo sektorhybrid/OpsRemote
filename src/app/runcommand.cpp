@@ -5,28 +5,28 @@
 #include "panelmenu.h"
 #include "tablebox.h"
 
-#include "csv.h"
-#include "filedialogs.h"
-
+#include "accentbutton.h"
+#include "checktitle.h"
+#include "picturecolours.h"
+#include "readable.h"
+#include "seethrough.h"
 #include "jumphost.h"
 
 #include <QApplication>
 #include <QCheckBox>
-#include <QClipboard>
 #include <QCloseEvent>
-#include <QFileDialog>
+#include <QComboBox>
 #include <QFontDatabase>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QLabel>
 #include <QMenu>
 #include <QMessageBox>
+#include <QPainter>
 #include <QPlainTextEdit>
 #include <QPushButton>
-#include <QSaveFile>
 #include <QSpinBox>
 #include <QSplitter>
-#include <QToolButton>
 #include <QTreeWidget>
 #include <QVBoxLayout>
 
@@ -34,20 +34,72 @@ namespace {
 
 enum Column { HostColumn, ResultColumn, ExitColumn, TimeColumn, OutputColumn };
 
+enum Role { JobRole = Qt::UserRole, LinesRole };
+
 QString seconds(qint64 milliseconds)
 {
-    return QStringLiteral("%1 s").arg(double(milliseconds) / 1000.0, 0, 'f', 1);
+    const double all = double(milliseconds) / 1000.0;
+    return QStringLiteral("%1 s").arg(all, 0, 'f', all < 9.95 ? 1 : 0);
 }
 
-// The first line worth showing in the table.
-QString firstLine(const QByteArray &output)
+QStringList linesOf(const QByteArray &output)
 {
-    for (const auto &line : QString::fromUtf8(output).split(QLatin1Char('\n'))) {
-        const QString trimmed = line.trimmed();
-        if (!trimmed.isEmpty())
-            return trimmed.left(200);
+    QStringList lines;
+    for (const auto &line : QString::fromUtf8(output).split(QLatin1Char('\n')))
+        if (const QString trimmed = line.trimmed(); !trimmed.isEmpty())
+            lines << trimmed;
+    return lines;
+}
+
+// The line shown, and how many there are at its right.
+class OutputCells final : public TableCells
+{
+public:
+    using TableCells::TableCells;
+    void initStyleOption(QStyleOptionViewItem *option, const QModelIndex &index) const override
+    {
+        TableCells::initStyleOption(option, index);
+        const QString more = moreOf(index);
+        if (!more.isEmpty())
+            option->text = option->fontMetrics.elidedText(option->text, Qt::ElideRight, option->rect.width() - option->fontMetrics.horizontalAdvance(more) - 30);
     }
-    return QString();
+    void paint(QPainter *painter, const QStyleOptionViewItem &option, const QModelIndex &index) const override
+    {
+        TableCells::paint(painter, option, index);
+        const QString more = moreOf(index);
+        if (more.isEmpty())
+            return;
+        const QColor base = option.palette.color(QPalette::Base);
+        const QColor ground = option.state & QStyle::State_Selected ? mixed(base, accentColour(option.palette), 0.24) : base;
+        painter->save();
+        painter->setPen(Readable::quieter(option.palette.color(QPalette::Active, QPalette::Text), ground, 0.65, Readable::Texts));
+        painter->drawText(option.rect.adjusted(0, 0, -8, 0), Qt::AlignRight | Qt::AlignVCenter, more);
+        painter->restore();
+    }
+
+private:
+    static QString moreOf(const QModelIndex &index)
+    {
+        const int lines = index.data(LinesRole).toInt();
+        return lines > 1 ? QStringLiteral("%1 lines").arg(lines) : QString();
+    }
+};
+
+// A part of the window on a panel: its title, what belongs to it at the
+// right, and the rest below.
+QVBoxLayout *newPart(QFrame *panel, QLabel *title, QHBoxLayout **line)
+{
+    SeeThrough::card(panel, {.ground = QPalette::AlternateBase});
+    QFont bold = title->font();
+    bold.setBold(true);
+    title->setFont(bold);
+    auto *layout = new QVBoxLayout(panel);
+    layout->setContentsMargins(8, 8, 8, 8);
+    layout->setSpacing(8);
+    *line = new QHBoxLayout;
+    (*line)->addWidget(title);
+    layout->addLayout(*line);
+    return layout;
 }
 
 }
@@ -62,72 +114,88 @@ RunCommandWindow::RunCommandWindow(const QString &folder, const QList<Host> &hos
     resize(1000, 720);
     const auto defaults = loadRunCommandPreferences();
     auto *layout = new QVBoxLayout(this);
+    layout->setSpacing(8);
 
-    // The command, with recent ones and snippets to start from.
-    auto *commandRow = new QHBoxLayout;
-    auto *commandLabel = new QLabel(QStringLiteral("Command:"), this);
-    commandLabel->setAlignment(Qt::AlignTop | Qt::AlignLeft);
-    m_commandEdit = new QPlainTextEdit(this);
+    // The command, with recent ones and snippets to start from, and how it
+    // runs: this window's choices, starting from Preferences → Run on Hosts.
+    auto *commandPart = new QFrame(this);
+    QHBoxLayout *line = nullptr;
+    auto *commandTitle = new QLabel(QStringLiteral("Command"), commandPart);
+    auto *commandLayout = newPart(commandPart, commandTitle, &line);
+    m_recent = new QPushButton(commandPart);
+    m_recent->setAutoDefault(false);
+    m_recent->setText(QStringLiteral("Recent, Snippets, Scripts"));
+    m_recent->setMenu(new QMenu(m_recent));
+    connect(m_recent->menu(), &QMenu::aboutToShow, this, &RunCommandWindow::fillRecentMenu);
+    line->addStretch();
+    line->addWidget(m_recent);
+    m_commandEdit = new QPlainTextEdit(commandPart);
     m_commandEdit->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
     m_commandEdit->setPlaceholderText(QStringLiteral("uptime; df -h /"));
     m_commandEdit->setAccessibleName(QStringLiteral("Command"));
     m_commandEdit->setToolTip(QStringLiteral(
         "Runs through each account's shell, as \"ssh host command\" does; several lines run one after another."));
     m_commandEdit->setFixedHeight(m_commandEdit->fontMetrics().lineSpacing() * 4 + 12);
-    // Not a QToolButton: that one draws its arrow over the text (no. 141).
-    m_recent = new QPushButton(this);
-    m_recent->setAutoDefault(false);
-    m_recent->setText(QStringLiteral("Recent, Snippets, Scripts"));
-    m_recent->setMenu(new QMenu(m_recent));
-    connect(m_recent->menu(), &QMenu::aboutToShow, this, &RunCommandWindow::fillRecentMenu);
-    commandRow->addWidget(commandLabel);
-    commandRow->addWidget(m_commandEdit, 1);
-    commandRow->addWidget(m_recent, 0, Qt::AlignTop);
-    layout->addLayout(commandRow);
-
-    // This window's choices, starting from Preferences → Run on Hosts.
+    commandLayout->addWidget(m_commandEdit);
     auto *options = new QHBoxLayout;
-    m_parallel = new QSpinBox(this);
+    m_parallel = new QSpinBox(commandPart);
     m_parallel->setRange(1, 50);
+    const auto fitSuffix = [this](int number) { m_parallel->setSuffix(number == 1 ? QStringLiteral(" host") : QStringLiteral(" hosts")); };
+    connect(m_parallel, &QSpinBox::valueChanged, this, fitSuffix);
     m_parallel->setValue(defaults.parallel);
+    fitSuffix(defaults.parallel);
     m_parallel->setToolTip(QStringLiteral("How many hosts run the command at the same time"));
-    m_timeout = new QSpinBox(this);
+    m_timeout = new QSpinBox(commandPart);
     m_timeout->setRange(1, 24 * 3600);
     m_timeout->setSuffix(QStringLiteral(" s"));
     m_timeout->setValue(defaults.timeoutSeconds);
     m_timeout->setToolTip(QStringLiteral("A command still running after this is stopped on that host"));
-    m_terminal = new QCheckBox(QStringLiteral("Use a terminal (pty)"), this);
+    m_terminal = new QCheckBox(QStringLiteral("Use a terminal (pty)"), commandPart);
     m_terminal->setChecked(defaults.terminal);
     m_terminal->setToolTip(QStringLiteral(
         "For commands that need one, such as some sudo setups. Output then comes as a terminal "
         "shows it, and a command waiting for input waits until the time limit."));
-    m_run = new QPushButton(QStringLiteral("▶ Run on Checked Hosts"), this);
-    m_run->setDefault(true);
-    m_stop = new QPushButton(QStringLiteral("■ Stop"), this);
-    m_stop->setEnabled(false);
-    m_again = new QPushButton(QStringLiteral("Run Again Where It Failed"), this);
+    m_again = new QPushButton(QStringLiteral("Run Again Where It Failed"), commandPart);
     m_again->setEnabled(false);
-    options->addWidget(new QLabel(QStringLiteral("At once:"), this));
+    m_run = new AccentButton(commandPart);
+    m_run->setObjectName(QStringLiteral("runButton"));
+    m_run->setText(QStringLiteral("Run"));
+    m_run->setMinimumWidth(110);
+    options->addWidget(new QLabel(QStringLiteral("In parallel:"), commandPart));
     options->addWidget(m_parallel);
     options->addSpacing(8);
-    options->addWidget(new QLabel(QStringLiteral("Time limit:"), this));
+    options->addWidget(new QLabel(QStringLiteral("Time limit per host:"), commandPart));
     options->addWidget(m_timeout);
     options->addSpacing(8);
     options->addWidget(m_terminal);
     options->addStretch();
-    options->addWidget(m_run);
-    options->addWidget(m_stop);
     options->addWidget(m_again);
-    layout->addLayout(options);
+    options->addWidget(m_run);
+    commandLayout->addLayout(options);
+    layout->addWidget(commandPart);
 
     // One row per host; the checked ones run.
     auto *splitter = new QSplitter(Qt::Vertical, this);
-    m_table = new QTreeWidget(splitter);
+    splitter->setChildrenCollapsible(false);
+    auto *hostsPart = new QFrame(splitter);
+    auto *hostsLayout = newPart(hostsPart, new QLabel(QStringLiteral("Hosts"), hostsPart), &line);
+    m_summary = new QLabel(hostsPart);
+    m_shown = new QComboBox(hostsPart);
+    m_shown->addItems({QStringLiteral("Last line"), QStringLiteral("First line")});
+    m_shown->setToolTip(QStringLiteral("Which line of each host's output the table shows"));
+    auto *shownLabel = new QLabel(QStringLiteral("Output column:"), hostsPart);
+    shownLabel->setBuddy(m_shown);
+    line->addSpacing(4);
+    line->addWidget(m_summary, 1);
+    line->addWidget(shownLabel);
+    line->addWidget(m_shown);
+    m_table = new QTreeWidget(hostsPart);
     m_table->setRootIsDecorated(false);
     m_table->setUniformRowHeights(true);
     m_table->setAccessibleName(QStringLiteral("Hosts"));
     m_table->setHeaderLabels({QStringLiteral("Host"), QStringLiteral("Result"), QStringLiteral("Exit"),
                               QStringLiteral("Time"), QStringLiteral("Output")});
+    addCheckTitle(m_table);
     m_table->setSortingEnabled(true);
     m_table->sortByColumn(HostColumn, Qt::AscendingOrder);
     for (const auto &host : hosts) {
@@ -136,78 +204,46 @@ RunCommandWindow::RunCommandWindow(const QString &folder, const QList<Host> &hos
         job.item = new QTreeWidgetItem(m_table);
         job.item->setText(HostColumn, QStringLiteral("%1 (%2)").arg(host.name, host.address));
         job.item->setCheckState(HostColumn, Qt::Checked);
-        job.item->setData(HostColumn, Qt::UserRole, int(m_jobs.size()));
+        job.item->setData(HostColumn, JobRole, int(m_jobs.size()));
         m_jobs.append(job);
     }
     for (int column = HostColumn; column < OutputColumn; ++column)
         m_table->resizeColumnToContents(column);
-    splitter->addWidget(new TableBox(m_table));
+    hostsLayout->addWidget(new TableBox(m_table), 1);
+    m_table->setItemDelegateForColumn(OutputColumn, new OutputCells(m_table));
+    splitter->addWidget(hostsPart);
     const auto name = [this] { return QStringList{QStringLiteral("run"), m_folder}; };
     new PanelMenu(m_table, name);
-    m_output = new QPlainTextEdit(splitter);
+
+    auto *outputPart = new QFrame(splitter);
+    m_outputTitle = new QLabel(outputPart);
+    auto *outputLayout = newPart(outputPart, m_outputTitle, &line);
+    m_output = new QPlainTextEdit(outputPart);
     new PanelMenu(m_output, name);
     m_output->setReadOnly(true);
     m_output->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
     m_output->setPlaceholderText(QStringLiteral("Choose a host to see all of its output."));
     m_output->setAccessibleName(QStringLiteral("Output"));
+    outputLayout->addWidget(m_output, 1);
+    splitter->addWidget(outputPart);
     splitter->setStretchFactor(0, 3);
     splitter->setStretchFactor(1, 2);
     layout->addWidget(splitter, 1);
 
-    auto *bottom = new QHBoxLayout;
-    auto *checkAll = new QToolButton(this);
-    checkAll->setText(QStringLiteral("Check All"));
-    auto *checkNone = new QToolButton(this);
-    checkNone->setText(QStringLiteral("Check None"));
-    auto *checkFailed = new QToolButton(this);
-    checkFailed->setText(QStringLiteral("Check Failed"));
-    m_summary = new QLabel(this);
-    auto *copy = new QPushButton(QStringLiteral("Copy Results"), this);
-    copy->setToolTip(QStringLiteral("Host, result, exit status, time and first line, tab-separated"));
-    auto *save = new QPushButton(QStringLiteral("Save as CSV…"), this);
-    bottom->addWidget(checkAll);
-    bottom->addWidget(checkNone);
-    bottom->addWidget(checkFailed);
-    bottom->addSpacing(12);
-    bottom->addWidget(m_summary, 1);
-    bottom->addWidget(copy);
-    bottom->addWidget(save);
-    layout->addLayout(bottom);
-
-    const auto checkWhere = [this](const std::function<bool(const Job &)> &which) {
-        for (const auto &job : std::as_const(m_jobs))
-            job.item->setCheckState(HostColumn, which(job) ? Qt::Checked : Qt::Unchecked);
-    };
-    connect(checkAll, &QToolButton::clicked, this, [checkWhere] { checkWhere([](const Job &) { return true; }); });
-    connect(checkNone, &QToolButton::clicked, this, [checkWhere] { checkWhere([](const Job &) { return false; }); });
-    connect(checkFailed, &QToolButton::clicked, this, [checkWhere] {
-        checkWhere([](const Job &job) {
-            return job.state == State::Failed || job.state == State::Error || job.state == State::Stopped;
-        });
+    connect(m_shown, &QComboBox::currentIndexChanged, this, [this] {
+        for (auto &job : m_jobs)
+            showJob(job);
     });
-    connect(m_run, &QPushButton::clicked, this, [this] { run(false); });
+    connect(m_run, &QPushButton::clicked, this, [this] {
+        if (running())
+            stop();
+        else
+            run(false);
+    });
     connect(m_again, &QPushButton::clicked, this, [this] { run(true); });
-    connect(m_stop, &QPushButton::clicked, this, &RunCommandWindow::stop);
     connect(m_table, &QTreeWidget::currentItemChanged, this, &RunCommandWindow::showSelected);
     connect(m_table, &QTreeWidget::itemChanged, this, [this] { updateSummary(); });
-    connect(copy, &QPushButton::clicked, this, [this] {
-        QString text;
-        for (auto row : results(false))
-            text += row.replaceInStrings(QStringLiteral("\t"), QStringLiteral(" ")).join(QLatin1Char('\t')) + QLatin1Char('\n');
-        QApplication::clipboard()->setText(text);
-    });
-    connect(save, &QPushButton::clicked, this, [this] {
-        const QString path = FileDialogs::saveFileName(this, QStringLiteral("Save Results"),
-                                                          FileDialogs::proposedName({QStringLiteral("run"), m_folder}, QStringLiteral("csv")),
-                                                          QStringLiteral("CSV files (*.csv)"));
-        if (path.isEmpty())
-            return;
-        QSaveFile file(path);
-        if (!file.open(QIODevice::WriteOnly)
-            || file.write(Csv::file(results(true))) < 0 || !file.commit())
-            QMessageBox::warning(this, QStringLiteral("Save Results"),
-                                 QStringLiteral("Could not save %1: %2").arg(path, file.errorString()));
-    });
+    showSelected();
     updateSummary();
 }
 
@@ -287,8 +323,7 @@ void RunCommandWindow::run(bool failedOnly)
     for (int at = 0; at < chosen.size(); ++at) {
         auto &job = m_jobs[chosen[at]];
         closeJob(job);
-        job.output.clear();
-        job.truncated = false;
+        job.output = KeptOutput();
         job.exitStatus = -1;
         job.milliseconds = 0;
         job.message.clear();
@@ -303,8 +338,7 @@ void RunCommandWindow::run(bool failedOnly)
         }
         showJob(job);
     }
-    m_stop->setEnabled(true);
-    m_run->setEnabled(false);
+    m_run->setText(QStringLiteral("Stop"));
     m_again->setEnabled(false);
     startNext();
     updateSummary();
@@ -341,8 +375,7 @@ void RunCommandWindow::startNext()
         job.chain->open(job.settings.jumps, job.settings.host, job.settings.port);
     }
     if (m_running == 0 && !running()) {
-        m_stop->setEnabled(false);
-        m_run->setEnabled(true);
+        m_run->setText(QStringLiteral("Run"));
         bool failures = false;
         for (const auto &job : std::as_const(m_jobs))
             failures = failures || job.state == State::Failed || job.state == State::Error
@@ -392,14 +425,13 @@ void RunCommandWindow::connectJob(int index, quint16 viaLocalPort)
         ssh->runCommand(command, m_terminal->isChecked(), m_timeout->value(), preferences.outputKb * 1024, file);
     });
     connect(ssh, &SshSession::commandFinished, this,
-            [this, index, ssh](int, int exitStatus, const QByteArray &output, bool truncated,
+            [this, index, ssh](int, int exitStatus, const KeptOutput &output,
                                const QString &error, int) {
                 auto &job = m_jobs[index];
                 if (job.ssh != ssh)
                     return;
                 job.exitStatus = exitStatus;
                 job.output = output;
-                job.truncated = truncated;
                 if (!error.isEmpty())
                     finishJob(index, State::Error, error);
                 else
@@ -453,7 +485,6 @@ void RunCommandWindow::showJob(Job &job)
     QString result;
     QColor colour;
     const bool dark = palette().color(QPalette::Window).lightness() < 128;
-    const QColor good = dark ? QColor(0x6c, 0xc6, 0x7a) : QColor(0x1e, 0x7b, 0x34);
     const QColor bad = dark ? QColor(0xf2, 0x7a, 0x6e) : QColor(0xb3, 0x26, 0x1e);
     switch (job.state) {
     case State::Idle:
@@ -462,32 +493,35 @@ void RunCommandWindow::showJob(Job &job)
         result = QStringLiteral("Waiting");
         break;
     case State::Connecting:
-        result = QStringLiteral("… Connecting");
+        result = QStringLiteral("Connecting");
         break;
     case State::Running:
-        result = QStringLiteral("… Running");
+        result = QStringLiteral("Running");
         break;
     case State::Done:
-        result = QStringLiteral("✓ Done");
-        colour = good;
+        result = QStringLiteral("Done");
         break;
     case State::Failed:
-        result = QStringLiteral("✕ Failed");
+        result = QStringLiteral("Failed");
         colour = bad;
         break;
     case State::Error:
-        result = QStringLiteral("✕ %1").arg(job.message.section(QLatin1Char('\n'), 0, 0));
+        result = job.message.section(QLatin1Char('\n'), 0, 0);
         colour = bad;
         break;
     case State::Stopped:
-        result = QStringLiteral("■ Stopped");
+        result = QStringLiteral("Stopped");
         break;
     }
     job.item->setText(ResultColumn, result);
     job.item->setForeground(ResultColumn, colour.isValid() ? QBrush(colour) : palette().text());
     job.item->setText(ExitColumn, job.exitStatus >= 0 ? QString::number(job.exitStatus) : QString());
     job.item->setText(TimeColumn, job.milliseconds > 0 ? seconds(job.milliseconds) : QString());
-    job.item->setText(OutputColumn, firstLine(job.output));
+    const auto lines = linesOf(job.output.text());
+    job.item->setText(OutputColumn, lines.isEmpty() ? QString() : (m_shown->currentIndex() == 0 ? lines.constLast() : lines.constFirst()).left(200));
+    job.item->setData(OutputColumn, LinesRole, int(lines.size() - (job.output.isWhole() ? 0 : 1) + job.output.linesLeftOut()));
+    // As CSV all of it.
+    job.item->setData(OutputColumn, PanelMenu::WholeRole, QString::fromUtf8(job.output.text()).trimmed());
     job.item->setToolTip(ResultColumn, job.message);
     updateSummary();
 }
@@ -497,12 +531,12 @@ void RunCommandWindow::showSelected()
     auto *item = m_table->currentItem();
     if (!item) {
         m_output->clear();
+        m_outputTitle->setText(QStringLiteral("Output"));
         return;
     }
-    const auto &job = m_jobs[item->data(HostColumn, Qt::UserRole).toInt()];
-    QString text = QString::fromUtf8(job.output);
-    if (job.truncated)
-        text += QStringLiteral("\n[More output was left out: see Preferences → Run on Hosts.]");
+    const auto &job = m_jobs[item->data(HostColumn, JobRole).toInt()];
+    m_outputTitle->setText(QStringLiteral("Output of %1").arg(job.host.name));
+    QString text = QString::fromUtf8(job.output.text());
     if (!job.message.isEmpty())
         text += (text.isEmpty() ? QString() : QStringLiteral("\n")) + QStringLiteral("[%1]").arg(job.message);
     m_output->setPlainText(text);
@@ -519,7 +553,7 @@ void RunCommandWindow::updateSummary()
         checked += job.item->checkState(HostColumn) == Qt::Checked ? 1 : 0;
     }
     QStringList parts;
-    parts << QStringLiteral("%1 of %2 hosts checked").arg(checked).arg(m_jobs.size());
+    parts << QStringLiteral("%1 of %2 checked").arg(checked).arg(m_jobs.size());
     if (active)
         parts << QStringLiteral("%1 running or waiting").arg(active);
     if (done)
@@ -577,23 +611,4 @@ void RunCommandWindow::fillRecentMenu()
 void RunCommandWindow::setCommand(const QString &command)
 {
     m_commandEdit->setPlainText(command);
-}
-
-// full: the whole output, else its first line.
-QList<QStringList> RunCommandWindow::results(bool full) const
-{
-    QList<QStringList> rows{{QStringLiteral("Host"), QStringLiteral("Address"), QStringLiteral("Result"),
-                             QStringLiteral("Exit"), QStringLiteral("Seconds"), QStringLiteral("Output")}};
-    for (int row = 0; row < m_table->topLevelItemCount(); ++row) {
-        const auto &job = m_jobs[m_table->topLevelItem(row)->data(HostColumn, Qt::UserRole).toInt()];
-        if (job.state == State::Idle)
-            continue;
-        rows << QStringList{job.host.name, job.host.address, job.item->text(ResultColumn),
-                            job.exitStatus >= 0 ? QString::number(job.exitStatus) : QString(),
-                            job.milliseconds > 0 ? QString::number(double(job.milliseconds) / 1000.0, 'f', 1) : QString(),
-                            full ? QString::fromUtf8(job.output).trimmed() : firstLine(job.output)};
-        for (auto &cell : rows.last())
-            cell.replace(QLatin1Char('\n'), QLatin1Char(' '));
-    }
-    return rows;
 }

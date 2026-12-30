@@ -5,11 +5,23 @@
 
 #include <QList>
 #include <QPersistentModelIndex>
+#include <QStyledItemDelegate>
 #include <QTimer>
 #include <QWidget>
 
 class QAbstractItemView;
 class QHeaderView;
+
+// The cells of a table in a TableBox. Paints the selection itself: styles and
+// themes fill it in the full accent colour, whatever the palette says.
+class TableCells : public QStyledItemDelegate
+{
+public:
+    using QStyledItemDelegate::QStyledItemDelegate;
+    void paint(QPainter *painter, const QStyleOptionViewItem &option, const QModelIndex &index) const override;
+    // A value cut short is shown whole.
+    bool helpEvent(QHelpEvent *event, QAbstractItemView *view, const QStyleOptionViewItem &option, const QModelIndex &index) override;
+};
 
 // Around any table (a tree or table view with column titles), the same
 // everywhere: one thin outline holds the table and, right of it, a strip with

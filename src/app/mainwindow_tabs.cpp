@@ -733,9 +733,7 @@ std::pair<QColor, QColor> MainWindow::activityColors() const
     const auto palette = m_sessionTabs->tabBar()->palette();
     const auto colour = m_behaviour.activityColor.isValid()
         ? m_behaviour.activityColor
-        : visibleColor(palette.color(QPalette::Window),
-                       {palette.color(QPalette::Highlight), palette.color(QPalette::Link),
-                        QColor(0xf0, 0xa0, 0x30), QColor(0x3d, 0xae, 0xe9)});
+        : markColour(palette, palette.color(QPalette::Window));
     auto faded = colour;
     faded.setAlphaF(0.2);
     return {colour, m_behaviour.activityPulseColor.isValid() ? m_behaviour.activityPulseColor : faded};

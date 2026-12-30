@@ -6,6 +6,7 @@
 #include "growthlimits.h"
 #include "mainwindow_p.h"
 
+#include "panelmenu.h"
 #include "toolpreferences.h"
 #include "yamlfile.h"
 #include <limits>
@@ -51,6 +52,7 @@ QByteArray settingsSnapshot()
     saveInterfaceFont(loadInterfaceFont());
     saveWindowBorderPreference(loadWindowBorderPreference());
     saveCornerRadiusPreference(loadCornerRadiusPreference());
+    saveListArrowPreference(loadListArrowPreference());
     saveTransparencyPreference(loadTransparencyPreference());
     saveFolderExpansionStates({});
     saveTerminalAppearance(loadTerminalAppearance());
@@ -74,6 +76,7 @@ QByteArray settingsSnapshot()
     saveRunCommandPreferences(loadRunCommandPreferences());
     saveHttpRequestPreferences(loadHttpRequestPreferences());
     ToolPreferences::save(ToolPreferences::load());
+    PanelMenu::Levels::save(PanelMenu::Levels::load());
     Limits::save(Limits::load());
     saveCommandsPreferences(loadCommandsPreferences());
     saveSnippets(loadSnippets());
@@ -564,9 +567,12 @@ void MainWindow::exportSessions()
 
 bool MainWindow::ensureVaultUnlocked()
 {
-    if (m_vault.isUnlocked())
-        return true;
+    return m_vault.isUnlocked() || enterMasterPassword(this);
+}
 
+// Asks also when the vault is open, which then stays open whatever is typed.
+bool MainWindow::enterMasterPassword(QWidget *over)
+{
     bool accepted = false;
     if (m_vault.exists()) {
         constexpr int MaximumUnlockAttempts = 3;
@@ -577,13 +583,14 @@ bool MainWindow::ensureVaultUnlocked()
                 : QStringLiteral("%1\nMaster password (attempt %2 of %3):")
                       .arg(error).arg(attempt).arg(MaximumUnlockAttempts);
             auto masterPassword = QInputDialog::getText(
-                this, QStringLiteral("Unlock Credential Vault"), label, QLineEdit::Password,
+                over, QStringLiteral("Unlock Credential Vault"), label, QLineEdit::Password,
                 QString(), &accepted);
             if (!accepted)
                 return false;
             // Deriving the key takes up to a few seconds (Vault key strength).
             QApplication::setOverrideCursor(Qt::WaitCursor);
-            const bool unlocked = m_vault.unlock(masterPassword, &error);
+            const bool unlocked = m_vault.isUnlocked() ? m_vault.isMasterPassword(masterPassword, &error)
+                                                       : m_vault.unlock(masterPassword, &error);
             QApplication::restoreOverrideCursor();
             masterPassword.fill(QChar(0));
             if (unlocked) {
@@ -591,11 +598,11 @@ bool MainWindow::ensureVaultUnlocked()
                 return true;
             }
         }
-        QMessageBox::warning(this, QStringLiteral("Could not unlock vault"), error);
+        QMessageBox::warning(over, QStringLiteral("Could not unlock vault"), error);
         return false;
     }
 
-    MasterPasswordDialog dialog(MasterPasswordDialog::Mode::Create, this);
+    MasterPasswordDialog dialog(MasterPasswordDialog::Mode::Create, over);
     if (dialog.exec() != QDialog::Accepted)
         return false;
     auto masterPassword = dialog.newPassword();
@@ -605,7 +612,7 @@ bool MainWindow::ensureVaultUnlocked()
     QApplication::restoreOverrideCursor();
     masterPassword.fill(QChar(0));
     if (!created) {
-        QMessageBox::warning(this, QStringLiteral("Could not create vault"), error);
+        QMessageBox::warning(over, QStringLiteral("Could not create vault"), error);
         return false;
     }
     return true;
@@ -794,9 +801,9 @@ void MainWindow::editFolderSettings(QTreeWidgetItem *folder)
                                     kerberosPage);
     kerberosNote->setWordWrap(true);
     kerberosForm->addRow(kerberosNote);
-    kerberosForm->addRow(new AvailabilityNote(&kerberosProblem, [kerberos](bool available) {
+    AvailabilityNote::beside(kerberos, &kerberosProblem, [kerberos](bool available) {
         kerberos->setEnabled(available || kerberos->currentData().isValid());
-    }, kerberosPage, AvailabilityNote::Run::Background));
+    }, AvailabilityNote::Run::Background);
     tabs->addTab(kerberosPage, QStringLiteral("Kerberos"));
     auto *automation = new AutomationEditor(
         automationFromText(folder->data(0, FolderAutomationRole).toString()),

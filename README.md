@@ -93,6 +93,7 @@ The whole path of a version, the systems it is tested on and the known limits: [
 | [What's new](docs/changes.md) | The changes of each version |
 | [Features](docs/features.md) | Every feature in detail |
 | [Testing and releases](docs/quality.md) | How each version is tested, checked for security and released |
+| [Security](SECURITY.md) | How to report a vulnerability in private, and which versions are fixed |
 | [Portable data](docs/portable-data.md) | Where sessions, preferences, the vault and host keys are kept |
 | [Building](docs/building.md) | How to build OpsRemote from source |
 | [Third-party components](THIRD_PARTY.md) | Bundled components and their licences |

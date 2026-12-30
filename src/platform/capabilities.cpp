@@ -12,6 +12,23 @@
 
 namespace Platform {
 
+namespace {
+
+// Nothing to repair: the option belongs to another system.
+[[maybe_unused]] QString only(const char *systems)
+{
+#if defined(Q_OS_WIN)
+    const char *here = "Windows";
+#elif defined(Q_OS_MACOS)
+    const char *here = "macOS";
+#else
+    const char *here = "Linux";
+#endif
+    return QStringLiteral("Not available on %1. Only on %2.").arg(QLatin1String(here), QLatin1String(systems));
+}
+
+}
+
 QString problem(Feature feature)
 {
     switch (feature) {
@@ -45,19 +62,20 @@ QString problem(Feature feature)
 #ifdef Q_OS_WIN
         return {};
 #else
-        return QStringLiteral("WSL sessions are for Windows.");
+        return only("Windows");
 #endif
     case Feature::PageantAgent:
+    case Feature::Windows11Theme:
 #ifdef Q_OS_WIN
         return {};
 #else
-        return QStringLiteral("Pageant is a Windows program.");
+        return only("Windows");
 #endif
     case Feature::WaylandActivation:
 #ifdef Q_OS_LINUX
         return {};
 #else
-        return QStringLiteral("Only Wayland desktops need it.");
+        return only("Linux");
 #endif
     case Feature::SeeThroughWindows:
 #if defined(Q_OS_WIN)
@@ -74,11 +92,11 @@ QString problem(Feature feature)
 #ifdef Q_OS_LINUX
         return {};
 #else
-        return QStringLiteral("Only Linux desktops take an app's icon from a desktop file.");
+        return only("Linux");
 #endif
     case Feature::SelectionClipboard:
 #if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
-        return QStringLiteral("This system has no selection clipboard.");
+        return only("Linux");
 #else
         return {};
 #endif

@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Thanos Athanasopoulos
+name: Nord
+# The first one is the default. An id is what settings save: it never changes.
+flavors:
+  - id: nord
+    name: Dark
+    title: Nord
+    colors: nord
+    style: opsremote
+    icons: Papirus-Dark
+    terminal: Nord
+  - id: nord-light
+    name: Light
+    title: Nord Light
+    colors: nord-light
+    style: opsremote
+    icons: Papirus
+    terminal: Nord Light

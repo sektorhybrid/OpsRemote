@@ -8,6 +8,7 @@
 
 #pragma once
 
+#include "listarrow.h"
 #include "appdirs.h"
 #include "capabilities.h"
 #include "panebars.h"
@@ -209,6 +210,9 @@ struct PalettePreset
 constexpr PalettePreset PalettePresets[] = {
     {"nord", "Nord", 0x2e3440, 0x3b4252, 0x434c5e, 0xeceff4, 0x3b4252, 0x88c0d0, 0x2e3440,
      0x81a1c1, 0x8f9bb3},
+    // Nord's light colours (Snow Storm), with its darker blue for what is chosen.
+    {"nord-light", "Nord Light", 0xe5e9f0, 0xf4f6fa, 0xeceff4, 0x2e3440, 0xe5e9f0, 0x5e81ac, 0xffffff,
+     0x4c6f9c, 0x5b6780},
     {"solarized-dark", "Solarized Dark", 0x002b36, 0x073642, 0x0a3f4c, 0xeee8d5, 0x073642,
      0x268bd2, 0xfdf6e3, 0x2aa198, 0x839496},
     {"solarized-light", "Solarized Light", 0xeee8d5, 0xfdf6e3, 0xf5efdc, 0x073642, 0xeee8d5,
@@ -280,6 +284,11 @@ void saveWindowBorderPreference(bool enabled);
 int loadCornerRadiusPreference();
 
 void saveCornerRadiusPreference(int radius);
+
+// Not a part of a look: it stays when the look changes.
+ListArrow::Kind loadListArrowPreference();
+
+void saveListArrowPreference(ListArrow::Kind kind);
 
 SeeThrough::Transparency loadTransparencyPreference();
 

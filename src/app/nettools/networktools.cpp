@@ -21,6 +21,7 @@
 #include <QFrame>
 #include <QHBoxLayout>
 #include <QKeyEvent>
+#include <QImage>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
@@ -105,8 +106,18 @@ public:
         room.setLeft(room.left() + item.fontMetrics.horizontalAdvance(item.text) + WhatGap + 2);
         QColor colour = item.palette.color(QPalette::PlaceholderText);
         if (item.state.testFlag(QStyle::State_Selected)) {
-            colour = item.palette.color(QPalette::HighlightedText);
-            colour.setAlphaF(0.75f);
+            // On the row as the look paints it, which is not always the
+            // palette's colour (WhiteSur, dark: grey).
+            QStyleOptionViewItem empty(item);
+            empty.text.clear();
+            empty.rect = QRect(0, 0, 60, option.rect.height());
+            QImage row(empty.rect.size(), QImage::Format_RGB32);
+            row.fill(item.palette.color(QPalette::Base));
+            QPainter drawn(&row);
+            item.widget->style()->drawControl(QStyle::CE_ItemViewItem, &empty, &drawn, item.widget);
+            drawn.end();
+            const QColor ground = row.pixelColor(row.rect().center());
+            colour = Readable::quieter(Readable::onAccent(item.palette.color(QPalette::HighlightedText), ground), ground, 0.75, Readable::OnAccent);
         }
         painter->save();
         painter->setPen(colour);
@@ -474,7 +485,7 @@ void NetworkToolsWindow::applyFonts()
 {
     m_styling = true;
     QFont font = QApplication::font();
-    font.setPointSizeF(font.pointSizeF() * 1.35);
+    font.setPointSizeF(font.pointSizeF() * 1.6);
     font.setBold(true);
     m_title->setFont(font);
     // Wide enough for every name with its words.

@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Thanos Athanasopoulos
 
 #include "panebars.h"
+#include "tabactivity.h"
 
 #include "statusindicators.h"
 
@@ -66,7 +67,7 @@ protected:
         QPainter painter(this);
         painter.setRenderHint(QPainter::Antialiasing);
         painter.setPen(Qt::NoPen);
-        painter.setBrush(palette().color(QPalette::Highlight));
+        painter.setBrush(markColour(palette(), palette().color(QPalette::Window)));
         const QRectF pill((width() - 48) / 2.0, 1.5, 48, Height - 3);
         painter.drawRoundedRect(pill, pill.height() / 2, pill.height() / 2);
     }

@@ -22,6 +22,7 @@ enum class Feature {
     SelectionClipboard,     // text only selected in other programs (X11/Wayland primary selection)
     SeeThroughWindows,      // windows with see-through backgrounds, title bar included
     DesktopEntry,           // the taskbar shows an app's icon from its desktop file (freedesktop.org)
+    Windows11Theme,         // drawn by Windows itself
 };
 
 // Why the feature is missing on this computer, or an empty string when it

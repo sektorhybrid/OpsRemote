@@ -357,9 +357,9 @@ SshOptionsEditor::SshOptionsEditor(const SshOptions &value, const SshPreferences
     form->addRow(QString(), m_compression);
     form->addRow(QString(), m_forwardX11);
     // Off stays possible when there is no X server.
-    form->addRow(QString(), new AvailabilityNote(&LocalResources::x11Problem, [this](bool available) {
+    AvailabilityNote::beside(m_forwardX11, &LocalResources::x11Problem, [this](bool available) {
         m_forwardX11->setEnabled(available || m_forwardX11->isChecked());
-    }, this, AvailabilityNote::Run::Background)); // up to 0.3 s on Windows (a connection attempt)
+    }, AvailabilityNote::Run::Background); // up to 0.3 s on Windows (a connection attempt)
     // Rows only a terminal uses (setFileOnly()); rows keep their numbers
     // when applyInheritance() wraps their fields.
     for (QWidget *field : {static_cast<QWidget *>(m_followTerminalFolder), static_cast<QWidget *>(m_forwardX11)}) {
@@ -367,7 +367,6 @@ SshOptionsEditor::SshOptionsEditor(const SshOptions &value, const SshPreferences
         form->getWidgetPosition(field, &row, nullptr);
         m_terminalRows << row;
     }
-    m_terminalRows << m_terminalRows.last() + 1; // the X server note
     m_reconnect = std::make_unique<ReconnectEditorRows>(
         form, QStringLiteral("Reconnect automatically if the network drops"), value.reconnect, m_defaults.reconnect, this);
     form = addFormCard(page, QStringLiteral("Logon"), this);
@@ -377,9 +376,9 @@ SshOptionsEditor::SshOptionsEditor(const SshOptions &value, const SshPreferences
     form->addRow(QString(), m_tryPublicKeys);
     form->addRow(QString(), m_forwardAgent);
     form->addRow(QString(), m_kerberos);
-    form->addRow(QString(), new AvailabilityNote(&kerberosProblem, [this](bool available) {
+    AvailabilityNote::beside(m_kerberos, &kerberosProblem, [this](bool available) {
         m_kerberos->setEnabled(available || m_kerberos->isChecked());
-    }, this));
+    });
     form->addRow(QString(), m_kerberosDelegate);
     form->addRow(QStringLiteral("Kerberos server:"), m_kerberosServer);
     form->addRow(QStringLiteral("Kerberos order:"), m_kerberosOrder);

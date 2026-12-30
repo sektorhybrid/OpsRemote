@@ -255,7 +255,7 @@ void useReadableIcons(YAML::Node &settings)
     }
 }
 
-// 0.7.1 → 0.7.2: the switch for see-through Messages and Transfers lists
+// 0.7.1 → 0.8.0: the switch for see-through Messages and Transfers lists
 // became one of the parts of transparency, each with its level. On was
 // 12 % (level 49) and chosen by hand: it stays so, with transparency switched on for it.
 // Off was the default and is again.

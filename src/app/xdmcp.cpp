@@ -292,8 +292,8 @@ XdmcpOptionsEditor::XdmcpOptionsEditor(const XdmcpOptions &value, const XdmcpOpt
     m_path = new QLineEdit(path ? value.program : QString(), this);
     m_path->setPlaceholderText(QStringLiteral("Path of the X server program"));
     m_size = makeBox(xdmcpSizeChoices(), value.size, m_defaults.size);
-    m_note = new AvailabilityNote(
-        [this] {
+    m_note = AvailabilityNote::beside(
+        m_program, [this] {
             QString choice = m_program->currentData().toString();
             if (choice.isEmpty())
                 choice = m_defaults.program;
@@ -301,7 +301,7 @@ XdmcpOptionsEditor::XdmcpOptionsEditor(const XdmcpOptions &value, const XdmcpOpt
                 choice = m_path->text().trimmed().isEmpty() ? QStringLiteral("custom") : m_path->text().trimmed();
             return findXServer(choice).problem;
         },
-        {}, this);
+        {});
 
     auto *layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
@@ -316,7 +316,6 @@ XdmcpOptionsEditor::XdmcpOptionsEditor(const XdmcpOptions &value, const XdmcpOpt
     form->addRow(QStringLiteral("Show:"), m_mode);
     form->addRow(QStringLiteral("X server program:"), m_program);
     form->addRow(QString(), m_path);
-    form->addRow(QString(), m_note);
     form->addRow(QStringLiteral("Size:"), m_size);
     auto *help = new QLabel(QStringLiteral(
         "The login screen opens in a window of the X server program. XDMCP is not encrypted; the "

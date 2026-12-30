@@ -17,7 +17,10 @@ double lightOf(const QColor &colour);
 double contrastOf(const QColor &a, const QColor &b);
 
 // The colour most of this part of a picture has.
-QColor mainColour(const QImage &image);
+// text: the colour of the text in it, not taken for the ground (bold text on a
+// shaded button is the most frequent single colour there, no. 199). Where it
+// covers half and more, it is the ground: a text that cannot be seen.
+QColor mainColour(const QImage &image, const QColor &text = {});
 
 // The colour in this part of a picture that differs most from what is behind.
 QColor clearestColour(const QImage &image, const QColor &behind);

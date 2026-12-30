@@ -18,7 +18,9 @@ KvYaru. KvMojaveLightOrange is made from KvMojaveLight by
 
 Modified for OpsRemote by Thanos Athanasopoulos in 2026, as the GPL requires
 changed files to state. The complete diff against the release is in
-[OPSREMOTE-CHANGES.patch](OPSREMOTE-CHANGES.patch).
+[OPSREMOTE-CHANGES.patch](OPSREMOTE-CHANGES.patch). The themes in `vendor/` are
+exactly as published; our changes to them are in OpsRemote's `themes/` folder
+(`fixes/`: the diffs, `made/`: the changed files), which the build lays over them.
 
 | File | Change |
 |---|---|
@@ -26,9 +28,10 @@ changed files to state. The complete diff against the release is in
 | `style/Kvantum.h`, `style/Kvantum.cpp` (text colours) | A protected virtual function, `labelSpecRead()`, called by `getLabelSpec()`, and `themeColour()`: OpsRemote's own style class may correct a text colour of a theme that cannot be read on its ground. The engine itself draws as before. |
 | `style/themeconfig/ThemeConfig.cpp` | Theme `.kvconfig` files are read as INI files (`QSettings::IniFormat`) instead of `NativeFormat`, which is the registry on Windows. With `KVANTUM_NO_X11` defined, X11 is not used and compositing is never assumed, so menus and tooltips are opaque, without translucency or shadows (translucent popups showed black areas where Qt gives them no alpha channel). |
 | `style/blur/blurhelper.h`, `style/blur/blurhelper.cpp` | With `KVANTUM_NO_X11` and `NO_KF` defined, neither X11 nor KDE Frameworks is used, so there is no blur behind translucent menus. |
-| `themes/KvMojaveLight/KvMojaveLight.kvconfig`, `KvMojaveLight.svg` | Tree expanders are small triangles: `[TreeExpander]` uses the `arrow` element (size 9) instead of `sarrow` (large plus and minus signs), and the SVG gains `arrow-plus-*` and `arrow-minus-*` (Kvantum draws `<element>-plus`/`-minus` for expanders) as references to `arrow-right-*` and `arrow-down-*`. |
-| `themes/KvMojave/KvMojave.svg` | Tree expanders are triangles here too: its `[TreeExpander]` uses the `arrow` element, but the SVG had no `arrow-plus-*`/`arrow-minus-*`, so Kvantum fell back to plus and minus signs. Added as references to the theme's own `tarrow-right-*` and `tarrow-down-*` (light on its dark colours). |
-| `themes/KvMojaveDarkOrange/`, `themes/WhiteSur-opaqueOrange/`, `themes/WhiteSur-opaqueDarkOrange/` | **New**, made by `scripts/internal/make-kvantum-orange.py` like `KvMojaveLightOrange`: KvMojave (with the expander fix above), WhiteSur-opaque and WhiteSur-opaqueDark with their blue accents turned a pale orange; Mojave's grey selection and WhiteSur Dark's light one get explicit oranges that keep their text readable. |
+| `themes/made/KvMojaveLight/KvMojaveLight.kvconfig`, `KvMojaveLight.svg` | Tree expanders are small triangles: `[TreeExpander]` uses the `arrow` element (size 9) instead of `sarrow` (large plus and minus signs), and the SVG gains `arrow-plus-*` and `arrow-minus-*` (Kvantum draws `<element>-plus`/`-minus` for expanders) as references to `arrow-right-*` and `arrow-down-*`. |
+| `themes/made/KvMojave/KvMojave.svg` | Tree expanders are triangles here too: its `[TreeExpander]` uses the `arrow` element, but the SVG had no `arrow-plus-*`/`arrow-minus-*`, so Kvantum fell back to plus and minus signs. Added as references to the theme's own `tarrow-right-*` and `tarrow-down-*` (light on its dark colours). |
+| `themes/made/KvMojave/KvMojave.kvconfig` | The texts of tabs in a window behind another one are `#f0f0f0` instead of `#e1e1e1` (`[Tab]`, two values): on the grey tabs they had a contrast of 4.1, now 4.7. KvMojaveDarkOrange, made from it, has the same. |
+| `themes/made/KvMojaveDarkOrange/`, `themes/made/WhiteSur-opaqueOrange/`, `themes/made/WhiteSur-opaqueDarkOrange/` | **New**, made by `scripts/internal/make-kvantum-orange.py` like `KvMojaveLightOrange`: KvMojave (with the expander fix above), WhiteSur-opaque and WhiteSur-opaqueDark with their blue accents turned a pale orange; Mojave's grey selection and WhiteSur Dark's light one get explicit oranges that keep their text readable. |
 | `opsremote-paths.h` | **New:** declares the two functions OpsRemote provides for the folders (`settings/` and `data/`). © 2026 Thanos Athanasopoulos, GPL-3.0-or-later. |
 
 The build (OpsRemote's `CMakeLists.txt`) defines `NO_KF`, `KVANTUM_NO_X11`,

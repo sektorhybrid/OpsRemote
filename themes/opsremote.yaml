@@ -1,0 +1,35 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Thanos Athanasopoulos
+name: OpsRemote
+# The first one is the default. An id is what settings save: it never changes.
+flavors:
+  - id: opsremote
+    name: Auto
+    title: OpsRemote
+    colors: auto
+    style: opsremote
+    icons: Papirus-Readable
+    terminal: Atom One Light
+    dark_terminal: Atom One Dark
+  - id: opsremote-light
+    name: Light Blue
+    title: OpsRemote Light Blue
+    colors: light
+    style: opsremote
+    icons: Papirus
+    terminal: Atom One Light
+  - id: opsremote-light-orange
+    name: Light Orange
+    title: OpsRemote Light Orange
+    colors: light
+    style: opsremote
+    icons: Papirus-Orange
+    icon_color: "#ee923a"  # shown in its preview: only the icons differ
+    terminal: Nord
+  - id: opsremote-dark
+    name: Dark
+    title: OpsRemote Dark
+    colors: dark
+    style: opsremote
+    icons: Papirus-Dark
+    terminal: Atom One Dark

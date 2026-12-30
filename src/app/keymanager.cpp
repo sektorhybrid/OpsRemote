@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Thanos Athanasopoulos
 
 #include "keymanager.h"
+#include "accentbutton.h"
 #include "panelmenu.h"
 #include "tablebox.h"
 #include "filedialogs.h"
@@ -248,6 +249,7 @@ KeyManagerDialog::KeyManagerDialog(SessionChoices sessions, SessionResolver reso
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close, this);
     layout->addWidget(buttons);
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
+    noButtonOnEnter(this);
     // macOS spaces fields wider: the size above cut the help text there.
     resize(size().expandedTo(sizeHint()));
 

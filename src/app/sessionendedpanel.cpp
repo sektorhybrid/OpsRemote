@@ -87,8 +87,6 @@ void SessionEndedPanel::applyTitleFont()
 {
     QFont bold = font();
     bold.setBold(true);
-    if (m_style == Style::Card)
-        bold.setPointSizeF(bold.pointSizeF() * 1.2);
     m_title->setFont(bold);
 }
 

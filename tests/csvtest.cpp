@@ -42,5 +42,8 @@ int main()
     check("percent", QStringLiteral("0 %"), "0 %");
     const bool marked = Csv::file({{QStringLiteral("a")}}) == QByteArray("\xEF\xBB\xBF" "a\n");
     std::printf("%s  a file is marked as UTF-8\n", marked ? "ok  " : "FAIL");
-    return failures == 0 && marked ? 0 : 1;
+    // A password is written as it is: with a sign before it, it would be another.
+    const bool exact = Csv::text({{QStringLiteral("=a"), QStringLiteral("=b,\"c")}}, 1) == QStringLiteral("'=a,\"=b,\"\"c\"\n");
+    std::printf("%s  a password that begins like a formula is not changed\n", exact ? "ok  " : "FAIL");
+    return failures == 0 && marked && exact ? 0 : 1;
 }

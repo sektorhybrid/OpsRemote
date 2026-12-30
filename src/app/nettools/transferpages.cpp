@@ -5,6 +5,7 @@
 // download, bandwidth.
 
 #include "appdirs.h"
+#include "tabactivity.h"
 #include "filedialogs.h"
 #include "ftpclient.h"
 #include "ftpoptions.h"
@@ -93,7 +94,7 @@ protected:
         for (int i = 0; i < m_values.size(); ++i) {
             const double height = (rect().height() - 16) * m_values.at(i) / top;
             painter.fillRect(QRectF(i * width + 1, rect().height() - height, width - 2, height),
-                             palette().highlight());
+                             markColour(palette(), palette().color(QPalette::Base)));
         }
         painter.setPen(palette().color(QPalette::PlaceholderText));
         painter.drawText(rect().adjusted(4, 0, 0, 0), Qt::AlignTop | Qt::AlignLeft,

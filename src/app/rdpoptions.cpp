@@ -553,7 +553,7 @@ RdpOptionsEditor::RdpOptionsEditor(const RdpOptions &value, const RdpOptions &de
     resources = addFormCard(resourcesPage, QStringLiteral("Sound"), this);
     resources->addRow(QStringLiteral("Remote audio:"), m_audio);
     resources->addRow(QString(), inherit(m_microphone, m_defaults.microphone == 1));
-    addAvailabilityRow(resources, &LocalResources::soundProblem, [this](bool available) {
+    AvailabilityNote::beside(m_microphone, &LocalResources::soundProblem, [this](bool available) {
         // Playing here and the microphone need a sound server; leaving the
         // sound on the remote computer does not.
         if (auto *model = qobject_cast<QStandardItemModel *>(m_audio->model())) {
@@ -566,11 +566,11 @@ RdpOptionsEditor::RdpOptionsEditor(const RdpOptions &value, const RdpOptions &de
     resources->addRow(QStringLiteral("Drives:"), m_drives);
     resources->addRow(QStringLiteral("Folders:"), m_driveFolders);
     resources->addRow(QString(), inherit(m_printers, m_defaults.printers == 1));
-    addAvailabilityRow(resources, &LocalResources::printerProblem,
-                       [this](bool available) { m_printers->setEnabled(available); });
+    AvailabilityNote::beside(m_printers, &LocalResources::printerProblem,
+                             [this](bool available) { m_printers->setEnabled(available); });
     resources->addRow(QString(), inherit(m_smartCards, m_defaults.smartCards == 1));
-    addAvailabilityRow(resources, &LocalResources::smartCardProblem,
-                       [this](bool available) { m_smartCards->setEnabled(available); });
+    AvailabilityNote::beside(m_smartCards, &LocalResources::smartCardProblem,
+                             [this](bool available) { m_smartCards->setEnabled(available); });
     finish(resourcesPage);
     auto *connectionPage = section(QStringLiteral("Connection"));
     // The same cards as every session type: General, Logon, then RDP's own.
@@ -592,14 +592,6 @@ RdpOptionsEditor::RdpOptionsEditor(const RdpOptions &value, const RdpOptions &de
     // Connection first, as in every session type's window.
     tabs->tabBar()->moveTab(WindowFit::indexOfPage(tabs, connectionPage->parentWidget()), 0);
     tabs->setCurrentIndex(0);
-}
-
-// Under an option that needs something outside OpsRemote: why it is
-// unavailable, with Check again (the option is disabled meanwhile).
-void RdpOptionsEditor::addAvailabilityRow(QFormLayout *form, QString (*problem)(),
-                                          const std::function<void(bool)> &apply)
-{
-    form->addRow(QString(), new AvailabilityNote(problem, apply, this));
 }
 
 RdpOptions RdpOptionsEditor::value() const

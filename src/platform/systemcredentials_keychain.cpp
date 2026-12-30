@@ -53,6 +53,31 @@ bool isAvailable(QString *)
     return true;
 }
 
+QStringList keys(QString *error)
+{
+    QStringList found;
+    CFMutableDictionaryRef search = query(QString());
+    CFDictionaryRemoveValue(search, kSecAttrAccount);
+    CFDictionarySetValue(search, kSecReturnAttributes, kCFBooleanTrue);
+    CFDictionarySetValue(search, kSecMatchLimit, kSecMatchLimitAll);
+    CFTypeRef result = nullptr;
+    const OSStatus status = SecItemCopyMatching(search, &result);
+    CFRelease(search);
+    if (status != errSecSuccess) {
+        if (status != errSecItemNotFound)
+            fail(error, status);
+        return found;
+    }
+    const auto items = static_cast<CFArrayRef>(result);
+    for (CFIndex i = 0; i < CFArrayGetCount(items); ++i) {
+        const auto item = static_cast<CFDictionaryRef>(CFArrayGetValueAtIndex(items, i));
+        if (const auto account = static_cast<CFStringRef>(CFDictionaryGetValue(item, kSecAttrAccount)))
+            found << QString::fromCFString(account);
+    }
+    CFRelease(result);
+    return found;
+}
+
 QString read(const QString &key, QString *error)
 {
     CFMutableDictionaryRef search = query(key);

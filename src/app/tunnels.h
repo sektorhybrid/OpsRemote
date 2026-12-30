@@ -208,6 +208,9 @@ public:
     // Starts the tunnels marked "Start with OpsRemote".
     void startAutomatic();
     int runningCount() const;
+    // The password of a server (tunnelPasswordKey()) was set or removed
+    // elsewhere; saved: there is one.
+    void passwordChanged(const QString &key, bool saved);
 
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override;

@@ -7,6 +7,8 @@
 #include "formstyle.h"
 #include "layoutcheck.h"
 #include "mainwindow_p.h"
+
+#include "accentbutton.h"
 #include "plaintexts.h"
 #include "readable.h"
 
@@ -85,7 +87,13 @@ QStyle *MainWindow::newUiStyle(const QString &key)
                         ? new SeeThroughStyle<OpsRemoteStyle>
                     : KvantumThemes::isKvantumKey(key) ? KvantumThemes::create(key)
                                                         : QStyleFactory::create(key);
-    return style ? withCommonFormRules(withTestFormRule(style)) : nullptr;
+    if (!style)
+        return nullptr;
+    style = withCommonFormRules(withTestFormRule(style));
+    if (auto *layer = dynamic_cast<SeeThroughLayer *>(style))
+        layer->setValues(themeValues(key));
+    AccentButton::setFill(themeValues(key).mainButton);
+    return style;
 }
 
 void MainWindow::applyUiStyle(const QString &styleKey)
@@ -291,7 +299,7 @@ QString MainWindow::uiStyleLabel(const QString &styleKey) const
 
 QList<Look> MainWindow::looks() const
 {
-    return builtInLooks() + m_userLooks;
+    return builtInLooks(true) + m_userLooks;
 }
 
 // Why a look cannot be shown here: its Kvantum theme's files are not there.
@@ -299,6 +307,8 @@ QList<Look> MainWindow::looks() const
 // stand in for them.)
 QString MainWindow::missingForLook(const Look &look) const
 {
+    if (look.style == QStringLiteral("windows11"))
+        return Platform::problem(Platform::Feature::Windows11Theme);
     if (!KvantumThemes::isKvantumKey(look.style))
         return {};
     const QString theme = look.style.mid(KvantumThemes::Prefix.size());
@@ -312,7 +322,8 @@ QString MainWindow::missingForLook(const Look &look) const
 void MainWindow::tellMissingLook()
 {
     const Look current = currentLook();
-    if (const QString missing = missingForLook(current); !missing.isEmpty())
+    // Settings shared with a Windows computer are no fault.
+    if (const QString missing = missingForLook(current); !missing.isEmpty() && KvantumThemes::isKvantumKey(current.style))
         notify(QStringLiteral("The look \"%1\" cannot be shown. %2").arg(uiStyleLabel(current.style), missing), true);
 }
 
@@ -340,11 +351,17 @@ Look MainWindow::currentLook() const
 QString MainWindow::matchingLookId() const
 {
     const Look current = currentLook();
+    QString first;
     for (const auto &look : looks()) {
-        if (look.sameAppearance(current))
+        if (!look.sameAppearance(current))
+            continue;
+        // Of several alike the one applied or saved last.
+        if (look.id == m_baseLookId)
             return look.id;
+        if (first.isEmpty())
+            first = look.id;
     }
-    return {};
+    return first;
 }
 
 void MainWindow::applyLook(const Look &look)
@@ -379,13 +396,25 @@ void MainWindow::applyLook(const Look &look)
 }
 
 // Saves the current settings as a new look; false if the limit is reached.
-bool MainWindow::saveCurrentLookAs(const QString &name)
+QString MainWindow::lookKind(const Look &look) const
+{
+    if (look.colorTheme == QStringLiteral("auto"))
+        return QStringLiteral("Auto");
+    const auto own = look.colorTheme == QStringLiteral("system") && KvantumThemes::isKvantumKey(look.style)
+                         ? KvantumThemes::colours(look.style)
+                         : QList<QColor>();
+    const QColor window = own.size() == 4 ? own.first() : paletteFor(look.colorTheme, look.customColors).color(QPalette::Window);
+    return window.lightness() < 128 ? QStringLiteral("Dark") : QStringLiteral("Light");
+}
+
+bool MainWindow::saveCurrentLookAs(const Look &named)
 {
     if (m_userLooks.size() >= MaximumUserLooks)
         return false;
     Look look = currentLook();
     look.id = QStringLiteral("user:") + QUuid::createUuid().toString(QUuid::WithoutBraces);
-    look.name = name;
+    look.name = named.name;
+    look.variant = named.variant;
     m_userLooks.append(look);
     saveUserLooks(m_userLooks);
     setBaseLook(look.id);
@@ -399,6 +428,9 @@ bool MainWindow::addLook(Look look)
     if (m_userLooks.size() >= MaximumUserLooks)
         return false;
     look.id = QStringLiteral("user:") + QUuid::createUuid().toString(QUuid::WithoutBraces);
+    if (look.variant.isEmpty())
+        look.variant = lookKind(look);
+    fitLookName(m_userLooks, look);
     m_userLooks.append(look);
     saveUserLooks(m_userLooks);
     emit looksChanged();
@@ -415,6 +447,7 @@ void MainWindow::overwriteLook(const QString &id)
         Look updated = current;
         updated.id = look.id;
         updated.name = look.name;
+        updated.variant = look.variant;
         look = updated;
     }
     saveUserLooks(m_userLooks);
@@ -451,11 +484,18 @@ QString MainWindow::baseLookId() const
     return matchingLookId();
 }
 
-void MainWindow::renameLook(const QString &id, const QString &name)
+void MainWindow::renameLook(const QString &id, const QString &theme, const QString &variant)
 {
+    QString before;
     for (auto &look : m_userLooks) {
-        if (look.id == id)
-            look.name = name;
+        if (look.id == id) {
+            before = look.name;
+            look.variant = variant;
+        }
+    }
+    for (auto &look : m_userLooks) {
+        if (look.name == before)
+            look.name = theme;
     }
     saveUserLooks(m_userLooks);
     emit appearanceChanged();
@@ -555,6 +595,15 @@ void MainWindow::setCornerRadius(int radius)
     saveCornerRadiusPreference(radius);
     RoundedCorners::setRadius(radius);
     emit appearanceChanged();
+}
+
+void MainWindow::setListArrow(ListArrow::Kind kind)
+{
+    saveListArrowPreference(kind);
+    ListArrow::setChosen(kind);
+    for (auto *widget : QApplication::allWidgets())
+        if (auto *tree = qobject_cast<QTreeView *>(widget))
+            tree->viewport()->update();
 }
 
 void MainWindow::setTransparency(const SeeThrough::Transparency &transparency)

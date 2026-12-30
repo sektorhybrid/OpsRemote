@@ -4,7 +4,7 @@ OpsRemote holds passwords and opens servers. If you find a way to abuse it, plea
 
 ## Reporting a vulnerability
 
-On the [Security tab of the repository](https://github.com/sektorhybrid/OpsRemote/security), choose **Report a vulnerability**. Only you and the maintainer see the report. Please do not open a public issue for it.
+Open a [private report](https://github.com/sektorhybrid/OpsRemote/security/advisories/new) (or choose **Report a vulnerability** on the [Security tab of the repository](https://github.com/sektorhybrid/OpsRemote/security)). It needs a GitHub account. Only you and the maintainer see the report until it is published. Please do not open a public issue for it.
 
 What helps:
 

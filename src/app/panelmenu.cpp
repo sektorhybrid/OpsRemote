@@ -8,6 +8,7 @@
 #include "filedialogs.h"
 #include "growthlimits.h"
 #include "lineicons.h"
+#include "preferences.h"
 #include "roundedcorners.h"
 #include "tablebox.h"
 
@@ -22,6 +23,7 @@
 #include <QMenu>
 #include <QMessageBox>
 #include <QMetaMethod>
+#include <QMouseEvent>
 #include <QPainter>
 #include <QPlainTextEdit>
 #include <QSaveFile>
@@ -29,6 +31,8 @@
 #include <QScrollBar>
 #include <QTableView>
 #include <QTreeView>
+
+#include <yaml-cpp/yaml.h>
 
 namespace {
 
@@ -86,7 +90,8 @@ bool choicesOnly(const QAbstractItemView *view, int column)
     return any;
 }
 
-void addRows(const QAbstractItemView *view, const QModelIndex &parent, const QList<int> &columns, bool selectedOnly, QList<QStringList> &rows)
+// levels: null for the lines that are selected. above: what the line above says.
+void addRows(const QAbstractItemView *view, const QModelIndex &parent, const QList<int> &columns, const PanelMenu::Levels *levels, const QStringList &above, bool whole, QList<QStringList> &rows)
 {
     const auto *model = view->model();
     const auto *tree = qobject_cast<const QTreeView *>(view);
@@ -100,13 +105,60 @@ void addRows(const QAbstractItemView *view, const QModelIndex &parent, const QLi
             const auto index = model->index(row, column, parent);
             const bool one = view->selectionModel()->isSelected(index);
             selected = selected || one;
-            cells << (one || !selectedOnly ? index.data().toString() : QString());
+            const QVariant all = whole ? index.data(PanelMenu::WholeRole) : QVariant();
+            cells << (one || levels ? (all.isValid() ? all : index.data()).toString() : QString());
         }
-        if (selected || !selectedOnly)
+        const auto line = model->index(row, 0, parent);
+        const bool below = model->rowCount(line) > 0 && (!levels || levels->collapsed || !tree || tree->isExpanded(line));
+        if (levels && levels->repeat)
+            for (int i = 0; i < cells.size() && i < above.size(); ++i)
+                if (cells[i].isEmpty())
+                    cells[i] = above[i];
+        if (levels ? !(below && levels->repeat) : selected)
             rows << cells;
-        addRows(view, model->index(row, 0, parent), columns, selectedOnly, rows);
+        if (below)
+            addRows(view, line, columns, levels, cells, whole, rows);
     }
 }
+
+bool hasLevels(const QAbstractItemView *view)
+{
+    if (!qobject_cast<const QTreeView *>(view) || !view->model())
+        return false;
+    for (int row = 0; row < view->model()->rowCount(); ++row)
+        if (view->model()->rowCount(view->model()->index(row, 0)) > 0)
+            return true;
+    return false;
+}
+
+// Stays open when one of its entries is ticked: something is chosen next.
+class Menu final : public QMenu
+{
+public:
+    using QMenu::QMenu;
+
+protected:
+    void mouseReleaseEvent(QMouseEvent *event) override
+    {
+        if (!tick(actionAt(event->position().toPoint())))
+            QMenu::mouseReleaseEvent(event);
+    }
+    void keyPressEvent(QKeyEvent *event) override
+    {
+        const bool chosen = event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter || event->key() == Qt::Key_Space;
+        if (!chosen || !tick(activeAction()))
+            QMenu::keyPressEvent(event);
+    }
+
+private:
+    static bool tick(QAction *action)
+    {
+        if (!action || !action->isCheckable() || !action->isEnabled())
+            return false;
+        action->trigger();
+        return true;
+    }
+};
 
 }
 
@@ -142,7 +194,30 @@ PanelMenu::PanelMenu(QAbstractScrollArea *box, const std::function<QStringList()
     place();
 }
 
-QList<QStringList> PanelMenu::rows(const QAbstractScrollArea *box, bool selectedOnly, bool withTitles)
+PanelMenu::Levels PanelMenu::Levels::load()
+{
+    Levels levels;
+    const auto node = loadPreferencesSection("lists");
+    try {
+        if (node["include_collapsed_rows"])
+            levels.collapsed = node["include_collapsed_rows"].as<bool>();
+        if (node["repeat_names"])
+            levels.repeat = node["repeat_names"].as<bool>();
+    } catch (const YAML::Exception &) {
+        // What is not understood takes its default.
+    }
+    return levels;
+}
+
+void PanelMenu::Levels::save(const Levels &levels)
+{
+    auto node = loadPreferencesSection("lists");
+    node["include_collapsed_rows"] = levels.collapsed;
+    node["repeat_names"] = levels.repeat;
+    savePreferencesSection("lists", node);
+}
+
+QList<QStringList> PanelMenu::rows(const QAbstractScrollArea *box, bool selectedOnly, bool withTitles, bool whole)
 {
     const auto *view = qobject_cast<const QAbstractItemView *>(box);
     if (!view || !view->model())
@@ -162,7 +237,8 @@ QList<QStringList> PanelMenu::rows(const QAbstractScrollArea *box, bool selected
         names << view->model()->headerData(column, Qt::Horizontal).toString();
     }
     QList<QStringList> rows;
-    addRows(view, {}, columns, selectedOnly, rows);
+    const Levels levels = Levels::load();
+    addRows(view, {}, columns, selectedOnly ? nullptr : &levels, {}, whole, rows);
     if (header && withTitles && !rows.isEmpty())
         rows.prepend(names);
     return rows;
@@ -269,7 +345,7 @@ void PanelMenu::open(const QPoint &where)
     menu->addAction(QStringLiteral("Copy All"), this, [this] { copy(false); })->setEnabled(any);
     if (table)
         menu->addAction(QStringLiteral("Copy as CSV"), this, [this] {
-            QApplication::clipboard()->setText(Csv::text(rows(m_box, false, true)));
+            QApplication::clipboard()->setText(Csv::text(rows(m_box, false, true, true)));
             emit said(QStringLiteral("Copied as CSV"), {}, true);
         })->setEnabled(any);
     menu->addSeparator();
@@ -281,8 +357,28 @@ void PanelMenu::open(const QPoint &where)
     })->setEnabled(any);
     if (table)
         menu->addAction(QStringLiteral("Save as CSV…"), this, [this] {
-            save(Csv::file(rows(m_box, false, true)), QStringLiteral("csv"), QStringLiteral("CSV files (*.csv)"));
+            save(Csv::file(rows(m_box, false, true, true)), QStringLiteral("csv"), QStringLiteral("CSV files (*.csv)"));
         })->setEnabled(any);
+    if (table) {
+        const bool any = hasLevels(static_cast<QAbstractItemView *>(m_box));
+        const Levels now = Levels::load();
+        menu->addSeparator();
+        const auto choice = [&](const QString &name, bool on, bool Levels::*which) {
+            auto *entry = menu->addAction(name);
+            entry->setCheckable(true);
+            entry->setChecked(on);
+            entry->setEnabled(any);
+            entry->setToolTip(any ? QString() : QStringLiteral("This list has no levels."));
+            connect(entry, &QAction::toggled, this, [which](bool on) {
+                auto levels = Levels::load();
+                levels.*which = on;
+                Levels::save(levels);
+            });
+        };
+        choice(QStringLiteral("Include Collapsed Rows"), now.collapsed, &Levels::collapsed);
+        choice(QStringLiteral("Repeat Names on Every Row"), now.repeat, &Levels::repeat);
+        menu->setToolTipsVisible(true);
+    }
     // From the handle: under it, its right edge at the handle's.
     menu->popup(where.isNull() ? mapToGlobal(QPoint(width() - menu->sizeHint().width(), height())) : where);
 }
@@ -303,7 +399,8 @@ void PanelMenu::openTitle(int column, const QPoint &where)
     auto *menu = newMenu();
     menu->addAction(QStringLiteral("Copy This Column"), this, [this, view, column] {
         QList<QStringList> cells;
-        addRows(view, {}, {column}, false, cells);
+        const Levels levels{true, false}; // as on the screen
+        addRows(view, {}, {column}, &levels, {}, false, cells);
         QStringList lines;
         for (const auto &row : std::as_const(cells))
             lines << row.constFirst();
@@ -315,7 +412,7 @@ void PanelMenu::openTitle(int column, const QPoint &where)
 
 QMenu *PanelMenu::newMenu()
 {
-    auto *menu = new QMenu(this);
+    auto *menu = new Menu(this);
     menu->setAttribute(Qt::WA_DeleteOnClose);
     shape(menu);
     return menu;
@@ -325,7 +422,7 @@ void PanelMenu::addSelected(QMenu *menu, const QString &what)
 {
     menu->addAction(QStringLiteral("Copy %1").arg(what), this, [this] { copy(true); });
     menu->addAction(QStringLiteral("Copy %1 as CSV").arg(what), this, [this] {
-        QApplication::clipboard()->setText(Csv::text(rows(m_box, true, false)));
+        QApplication::clipboard()->setText(Csv::text(rows(m_box, true, false, true)));
         emit said(QStringLiteral("Copied as CSV"), {}, true);
     });
     menu->addAction(QStringLiteral("Save %1…").arg(what), this, [this] {
@@ -333,7 +430,7 @@ void PanelMenu::addSelected(QMenu *menu, const QString &what)
     });
     // A file for a spreadsheet says what its columns are.
     menu->addAction(QStringLiteral("Save %1 as CSV…").arg(what), this, [this] {
-        save(Csv::file(rows(m_box, true, true)), QStringLiteral("csv"), QStringLiteral("CSV files (*.csv)"));
+        save(Csv::file(rows(m_box, true, true, true)), QStringLiteral("csv"), QStringLiteral("CSV files (*.csv)"));
     });
 }
 

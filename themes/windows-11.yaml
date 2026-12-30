@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Thanos Athanasopoulos
+name: Windows 11
+system: windows
+window_border: false
+overrides:
+  control: {height: theme}  # as its makers drew it
+  list: {arrow: thin}
+# The first one is the default. An id is what settings save: it never changes.
+flavors:
+  - id: windows11
+    name: Auto
+    title: Windows 11
+    colors: auto
+    style: windows11
+    icons: Fluent-Readable
+    terminal: Atom One Light
+    dark_terminal: Atom One Dark

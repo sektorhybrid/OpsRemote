@@ -19,7 +19,6 @@
 #include <QPainterPath>
 #include <QScrollBar>
 #include <QStyleOptionHeader>
-#include <QStyledItemDelegate>
 #include <QTableView>
 #include <QTableWidget>
 #include <QToolTip>
@@ -52,34 +51,6 @@ void eachLine(const QAbstractItemView *table, const std::function<void(const QMo
         y = qMax(y, place.bottom()) + 1; // at least one on: grid lines belong to no cell
     }
 }
-
-// Paints the selection itself: styles and themes fill it in the full accent
-// colour, whatever the palette says.
-class PaleSelection final : public QStyledItemDelegate
-{
-public:
-    using QStyledItemDelegate::QStyledItemDelegate;
-
-    void paint(QPainter *painter, const QStyleOptionViewItem &option, const QModelIndex &index) const override
-    {
-        QStyleOptionViewItem plain = option;
-        if (plain.state & QStyle::State_Selected) {
-            painter->fillRect(plain.rect, mixed(plain.palette.color(QPalette::Base), accentColour(plain.palette), 0.24));
-            plain.state &= ~(QStyle::State_Selected | QStyle::State_HasFocus | QStyle::State_MouseOver);
-        }
-        QStyledItemDelegate::paint(painter, plain, index);
-    }
-
-    // A value cut short is shown whole.
-    bool helpEvent(QHelpEvent *event, QAbstractItemView *view, const QStyleOptionViewItem &option, const QModelIndex &index) override
-    {
-        if (event->type() == QEvent::ToolTip && index.data(Qt::ToolTipRole).toString().isEmpty() && sizeHint(option, index).width() > view->visualRect(index).width()) {
-            QToolTip::showText(event->globalPos(), index.data().toString(), view);
-            return true;
-        }
-        return QStyledItemDelegate::helpEvent(event, view, option, index);
-    }
-};
 
 // Above the vertical bar: the title row, going on to the table's edge.
 class TitleEnd final : public QWidget
@@ -115,6 +86,27 @@ private:
     QHeaderView *m_titles;
 };
 
+}
+
+// ---- The cells ----
+
+void TableCells::paint(QPainter *painter, const QStyleOptionViewItem &option, const QModelIndex &index) const
+{
+    QStyleOptionViewItem plain = option;
+    if (plain.state & QStyle::State_Selected) {
+        painter->fillRect(plain.rect, mixed(plain.palette.color(QPalette::Base), accentColour(plain.palette), 0.24));
+        plain.state &= ~(QStyle::State_Selected | QStyle::State_HasFocus | QStyle::State_MouseOver);
+    }
+    QStyledItemDelegate::paint(painter, plain, index);
+}
+
+bool TableCells::helpEvent(QHelpEvent *event, QAbstractItemView *view, const QStyleOptionViewItem &option, const QModelIndex &index)
+{
+    if (event->type() == QEvent::ToolTip && index.data(Qt::ToolTipRole).toString().isEmpty() && sizeHint(option, index).width() > view->visualRect(index).width()) {
+        QToolTip::showText(event->globalPos(), index.data().toString(), view);
+        return true;
+    }
+    return QStyledItemDelegate::helpEvent(event, view, option, index);
 }
 
 // ---- The strip ----
@@ -244,7 +236,7 @@ TableBox::TableBox(QAbstractItemView *table, Rows rows) : QWidget(table->parentW
     corner->setAutoFillBackground(true);
     table->setCornerWidget(corner);
 
-    table->setItemDelegate(new PaleSelection(table));
+    table->setItemDelegate(new TableCells(table));
     const auto *cells = qobject_cast<QTableWidget *>(table);
     m_reads = !cells || cells->editTriggers() == QAbstractItemView::NoEditTriggers;
     if (m_reads) {

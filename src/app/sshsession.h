@@ -12,6 +12,7 @@
 #include <optional>
 #include <QStringList>
 
+#include "keptoutput.h"
 #include "connectioninfo.h"
 #include "portforward.h"
 #include "proxy.h"
@@ -141,8 +142,8 @@ public:
     void probe(int id, const QString &host, quint16 port);
     // Runs a command on the server (without a shell tab: openShell off),
     // answered by commandFinished() with the id returned. terminal: with a
-    // pseudo-terminal, for commands that need one. Output past outputLimit
-    // bytes is dropped. With file: written to a private file on the server
+    // pseudo-terminal, for commands that need one. Of more than
+    // outputLimit bytes the start and the end are kept. With file: written to a private file on the server
     // first (RemoteFilePlaceholder in command stands for its path), removed
     // when the command ends unless keepFile.
     int runCommand(const QString &command, bool terminal, int timeoutSeconds, int outputLimit,
@@ -213,7 +214,7 @@ signals:
     void probeFinished(int id, bool reachable, const QString &message, int milliseconds);
     // exitStatus: -1 when unknown (error says why).
     void dropFolder(const QString &answer);
-    void commandFinished(int id, int exitStatus, const QByteArray &output, bool truncated,
+    void commandFinished(int id, int exitStatus, const KeptOutput &output,
                          const QString &error, int milliseconds);
     void sideOpened(int id);
     void sideData(int id, const QByteArray &data);

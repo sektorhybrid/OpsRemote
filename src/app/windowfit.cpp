@@ -78,6 +78,16 @@ QScreen *screenOf(const QWidget *window)
     return behind ? behind->screen() : window->screen();
 }
 
+// As wide as its title with the icon and buttons beside it (no. 171), but
+// never more than half the screen.
+int titleWidth(const QWidget *window, const QScreen *screen)
+{
+    constexpr int IconAndButtons = 170;
+    QFont font = window->font();
+    font.setBold(true); // as some systems write it
+    return qMin(QFontMetrics(font).horizontalAdvance(window->windowTitle()) + IconAndButtons, freeArea(screen).width() / 2);
+}
+
 // natural: the size the content asks for (the window was not sized by
 // hand or by saved settings), else its current size; both within the room.
 void fit(QWidget *window, bool natural)
@@ -93,6 +103,8 @@ void fit(QWidget *window, bool natural)
         return;
 
     QSize size = natural ? window->sizeHint().expandedTo(window->minimumSizeHint()) : window->size();
+    if (window->windowType() != Qt::Sheet)
+        size.setWidth(qMax(size.width(), qMin(titleWidth(window, screen), window->maximumWidth())));
     size = size.boundedTo(room).expandedTo(window->minimumSize());
     if (size != window->size())
         window->resize(size);

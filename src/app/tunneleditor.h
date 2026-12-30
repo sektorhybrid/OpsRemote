@@ -5,6 +5,8 @@
 
 #include "tunnels.h"
 
+#include "infoicon.h"
+
 #include <QAbstractButton>
 #include <QFrame>
 #include <QLineEdit>
@@ -42,22 +44,6 @@ signals:
 
 private:
     int m_value = 0;
-};
-
-// An "i" in a circle: explains what is beside it, on hover or with a click.
-class InfoIcon final : public QAbstractButton
-{
-    Q_OBJECT
-
-public:
-    explicit InfoIcon(QWidget *parent);
-    void setInfo(const QString &html);
-    QSize sizeHint() const override;
-
-protected:
-    void paintEvent(QPaintEvent *event) override;
-    void enterEvent(QEnterEvent *event) override;
-    void leaveEvent(QEvent *event) override;
 };
 
 // One box of the route: a title with its info, the fields, and a strip at the

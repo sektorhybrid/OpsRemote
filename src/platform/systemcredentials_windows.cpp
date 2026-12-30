@@ -42,6 +42,25 @@ bool isAvailable(QString *)
     return true;
 }
 
+QStringList keys(QString *error)
+{
+    QStringList found;
+    DWORD count = 0;
+    PCREDENTIALW *credentials = nullptr;
+    if (!CredEnumerateW(L"OpsRemote/*", 0, &count, &credentials)) {
+        if (GetLastError() != ERROR_NOT_FOUND)
+            fail(error, QStringLiteral("Windows Credential Manager error %1").arg(GetLastError()));
+        return found;
+    }
+    for (DWORD i = 0; i < count; ++i) {
+        if (credentials[i]->Type == CRED_TYPE_GENERIC)
+            found << QString::fromWCharArray(credentials[i]->TargetName).mid(qsizetype(sizeof("OpsRemote/") - 1));
+        SecureZeroMemory(credentials[i]->CredentialBlob, credentials[i]->CredentialBlobSize);
+    }
+    CredFree(credentials);
+    return found;
+}
+
 QString read(const QString &key, QString *error)
 {
     PCREDENTIALW credential = nullptr;

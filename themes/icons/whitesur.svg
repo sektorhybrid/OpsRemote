@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later
+     SPDX-FileCopyrightText: 2026 Thanos Athanasopoulos
+     Drawn for OpsRemote: a sign for the theme, not its project's logo. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="#4a90d9"/><path d="M3 16 9.5 7l3.4 4.6L15 9l6 7.5A10 10 0 0 1 3 16Z" fill="#dfe9f5"/><path d="M9.5 7l3.4 4.6-2 1.2-1.6-1.4-1.9 1.2Z" fill="#fff"/></svg>

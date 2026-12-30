@@ -16,7 +16,7 @@ class QLabel;
 
 // A saved kubeconfig (Tools → Kubernetes Credentials): a private file in
 // settings/kube/, or encrypted in the credential vault or the system's
-// store (as Preferences → Security and vault → Password storage chooses).
+// store (as Preferences → Security & vault → Passwords chooses).
 struct KubeCredential
 {
     QString name;

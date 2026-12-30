@@ -1,0 +1,98 @@
+--- a/WhiteSur-opaque/WhiteSur-opaque.kvconfig
++++ b/WhiteSur-opaque/WhiteSur-opaque.kvconfig
+@@ -160,7 +160,7 @@
+ text.focus.color=#242424
+ text.press.color=#242424
+ text.toggle.color=#ffffff
+-text.normal.inactive.color=#33333374
++text.normal.inactive.color=#333333bf
+ text.toggle.inactive.color=#ffffff74
+ text.shadow=false
+ text.margin=0
+@@ -201,7 +201,7 @@
+ text.focus.color=#242424
+ text.press.color=#242424
+ text.toggle.color=242424
+-text.normal.inactive.color=#33333374
++text.normal.inactive.color=#333333bf
+ text.toggle.inactive.color=#24242474
+ text.margin.top=0
+ text.margin.bottom=0
+@@ -230,7 +230,7 @@
+ interior=false
+ text.normal.color=#333333
+ text.focus.color=#242424
+-text.normal.inactive.color=#33333374
++text.normal.inactive.color=#333333bf
+ text.bold=false
+ 
+ [IndicatorSpinBox]
+@@ -254,7 +254,7 @@
+ text.focus.color=#242424
+ text.press.color=#242424
+ text.toggle.color=#242424
+-text.normal.inactive.color=#33333374
++text.normal.inactive.color=#333333bf
+ text.toggle.inactive.color=#24242474
+ 
+ [CheckBox]
+@@ -265,7 +265,7 @@
+ text.focus.color=#242424
+ text.press.color=#242424
+ text.toggle.color=#242424
+-text.normal.inactive.color=#33333374
++text.normal.inactive.color=#333333bf
+ text.toggle.inactive.color=#24242474
+ 
+ [LineEdit]
+@@ -295,7 +295,7 @@
+ text.focus.color=#242424
+ text.press.color=#242424
+ text.toggle.color=#242424
+-text.normal.inactive.color=#33333374
++text.normal.inactive.color=#333333bf
+ text.toggle.inactive.color=#24242474
+ text.boldness=2
+ 
+@@ -369,7 +369,7 @@
+ frame.element=toolbar
+ text.normal.color=#333333
+ text.focus.color=#242424
+-text.normal.inactive.color=#33333374
++text.normal.inactive.color=#333333bf
+ frame.left=6
+ frame.right=6
+ frame.top=1
+@@ -432,6 +432,7 @@
+ text.focus.color=#242424
+ text.press.color=#242424
+ text.toggle.color=#242424
++text.toggle.inactive.color=#343434
+ frame.expansion=0
+ 
+ [Splitter]
+@@ -483,7 +484,7 @@
+ text.margin.bottom=3
+ text.normal.color=#333333
+ text.focus.color=#ffffff
+-text.normal.inactive.color=#33333374
++text.normal.inactive.color=#333333bf
+ text.shadow=false
+ frame.expansion=0
+ 
+@@ -559,7 +560,7 @@
+ text.normal.color=#333333
+ text.press.color=#242424
+ text.focus.color=#242424
+-text.normal.inactive.color=#33333374
++text.normal.inactive.color=#333333bf
+ text.toggle.inactive.color=#ffffff74
+ text.bold=true
+ text.boldness=2
+--- a/WhiteSur-opaque/SOURCE.txt
++++ b/WhiteSur-opaque/SOURCE.txt
+@@ -1,2 +1,3 @@
+ From WhiteSur-kde (https://github.com/vinceliuice/WhiteSur-kde), commit cf4df59 (2026-08-07),
+-Kvantum/WhiteSur-opaque/WhiteSur-opaque.*, unmodified. GPL-3.0 (LICENSE); authors: AUTHORS.
++Kvantum/WhiteSur-opaque/WhiteSur-opaque.*. Modified for OpsRemote by Thanos Athanasopoulos, 2026:
++text.normal.inactive.color #33333374 -> #333333bf (text of a window that is not in front, too pale before). GPL-3.0 (LICENSE); authors: AUTHORS.

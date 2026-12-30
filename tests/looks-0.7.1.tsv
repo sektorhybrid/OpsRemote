@@ -1,0 +1,23 @@
+# The built-in looks as OpsRemote 0.7.1 had them: id, name, colours, style, icons, terminal, dark terminal.
+# What users have saved: a line here never changes and none goes (themes-test).
+opsremote	OpsRemote	auto	opsremote	Papirus-Readable	Atom One Light	Atom One Dark
+opsremote-light	OpsRemote Light Blue	light	opsremote	Papirus	Atom One Light	
+opsremote-light-orange	OpsRemote Light Orange	light	opsremote	Papirus-Orange	Nord	
+opsremote-dark	OpsRemote Dark	dark	opsremote	Papirus-Dark	Atom One Dark	
+nord	Nord	nord	opsremote	Papirus-Dark	Nord	
+dracula	Dracula	dracula	opsremote	Papirus-Dark	Dracula	
+gruvbox	Gruvbox	gruvbox-dark	opsremote	Papirus-Dark	Gruvbox Dark	
+solarized	Solarized	solarized-light	opsremote	Papirus	SolarizedLight	
+classic	Classic	system	fusion			
+kvantum-arc	Arc	system	kvantum:KvArc	Papirus	Atom One Light	
+kvantum-arc-dark	Arc Dark	system	kvantum:KvArcDark	Papirus-Dark	Atom One Dark	
+kvantum-mojave	Mojave	system	kvantum:KvMojaveLight	WhiteSur	Atom One Light	
+kvantum-mojave-orange	Mojave Orange	system	kvantum:KvMojaveLightOrange	Papirus-Orange	Nord	
+kvantum-mojave-dark	Mojave Dark	system	kvantum:KvMojave	WhiteSur-Dark	Apple System Colors	
+kvantum-whitesur	WhiteSur	system	kvantum:WhiteSur-opaque	WhiteSur	Apple System Colors Light	
+kvantum-whitesur-dark	WhiteSur Dark	system	kvantum:WhiteSur-opaqueDark	WhiteSur-Dark	Apple System Colors	
+kvantum-mojave-dark-orange	Mojave Dark Orange	system	kvantum:KvMojaveDarkOrange	WhiteSur-Dark-Orange	Apple System Colors	
+kvantum-whitesur-orange	WhiteSur Orange	system	kvantum:WhiteSur-opaqueOrange	WhiteSur-Orange	Apple System Colors Light	
+kvantum-whitesur-dark-orange	WhiteSur Dark Orange	system	kvantum:WhiteSur-opaqueDarkOrange	WhiteSur-Dark-Orange	Apple System Colors	
+kvantum-adapta-dark	Adapta Dark	system	kvantum:KvAdaptaDark	Papirus-Dark	Atom One Dark	
+windows11	Windows 11	auto	windows11	Fluent-Readable	Atom One Light	Atom One Dark

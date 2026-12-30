@@ -15,4 +15,9 @@ void run(const QString &folder);
 // OPSREMOTE_TEST_LOOK_MENU=1: each entry of View → Look, whether it can be
 // chosen, and its hint; then the messages. Ends the program.
 void listLooks(MainWindow *window);
+// OPSREMOTE_TEST_USE_LOOKS=folder: Preferences → Appearance used like a person
+// does: a flavor clicked, the next with the keyboard, saved as a theme of the
+// user's own with two variants, renamed, deleted. Prints what is there after
+// each step; pictures go to the folder. Ends the program.
+void useLooks(MainWindow *window, const QString &folder);
 }

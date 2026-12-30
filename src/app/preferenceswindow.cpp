@@ -5,6 +5,7 @@
 #include "preferenceswindow.h"
 #include "readable.h"
 #include "panelmenu.h"
+#include "passwordspanel.h"
 #include "tablebox.h"
 
 #include "toolpreferences.h"
@@ -16,6 +17,11 @@
 #include "tabactivity.h"
 #include "kvantumthemes.h"
 #include "availabilitynote.h"
+#include "statusline.h"
+#include "infoicon.h"
+#include "looknamedialog.h"
+#include "tabactivity.h"
+#include "themes.h"
 #include "localresources.h"
 #include "systemcredentials.h"
 #include "appdirs.h"
@@ -38,12 +44,20 @@
 #include "terminalappearance.h"
 #include "picturecolours.h"
 #include "seethrough.h"
+#include "settingsnavigation.h"
 
 #include <cstdio>
 #include <QApplication>
 #include <QColorDialog>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QSvgRenderer>
+#include <QPixmapCache>
+#include <QMenu>
+#include <QToolTip>
+#include <QMouseEvent>
+#include <QKeyEvent>
+#include <QHelpEvent>
 #include <QHeaderView>
 #include <QInputDialog>
 #include <QMessageBox>
@@ -81,7 +95,6 @@
 #include <QSysInfo>
 #include <QRegularExpression>
 #include <QSet>
-#include <QTabWidget>
 #include <QStyledItemDelegate>
 #include <QPainterPath>
 #include <QTimer>
@@ -315,7 +328,8 @@ public:
         auto *texts = new QVBoxLayout;
         texts->setSpacing(2);
         texts->setContentsMargins(0, 0, 16, 0);
-        texts->addWidget(new QLabel(title, row));
+        if (!title.isEmpty())
+            texts->addWidget(new QLabel(title, row));
         if (!description.isEmpty())
             texts->addWidget(secondaryLabel(description, row));
         layout->addLayout(texts, 1);
@@ -388,7 +402,7 @@ private:
 class SettingsPage final : public QScrollArea
 {
 public:
-    SettingsPage(const QString &id, const QString &title, bool heading, QWidget *parent)
+    SettingsPage(const QString &id, QWidget *parent)
         : QScrollArea(parent), m_id(id)
     {
         setWidgetResizable(true);
@@ -396,16 +410,8 @@ public:
         auto *content = new QWidget(this);
         SeeThrough::card(content, {.ground = QPalette::Window, .part = SeeThrough::Part::Background, .corners = SeeThrough::Corners::Square});
         m_layout = new QVBoxLayout(content);
-        m_layout->setContentsMargins(28, 20, 28, 24);
+        m_layout->setContentsMargins(20, 16, 20, 24);
         m_layout->setSpacing(12);
-        // A page shown as a tab has its category's heading above the tabs.
-        if (heading) {
-            auto *label = new QLabel(title, content);
-            setHeadingFont(label, 1.6);
-            m_layout->addWidget(label);
-        } else {
-            m_layout->setContentsMargins(20, 16, 20, 24);
-        }
         m_layout->addStretch();
         setWidget(content);
     }
@@ -418,6 +424,13 @@ public:
         m_layout->insertWidget(m_layout->count() - 1, card);
         m_cards.append(card);
         return card;
+    }
+
+    // The card gets the height the others leave, instead of empty space below.
+    void fillWith(SettingsCard *card)
+    {
+        m_layout->setStretchFactor(card, 1);
+        delete m_layout->takeAt(m_layout->count() - 1);
     }
 
     bool filter(const QStringList &words)
@@ -434,41 +447,203 @@ private:
     QList<SettingsCard *> m_cards;
 };
 
-// One look in the Looks list: a small preview of its colours, the name
-// (bold when in use) and what it sets.
+// One theme, or one look of the user's, in the Looks list, on one line: its
+// sign, its name and its flavors as small previews, applied with one click
+// (user, 2026-12-29).
 class LookDelegate final : public QStyledItemDelegate
 {
 public:
-    enum Role { NameRole = Qt::UserRole + 1, DescriptionRole, InUseRole, ColorsRole, MissingRole };
-    using QStyledItemDelegate::QStyledItemDelegate;
+    // Qt::UserRole: the id of the look the row stands for, one of its flavors.
+    enum Role { NameRole = Qt::UserRole + 1, InUseRole, MissingRole, OtherSystemRole, IconRole, HeadingRole,
+                FlavorIdsRole, FlavorNamesRole, FlavorColorsRole, ThemeRole };
 
-    static constexpr int PaddingX = 10;
-    static constexpr int PaddingY = 8;
-    static constexpr int LineGap = 4;
-
-    QSize sizeHint(const QStyleOptionViewItem &option, const QModelIndex &) const override
+    LookDelegate(QListWidget *list, std::function<void(QListWidgetItem *, const QString &)> pick)
+        : QStyledItemDelegate(list), m_list(list), m_pick(std::move(pick))
     {
-        // Name and description, LineGap apart, with Padding all round.
-        return {200, option.fontMetrics.height() * 2 + LineGap + 2 * PaddingY};
+        list->installEventFilter(this);
+    }
+
+    static constexpr int PaddingX = 12;
+    static constexpr int IconSide = 24;
+    static constexpr int FlavorWidth = 40, FlavorHeight = 26, FlavorGap = 12;
+
+    QSize sizeHint(const QStyleOptionViewItem &option, const QModelIndex &index) const override
+    {
+        const int text = option.fontMetrics.height();
+        return {200, index.data(HeadingRole).toBool() ? text + 8 : qMax(FlavorHeight, text) + 14};
+    }
+
+    // The flavor at a place of the row, or -1.
+    static int flavorAt(const QRect &row, const QModelIndex &index, const QPoint &place)
+    {
+        const int count = int(index.data(FlavorIdsRole).toStringList().size());
+        for (int flavor = 0; flavor < count; ++flavor)
+            if (flavorRect(row, flavor, count).adjusted(-FlavorGap / 2, -6, FlavorGap / 2, 6).contains(place))
+                return flavor;
+        return -1;
     }
 
     void paint(QPainter *painter, const QStyleOptionViewItem &option,
                const QModelIndex &index) const override
     {
+        const QColor ground = option.palette.color(QPalette::Base);
+        const QColor plain = option.palette.color(QPalette::Active, QPalette::Text);
+        const QString name = index.data(NameRole).toString();
+        if (index.data(HeadingRole).toBool()) {
+            painter->setPen(Readable::quieter(plain, ground, 0.65, Readable::Texts));
+            painter->drawText(option.rect.adjusted(PaddingX, 0, -PaddingX, 0), Qt::AlignLeft | Qt::AlignVCenter, name);
+            return;
+        }
         QStyleOptionViewItem base(option);
         initStyleOption(&base, index);
         base.text.clear();
         base.icon = QIcon();
         option.widget->style()->drawControl(QStyle::CE_ItemViewItem, &base, painter, option.widget);
         painter->save();
-        if (index.data(MissingRole).toBool())
-            painter->setOpacity(0.5); // its files are missing
         painter->setRenderHint(QPainter::Antialiasing);
-        const QRect rect = option.rect.adjusted(PaddingX, PaddingY, -PaddingX, -PaddingY);
-        // Preview: window colour, a panel in the base colour with a line of
-        // text, and the accent.
-        const auto colors = index.data(ColorsRole).toList();
-        const QRectF tile(rect.left(), rect.top(), 52, rect.height());
+        const bool missing = index.data(MissingRole).toBool(), inUse = index.data(InUseRole).toBool();
+        const bool selected = option.state & QStyle::State_Selected;
+        // Some themes draw the selected row in a colour of their own.
+        const QColor behind = selected ? selectedGround(base, option.widget, ground) : ground;
+        const QRect rect = option.rect.adjusted(PaddingX, 0, -PaddingX, 0);
+        const auto line = [&](int left, int width) { return QRect(left, rect.top(), width, rect.height()); };
+        if (missing)
+            painter->setOpacity(0.5); // its files are missing, or it is another system's
+        const QRect sign(rect.left(), rect.top() + (rect.height() - IconSide) / 2, IconSide, IconSide);
+        paintSign(painter, sign, index.data(IconRole).toString());
+        const QStringList ids = index.data(FlavorIdsRole).toStringList();
+        const QVariantList colours = index.data(FlavorColorsRole).toList();
+        const QString current = index.data(Qt::UserRole).toString();
+        for (int flavor = 0; flavor < ids.size(); ++flavor) {
+            const QRectF place = flavorRect(option.rect, flavor, int(ids.size()));
+            paintTile(painter, place, colours.value(flavor).toList(), option.palette.color(QPalette::Mid));
+            if (ids[flavor] == current && (inUse || selected)) {
+                painter->setBrush(Qt::NoBrush);
+                painter->setPen(QPen(selected ? Readable::onAccent(option.palette.color(QPalette::HighlightedText), behind) : markColour(option.palette, ground), 2));
+                painter->drawRoundedRect(place.adjusted(-3, -3, 3, 3), 6, 6);
+                if (inUse)
+                    paintTick(painter, QPointF(place.right() - 2, place.top() + 2));
+            }
+        }
+        painter->setOpacity(1); // its name is to be read
+        const int right = ids.isEmpty() ? rect.right() : flavorRect(option.rect, 0, int(ids.size())).left() - FlavorGap;
+        const QColor text = selected  ? Readable::onAccent(option.palette.color(QPalette::HighlightedText), behind)
+                            : missing ? Readable::quieter(plain, ground, 0.65, Readable::Texts)
+                                      : option.palette.color(QPalette::Text);
+        QFont nameFont = option.font;
+        nameFont.setBold(true);
+        const QFontMetrics metrics(nameFont);
+        int left = sign.right() + 1 + 10;
+        const int room = right - left - (missing ? option.fontMetrics.height() + 10 : 0);
+        const QString shown = metrics.elidedText(name, Qt::ElideRight, room);
+        painter->setFont(nameFont);
+        painter->setPen(text);
+        painter->drawText(line(left, room), Qt::AlignLeft | Qt::AlignVCenter, shown);
+        left += metrics.horizontalAdvance(shown) + 10;
+        if (missing) {
+            const int side = option.fontMetrics.height() + 2;
+            InfoIcon::sign(index.data(OtherSystemRole).toBool() ? InfoIcon::Kind::OtherSystem : InfoIcon::Kind::Warning)
+                .paint(painter, QRect(left, rect.top() + (rect.height() - side) / 2, side, side));
+        }
+        painter->restore();
+    }
+
+    bool editorEvent(QEvent *event, QAbstractItemModel *, const QStyleOptionViewItem &option, const QModelIndex &index) override
+    {
+        if (event->type() != QEvent::MouseButtonRelease)
+            return false;
+        const auto *mouse = static_cast<QMouseEvent *>(event);
+        const int flavor = mouse->button() == Qt::LeftButton ? flavorAt(option.rect, index, mouse->position().toPoint()) : -1;
+        if (flavor < 0)
+            return false;
+        // After this event: applying fills the list again.
+        QTimer::singleShot(0, m_list, [this, row = index.row(), id = index.data(FlavorIdsRole).toStringList().value(flavor)] {
+            if (auto *item = m_list->item(row); item && item->data(FlavorIdsRole).toStringList().contains(id))
+                m_pick(item, id);
+        });
+        return true;
+    }
+
+    bool helpEvent(QHelpEvent *event, QAbstractItemView *view, const QStyleOptionViewItem &option, const QModelIndex &index) override
+    {
+        const int flavor = event->type() == QEvent::ToolTip ? flavorAt(option.rect, index, event->pos()) : -1;
+        if (flavor < 0 || index.data(MissingRole).toBool())
+            return QStyledItemDelegate::helpEvent(event, view, option, index);
+        QToolTip::showText(event->globalPos(), index.data(FlavorNamesRole).toStringList().value(flavor), view);
+        return true;
+    }
+
+protected:
+    // Left and right: the flavor beside, for the keyboard.
+    bool eventFilter(QObject *object, QEvent *event) override
+    {
+        auto *item = object == m_list && event->type() == QEvent::KeyPress ? m_list->currentItem() : nullptr;
+        const int key = item ? static_cast<QKeyEvent *>(event)->key() : 0;
+        if (key != Qt::Key_Left && key != Qt::Key_Right)
+            return QStyledItemDelegate::eventFilter(object, event);
+        const QStringList ids = item->data(FlavorIdsRole).toStringList();
+        const auto next = ids.indexOf(item->data(Qt::UserRole).toString()) + (key == Qt::Key_Right ? 1 : -1);
+        if (next >= 0 && next < ids.size())
+            m_pick(item, ids[next]);
+        return true;
+    }
+
+private:
+    static void paintSign(QPainter *painter, const QRect &place, const QString &file)
+    {
+        const qreal scale = painter->device()->devicePixelRatioF();
+        const QString key = QStringLiteral("%1@%2").arg(file).arg(scale);
+        QPixmap pixmap;
+        if (!QPixmapCache::find(key, &pixmap)) {
+            pixmap = QPixmap(place.size() * scale);
+            pixmap.fill(Qt::transparent);
+            QPainter sign(&pixmap);
+            sign.setRenderHints(QPainter::Antialiasing | QPainter::SmoothPixmapTransform);
+            if (file.endsWith(QStringLiteral(".svg")))
+                QSvgRenderer(file).render(&sign, QRectF(pixmap.rect()));
+            else
+                sign.drawPixmap(pixmap.rect(), QPixmap(file));
+            sign.end();
+            QPixmapCache::insert(key, pixmap);
+        }
+        painter->drawPixmap(place, pixmap);
+    }
+
+    static QColor selectedGround(QStyleOptionViewItem row, const QWidget *widget, const QColor &ground)
+    {
+        row.rect = QRect(0, 0, 64, 32);
+        QImage image(row.rect.size(), QImage::Format_RGB32);
+        image.fill(ground);
+        QPainter painter(&image);
+        widget->style()->drawControl(QStyle::CE_ItemViewItem, &row, &painter, widget);
+        painter.end();
+        return image.pixelColor(row.rect.center());
+    }
+
+    static QRect flavorRect(const QRect &row, int flavor, int count)
+    {
+        const int right = row.right() + 1 - PaddingX;
+        return {right - (count - flavor) * FlavorWidth - (count - flavor - 1) * FlavorGap,
+                row.top() + (row.height() - FlavorHeight) / 2, FlavorWidth, FlavorHeight};
+    }
+
+    // On the corner of the flavor in use (user, 2026-12-29): never the theme is
+    // in use, always one of its flavors. White on green in every look.
+    static void paintTick(QPainter *painter, const QPointF &middle)
+    {
+        painter->setPen(QPen(Qt::white, 1.2));
+        painter->setBrush(QColor(0x1f, 0x8f, 0x4e));
+        painter->drawEllipse(middle, 7, 7);
+        painter->setPen(QPen(Qt::white, 1.7, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        painter->setBrush(Qt::NoBrush);
+        painter->drawPolyline(QPolygonF({middle + QPointF(-3.1, 0.2), middle + QPointF(-0.9, 2.5), middle + QPointF(3.2, -2.2)}));
+    }
+
+    // Window colour, a panel in the base colour with a line of text, and the
+    // accent.
+    static void paintTile(QPainter *painter, const QRectF &tile, const QVariantList &colors, const QColor &line)
+    {
+        constexpr qreal inset = 4;
         // With two variants (light, dark) the dark one fills the lower right.
         for (qsizetype variant = 0; variant + 3 < colors.size(); variant += 4) {
             painter->save();
@@ -480,44 +655,28 @@ public:
                 half.closeSubpath();
                 painter->setClipPath(half);
             }
-            painter->setPen(QPen(option.palette.color(QPalette::Mid), 1));
+            painter->setPen(QPen(line, 1));
             painter->setBrush(colors[variant].value<QColor>());
             painter->drawRoundedRect(tile, 5, 5);
             painter->setPen(Qt::NoPen);
             painter->setBrush(colors[variant + 1].value<QColor>());
-            painter->drawRoundedRect(tile.adjusted(6, 6, -6, -6), 3, 3);
+            painter->drawRoundedRect(tile.adjusted(inset, inset, -inset, -inset), 3, 3);
             painter->setBrush(colors[variant + 2].value<QColor>());
-            painter->drawRoundedRect(QRectF(tile.left() + 10, tile.top() + 10, 20, 3), 1.5, 1.5);
+            painter->drawRoundedRect(QRectF(tile.left() + inset + 4, tile.top() + inset + 4, tile.width() * 0.38, 3), 1.5, 1.5);
             painter->setBrush(colors[variant + 3].value<QColor>());
-            painter->drawRoundedRect(QRectF(tile.left() + 10, tile.bottom() - 13, 28, 4), 2, 2);
+            painter->drawRoundedRect(QRectF(tile.left() + inset + 4, tile.bottom() - inset - 7, tile.width() * 0.54, 4), 2, 2);
             painter->restore();
         }
-        const bool selected = option.state & QStyle::State_Selected;
-        const QColor text = option.palette.color(selected ? QPalette::HighlightedText : QPalette::Text);
-        QFont nameFont = option.font;
-        nameFont.setBold(true);
-        const QRect textRect = rect.adjusted(int(tile.width()) + 12, 0, 0, 0);
-        const int lineHeight = option.fontMetrics.height();
-        // Both lines together, centred in the row, LineGap apart.
-        const int top = textRect.top() + (textRect.height() - (2 * lineHeight + LineGap)) / 2;
-        painter->setFont(nameFont);
-        painter->setPen(text);
-        QString name = index.data(NameRole).toString();
-        if (index.data(InUseRole).toBool())
-            name += QStringLiteral("  ✓ in use");
-        painter->drawText(QRect(textRect.left(), top, textRect.width(), lineHeight),
-                          Qt::AlignLeft | Qt::AlignVCenter,
-                          QFontMetrics(nameFont).elidedText(name, Qt::ElideRight, textRect.width()));
-        painter->setFont(option.font);
-        QColor muted = text;
-        muted.setAlphaF(selected ? 0.85 : 0.65);
-        painter->setPen(muted);
-        painter->drawText(QRect(textRect.left(), top + lineHeight + LineGap, textRect.width(), lineHeight),
-                          Qt::AlignLeft | Qt::AlignVCenter,
-                          QFontMetrics(option.font).elidedText(index.data(DescriptionRole).toString(),
-                                                               Qt::ElideRight, textRect.width()));
-        painter->restore();
+        // The icons' colour, where that is the difference.
+        if (colors.size() % 4 == 1) {
+            painter->setPen(Qt::NoPen);
+            painter->setBrush(colors.last().value<QColor>());
+            painter->drawEllipse(QPointF(tile.right() - inset - 6, tile.bottom() - inset - 5), 3, 3);
+        }
     }
+
+    QListWidget *m_list;
+    std::function<void(QListWidgetItem *, const QString &)> m_pick;
 };
 
 PreferencesWindow::PreferencesWindow(MainWindow *mainWindow)
@@ -536,16 +695,13 @@ PreferencesWindow::PreferencesWindow(MainWindow *mainWindow)
     auto *sideLayout = new QVBoxLayout(side);
     sideLayout->setContentsMargins(12, 16, 8, 12);
     auto *title = new QLabel(QStringLiteral("Preferences"), side);
-    setHeadingFont(title, 1.25);
+    setHeadingFont(title, 1.0);
     sideLayout->addWidget(title);
     m_search = new QLineEdit(side);
     m_search->setPlaceholderText(QStringLiteral("Find a setting"));
     m_search->setClearButtonEnabled(true);
     sideLayout->addWidget(m_search);
-    m_navigation = new QListWidget(side);
-    m_navigation->setObjectName(QStringLiteral("settingsNavigation"));
-    m_navigation->setIconSize(QSize(16, 16));
-    m_navigation->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    m_navigation = new SettingsNavigation(side);
     sideLayout->addWidget(m_navigation, 1);
     layout->addWidget(side);
 
@@ -558,37 +714,30 @@ PreferencesWindow::PreferencesWindow(MainWindow *mainWindow)
         QTimer::singleShot(0, this, &PreferencesWindow::rebuild);
     });
 
-    connect(m_navigation, &QListWidget::currentRowChanged, m_pages, &QStackedWidget::setCurrentIndex);
+    connect(m_navigation, &SettingsNavigation::pageShown, m_pages, &QStackedWidget::setCurrentIndex);
     connect(m_search, &QLineEdit::textChanged, this, &PreferencesWindow::filter);
-    m_navigation->setCurrentRow(0);
+    m_navigation->showPage(0);
 }
 
 void PreferencesWindow::buildPages()
 {
-    beginCategory(QStringLiteral("appearance"), QStringLiteral("Appearance"),
-                  QStringLiteral("preferences-desktop-theme"), QStyle::SP_DesktopIcon);
+    addCategory(QStringLiteral("appearance"), QStringLiteral("Appearance"));
     buildAppearancePage();
     buildEffectsPage();
     buildSessionListPage();
-    endCategory();
-    beginCategory(QStringLiteral("workspace"), QStringLiteral("Workspace"),
-                  QStringLiteral("preferences-system"), QStyle::SP_TitleBarMaxButton);
+    addCategory(QStringLiteral("workspace"), QStringLiteral("Workspace"));
     buildStartupPage();
     buildShortcutsPage();
     buildPresentationPage();
-    endCategory();
-    beginCategory(QStringLiteral("terminal-category"), QStringLiteral("Terminals"),
-                  QStringLiteral("utilities-terminal"), QStyle::SP_ComputerIcon);
+    addCategory(QStringLiteral("terminal-category"), QStringLiteral("Terminals"));
     buildTerminalPage();
     buildLocalShellPage();
     buildHighlightsPage();
     buildSnippetsPage();
     buildAutomationPage();
     buildLoggingPage();
-    endCategory();
-    // One tab per session type.
-    beginCategory(QStringLiteral("connections"), QStringLiteral("Connections"),
-                  QStringLiteral("network-workgroup"), QStyle::SP_DriveNetIcon);
+    // One page per session type.
+    addCategory(QStringLiteral("connections"), QStringLiteral("Connections"));
     buildSshPage();
     buildRdpPage();
     buildVncPage();
@@ -598,63 +747,54 @@ void PreferencesWindow::buildPages()
     buildXdmcpPage();
     buildDockerPage();
     buildKubernetesPage();
-    if (Platform::has(Platform::Feature::WslSessions))
-        buildWslPage();
+    buildWslPage();
     buildConnectionInfoPage();
-    endCategory();
     // Shared by several protocols.
-    beginCategory(QStringLiteral("network"), QStringLiteral("Network"),
-                  QStringLiteral("network-wired"), QStyle::SP_DriveNetIcon);
+    addCategory(QStringLiteral("network"), QStringLiteral("Network"));
     buildProxyPage();
     buildSftpPage();
-    endCategory();
-    beginCategory(QStringLiteral("security"), QStringLiteral("Security & vault"),
-                  QStringLiteral("security-high"), QStyle::SP_MessageBoxWarning);
+    addCategory(QStringLiteral("security"), QStringLiteral("Security & vault"));
     buildSecurityPage();
     buildKeysPage();
     buildKerberosPage();
-    endCategory();
-    beginCategory(QStringLiteral("tools"), QStringLiteral("Tools"),
-                  QStringLiteral("applications-utilities"), QStyle::SP_FileDialogDetailedView);
+    addCategory(QStringLiteral("tools"), QStringLiteral("Tools"));
     buildRunCommandPage();
     buildNetworkToolsPage();
     buildHttpRequestPage();
     buildScriptsPage();
     buildLimitsPage();
-    endCategory();
-    beginCategory(QStringLiteral("data"), QStringLiteral("Data & backup"),
-                  QStringLiteral("drive-removable-media"), QStyle::SP_DriveFDIcon);
+    addCategory(QStringLiteral("data"), QStringLiteral("Data & backup"));
     buildDataPage();
-    endCategory();
-    beginCategory(QStringLiteral("about"), QStringLiteral("About"),
-                  QStringLiteral("help-about"), QStyle::SP_MessageBoxInformation);
+    addCategory(QStringLiteral("about"), QStringLiteral("About"));
     buildAboutPage();
-    endCategory();
+    m_navigation->drawIcons();
+    m_navigation->setRowHeight(themeValues(m_mainWindow->uiStyle()).pageRow);
+    fitNavigation();
+}
 
+// The letters of macOS are wider than those of Linux and Windows: a fixed
+// width cut the longest name there (no. 195).
+void PreferencesWindow::fitNavigation()
+{
+    auto *side = m_navigation->parentWidget();
+    const auto around = side->layout()->contentsMargins();
+    side->setFixedWidth(qMax(215, m_navigation->neededWidth() + around.left() + around.right()));
 }
 
 // Keeps the category and tab that were showing.
 void PreferencesWindow::rebuild()
 {
-    const int row = m_navigation->currentRow();
-    QList<int> tabs;
-    for (const auto &category : std::as_const(m_categories))
-        tabs.append(category.tabs ? category.tabs->currentIndex() : 0);
-    const QSignalBlocker blocker(m_navigation);
-    m_navigation->clear();
+    const int page = m_navigation->currentPage();
+    m_navigation->startOver();
     while (m_pages->count() > 0) {
-        auto *page = m_pages->widget(0);
-        m_pages->removeWidget(page);
-        page->deleteLater();
+        auto *old = m_pages->widget(0);
+        m_pages->removeWidget(old);
+        old->deleteLater();
     }
     m_categories.clear();
+    m_settingsPages.clear();
     buildPages();
-    for (int index = 0; index < m_categories.size() && index < tabs.size(); ++index) {
-        if (m_categories[index].tabs)
-            m_categories[index].tabs->setCurrentIndex(tabs[index]);
-    }
-    m_navigation->setCurrentRow(qMax(0, row));
-    m_pages->setCurrentIndex(qMax(0, row));
+    m_navigation->showPage(qMax(0, page));
     filter(m_search->text());
 }
 
@@ -675,22 +815,18 @@ void PreferencesWindow::addLinkRow(SettingsCard *card, const QString &title, con
 
 void PreferencesWindow::showPage(const QString &id, const QStringList &targets)
 {
-    QWidget *shown = nullptr;
-    for (int index = 0; index < m_categories.size(); ++index) {
-        const auto &category = m_categories[index];
-        int tab = category.id == id ? 0 : -1;
-        for (int page = 0; page < category.pages.size() && tab < 0; ++page) {
-            if (category.pages[page]->id() == id)
-                tab = page;
-        }
-        if (tab < 0)
-            continue;
+    int page = -1;
+    for (int index = 0; index < m_settingsPages.size() && page < 0; ++index)
+        if (m_settingsPages[index]->id() == id)
+            page = index;
+    for (const auto &category : std::as_const(m_categories))
+        if (category.id == id)
+            page = category.firstPage;
+    if (page >= 0) {
         m_search->clear();
-        m_navigation->setCurrentRow(index);
-        if (category.tabs)
-            category.tabs->setCurrentIndex(tab);
-        shown = category.pages.value(tab);
+        m_navigation->showPage(page);
     }
+    QWidget *shown = page < 0 ? nullptr : m_settingsPages[page];
     show();
     raise();
     activateWindow();
@@ -735,8 +871,14 @@ void PreferencesWindow::markTargets(QWidget *page, const QStringList &targets)
     }
 }
 
-void PreferencesWindow::beginCategory(const QString &id, const QString &title,
-                                      const QString &iconName, int fallbackIcon)
+void PreferencesWindow::addCategory(const QString &id, const QString &title)
+{
+    m_navigation->addCategory(id, title);
+    m_categories.append({id, int(m_settingsPages.size())});
+}
+
+// A page, under its name, which stays in place while the page scrolls.
+SettingsPage *PreferencesWindow::addPage(const QString &id, const QString &title)
 {
     auto *container = new QWidget(m_pages);
     SeeThrough::card(container, {.ground = QPalette::Window, .part = SeeThrough::Part::Background, .corners = SeeThrough::Corners::Square});
@@ -746,72 +888,22 @@ void PreferencesWindow::beginCategory(const QString &id, const QString &title,
     auto *heading = new QLabel(title, container);
     setHeadingFont(heading, 1.6);
     layout->addWidget(heading);
-    auto *tabs = new QTabWidget(container);
-    tabs->setDocumentMode(true);
-    layout->addWidget(tabs, 1);
+    auto *page = new SettingsPage(id, container);
+    layout->addWidget(page, 1);
     m_pages->addWidget(container);
-    m_navigation->addItem(new QListWidgetItem(
-        fixedSizeIcon(themedIcon(iconName, static_cast<QStyle::StandardPixmap>(fallbackIcon)),
-                      m_navigation->iconSize()),
-        title));
-    m_categories.append({id, tabs, {}});
-    m_inCategory = true;
-}
-
-void PreferencesWindow::endCategory()
-{
-    m_inCategory = false;
-}
-
-SettingsPage *PreferencesWindow::addPage(const QString &id, const QString &title,
-                                         const QString &iconName, int fallbackIcon)
-{
-    if (m_inCategory) {
-        auto &category = m_categories.last();
-        auto *page = new SettingsPage(id, title, false, category.tabs);
-        // A tab's single & would underline the next letter (a shortcut).
-        category.tabs->addTab(page, QString(title).replace(QLatin1Char('&'), QStringLiteral("&&")));
-        category.pages.append(page);
-        return page;
-    }
-    auto *page = new SettingsPage(id, title, true, m_pages);
-    m_pages->addWidget(page);
-    m_navigation->addItem(new QListWidgetItem(
-        fixedSizeIcon(themedIcon(iconName, static_cast<QStyle::StandardPixmap>(fallbackIcon)),
-                      m_navigation->iconSize()),
-        title));
-    m_categories.append({id, nullptr, {page}});
+    m_navigation->addPage(id, title);
+    m_settingsPages.append(page);
     return page;
 }
 
-// Hides rows, cards, tabs, and categories without a match.
+// Hides rows, cards, pages and categories without a match.
 void PreferencesWindow::filter(const QString &text)
 {
     const auto words = text.split(QLatin1Char(' '), Qt::SkipEmptyParts);
-    int firstVisible = -1;
-    for (int index = 0; index < m_categories.size(); ++index) {
-        auto &category = m_categories[index];
-        bool any = false;
-        for (int page = 0; page < category.pages.size(); ++page) {
-            const bool visible = category.pages[page]->filter(words);
-            if (category.tabs)
-                category.tabs->setTabVisible(page, visible);
-            any = any || visible;
-        }
-        if (category.tabs && any && !category.tabs->isTabVisible(category.tabs->currentIndex())) {
-            for (int page = 0; page < category.pages.size(); ++page) {
-                if (category.tabs->isTabVisible(page)) {
-                    category.tabs->setCurrentIndex(page);
-                    break;
-                }
-            }
-        }
-        m_navigation->item(index)->setHidden(!any);
-        if (any && firstVisible < 0)
-            firstVisible = index;
-    }
-    if (firstVisible >= 0 && m_navigation->item(m_navigation->currentRow())->isHidden())
-        m_navigation->setCurrentRow(firstVisible);
+    QList<bool> matches;
+    for (auto *page : std::as_const(m_settingsPages))
+        matches.append(page->filter(words));
+    m_navigation->setMatches(words.isEmpty() ? QList<bool>() : matches);
 }
 
 // Looks: ready-made combinations of the settings on the Interface and
@@ -821,9 +913,8 @@ void PreferencesWindow::filter(const QString &text)
 SettingsPage *PreferencesWindow::buildLooksPage()
 {
     auto *mainWindow = m_mainWindow;
-    auto *page = addPage(QStringLiteral("appearance-looks"), QStringLiteral("Looks"),
-                         QStringLiteral("preferences-desktop-theme"), QStyle::SP_DesktopIcon);
-    auto *card = page->addCard(QStringLiteral("Looks"));
+    auto *page = addPage(QStringLiteral("appearance-looks"), QStringLiteral("Looks"));
+    auto *card = page->addCard(QStringLiteral("Themes"));
     // Faded, like the explanations under every setting.
     auto *intro = secondaryLabel(QStringLiteral(
         "A look sets the interface colours, style, icons and fonts, the window border, the corners, the transparency and the "
@@ -833,43 +924,38 @@ SettingsPage *PreferencesWindow::buildLooksPage()
     card->addWideRow(intro, QStringLiteral("look theme preset"));
 
     auto *content = new QWidget;
-    auto *layout = new QHBoxLayout(content);
+    auto *layout = new QVBoxLayout(content);
     layout->setContentsMargins(0, 0, 0, 0);
-    layout->setSpacing(12);
+    layout->setSpacing(8);
     auto *list = new QListWidget(content);
-    list->setMinimumHeight(300);
-    list->setItemDelegate(new LookDelegate(list));
-    list->setSpacing(2);
-    layout->addWidget(list, 1);
-    auto *buttons = new QVBoxLayout;
-    auto *apply = new QPushButton(QStringLiteral("Apply"), content);
+    list->setObjectName(QStringLiteral("looksList"));
+    list->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    layout->addWidget(list);
+    // One line: what is in use, what to do with it, and the rest in a menu.
+    auto *current = new StatusLine(content);
+    auto *revert = new QPushButton(QStringLiteral("Revert Unsaved Changes"), content);
     auto *saveNew = new QPushButton(QStringLiteral("Save as New Look…"), content);
-    auto *saveInto = new QPushButton(content);
-    auto *revert = new QPushButton(content);
-    auto *duplicate = new QPushButton(QStringLiteral("Duplicate"), content);
-    auto *rename = new QPushButton(QStringLiteral("Rename…"), content);
-    auto *remove = new QPushButton(QStringLiteral("Delete"), content);
-    auto *exportButton = new QPushButton(QStringLiteral("Export…"), content);
-    auto *importButton = new QPushButton(QStringLiteral("Import…"), content);
-    saveInto->setToolTip(QStringLiteral("Replaces the selected look of yours with the current appearance."));
-    revert->setToolTip(QStringLiteral("Undoes the changes made by hand since that look."));
-    exportButton->setToolTip(QStringLiteral("Saves the selected look to a file, to use it on another "
+    auto *more = new QPushButton(QStringLiteral("More"), content);
+    auto *menu = new QMenu(more);
+    menu->setToolTipsVisible(true);
+    auto *duplicate = menu->addAction(QStringLiteral("Duplicate…"));
+    auto *rename = menu->addAction(QStringLiteral("Rename…"));
+    auto *remove = menu->addAction(QStringLiteral("Delete"));
+    menu->addSeparator();
+    auto *saveInto = menu->addAction(QStringLiteral("Save into Selected Look…"));
+    menu->addSeparator();
+    auto *exportAction = menu->addAction(QStringLiteral("Export…"));
+    auto *importAction = menu->addAction(QStringLiteral("Import…"));
+    exportAction->setToolTip(QStringLiteral("Saves the selected look to a file, to use it on another "
                                             "computer or share it."));
-    for (auto *button : {apply, saveNew, saveInto, revert})
-        buttons->addWidget(button);
-    buttons->addSpacing(8);
-    for (auto *button : {duplicate, rename, remove})
-        buttons->addWidget(button);
-    buttons->addSpacing(8);
-    for (auto *button : {exportButton, importButton})
-        buttons->addWidget(button);
-    buttons->addStretch();
-    layout->addLayout(buttons);
-    card->addWideRow(content, QStringLiteral("look apply save rename delete custom duplicate export import revert"));
-    auto *current = new QLabel;
-    current->setTextFormat(Qt::RichText);
-    current->setWordWrap(true);
-    card->addWideRow(current, QStringLiteral("current look custom"));
+    more->setMenu(menu);
+    auto *row = new QHBoxLayout;
+    row->setSpacing(8);
+    row->addWidget(current, 1);
+    for (auto *button : {revert, saveNew, more})
+        row->addWidget(button);
+    layout->addLayout(row);
+    card->addWideRow(content, QStringLiteral("look theme flavor in use save rename delete custom duplicate export import revert"));
 
     const auto describe = [mainWindow](const Look &look) {
         QString colours;
@@ -899,58 +985,152 @@ SettingsPage *PreferencesWindow::buildLooksPage()
         }
         return std::nullopt;
     };
-    // Fills the list; the look in use is marked and selected.
-    const auto refresh = [mainWindow, list, current, describe, lookById] {
+    // Window, base, text and accent; of a look that follows the OS both, light
+    // and dark.
+    const auto coloursOf = [mainWindow](const Look &look) {
+        QVariantList colors;
+        // A Kvantum look with the style's own colours shows the theme's
+        // colours, not the ones in use now.
+        if (look.colorTheme == QStringLiteral("system") && KvantumThemes::isKvantumKey(look.style)) {
+            for (const auto &colour : KvantumThemes::colours(look.style))
+                colors << colour;
+            if (colors.size() == 4)
+                return colors;
+            colors.clear();
+        }
+        const QStringList variants = look.colorTheme == QStringLiteral("auto")
+                                         ? QStringList{QStringLiteral("light"), QStringLiteral("dark")}
+                                         : QStringList{look.colorTheme};
+        for (const auto &variant : variants) {
+            const QPalette colours = mainWindow->paletteFor(variant, look.customColors);
+            colors << colours.color(QPalette::Window) << colours.color(QPalette::Base)
+                   << colours.color(QPalette::Text) << colours.color(QPalette::Highlight);
+        }
+        return colors;
+    };
+    // What the row stands for: one flavor of its theme, or the user's look.
+    const auto setLook = [mainWindow](QListWidgetItem *item, const Look &look) {
+        item->setData(Qt::UserRole, look.id);
+        const QString missing = mainWindow->missingForLook(look);
+        const qsizetype flavor = item->data(LookDelegate::FlavorIdsRole).toStringList().indexOf(look.id);
+        item->setData(LookDelegate::MissingRole, !missing.isEmpty());
+        item->setData(LookDelegate::OtherSystemRole, !missing.isEmpty() && !KvantumThemes::isKvantumKey(look.style));
+        item->setToolTip(missing);
+        const bool inUse = look.id == mainWindow->matchingLookId();
+        item->setData(LookDelegate::InUseRole, inUse);
+        QStringList spoken{item->data(LookDelegate::NameRole).toString(), item->data(LookDelegate::FlavorNamesRole).toStringList().value(flavor)};
+        spoken << (inUse ? QStringLiteral("in use") : missing);
+        spoken.removeAll(QString());
+        item->setData(Qt::AccessibleTextRole, spoken.join(QStringLiteral(", ")));
+    };
+    // The theme a look of the user's comes from, for its sign.
+    const auto signOf = [](const Look &look) {
+        const auto all = themes(true);
+        QString best = all.first().icon;
+        for (const auto &theme : all) {
+            for (const auto &flavor : theme.flavors) {
+                if (flavor.look.style.compare(look.style, Qt::CaseInsensitive) != 0)
+                    continue;
+                if (flavor.look.colorTheme == look.colorTheme)
+                    return theme.icon;
+                if (KvantumThemes::isKvantumKey(look.style))
+                    best = theme.icon;
+            }
+        }
+        return best;
+    };
+    // Fills the list, one row for each theme; the look in use is marked and
+    // selected.
+    const auto refresh = [mainWindow, list, current, describe, lookById, coloursOf, setLook, signOf] {
         const QString selected = list->currentItem() ? list->currentItem()->data(Qt::UserRole).toString()
                                                      : QString();
         const QString active = mainWindow->matchingLookId();
         const QString base = mainWindow->baseLookId();
+        const QString wanted = selected.isEmpty() ? (active.isEmpty() ? base : active) : selected;
+        QHash<QString, QString> shown; // the flavor each theme's row showed
+        for (int row = 0; row < list->count(); ++row)
+            shown.insert(list->item(row)->data(LookDelegate::ThemeRole).toString(), list->item(row)->data(Qt::UserRole).toString());
+        const int scrolled = list->verticalScrollBar()->value();
         list->clear();
-        for (const auto &look : mainWindow->looks()) {
-            const bool inUse = look.id == active;
-            auto *item = new QListWidgetItem(look.name, list);
-            item->setData(Qt::UserRole, look.id);
-            item->setData(LookDelegate::NameRole,
-                          look.isBuiltIn() ? look.name : look.name + QStringLiteral("  (yours)"));
-            const QString missing = mainWindow->missingForLook(look);
-            item->setData(LookDelegate::DescriptionRole, missing.isEmpty() ? describe(look) : missing);
-            item->setData(LookDelegate::MissingRole, !missing.isEmpty());
-            item->setToolTip(missing);
-            item->setData(LookDelegate::InUseRole, inUse);
-            // A look that follows the OS shows its light and dark variants.
-            QVariantList colors;
-            const QStringList variants = look.colorTheme == QStringLiteral("auto")
-                                             ? QStringList{QStringLiteral("light"), QStringLiteral("dark")}
-                                             : QStringList{look.colorTheme};
-            // A Kvantum look with the style's own colours shows the theme's
-            // colours, not the ones in use now.
-            const auto own = look.colorTheme == QStringLiteral("system") && KvantumThemes::isKvantumKey(look.style)
-                                 ? KvantumThemes::colours(look.style)
-                                 : QList<QColor>();
-            if (own.size() == 4) {
-                for (const auto &colour : own)
-                    colors << colour;
-            } else {
-                for (const auto &variant : variants) {
-                    const QPalette colours = mainWindow->paletteFor(variant, look.customColors);
-                    colors << colours.color(QPalette::Window) << colours.color(QPalette::Base)
-                           << colours.color(QPalette::Text) << colours.color(QPalette::Highlight);
-                }
+        const auto setFlavors = [describe, coloursOf](QListWidgetItem *item, const QList<Theme::Flavor> &flavors) {
+            QStringList ids, names;
+            QVariantList colours;
+            for (const auto &flavor : flavors) {
+                ids << flavor.look.id;
+                names << (flavor.name.isEmpty() ? describe(flavor.look) : flavor.name + QStringLiteral(" · ") + describe(flavor.look));
+                QVariantList own = coloursOf(flavor.look);
+                if (flavor.accent.isValid() && own.size() == 4)
+                    own[3] = flavor.accent;
+                if (flavor.iconColor.isValid())
+                    own << flavor.iconColor;
+                colours << QVariant(own);
             }
-            item->setData(LookDelegate::ColorsRole, colors);
-            if (look.id == (selected.isEmpty() ? (active.isEmpty() ? base : active) : selected))
+            item->setData(LookDelegate::FlavorIdsRole, ids);
+            item->setData(LookDelegate::FlavorNamesRole, names);
+            item->setData(LookDelegate::FlavorColorsRole, colours);
+            return ids;
+        };
+        for (const auto &theme : themes(true)) {
+            auto *item = new QListWidgetItem(theme.name, list);
+            item->setData(LookDelegate::NameRole, theme.name);
+            item->setData(LookDelegate::ThemeRole, theme.id);
+            item->setData(LookDelegate::IconRole, theme.icon);
+            const QStringList ids = setFlavors(item, theme.flavors);
+            qsizetype at = 0;
+            for (const auto &id : {base, shown.value(theme.id), active, selected})
+                if (ids.contains(id))
+                    at = ids.indexOf(id);
+            setLook(item, theme.flavors[at].look);
+            if (ids.contains(wanted))
                 list->setCurrentItem(item);
         }
-        if (const auto look = lookById(active)) {
-            current->setText(QStringLiteral("In use: <b>%1</b>").arg(look->name.toHtmlEscaped()));
-        } else if (const auto from = lookById(base)) {
-            current->setText(QStringLiteral("In use: <b>Custom</b>, from \"%1\" with changed %2.")
-                                 .arg(from->name.toHtmlEscaped(),
-                                      lookDifferences(*from, mainWindow->currentLook())
-                                          .join(QStringLiteral(", ")).toHtmlEscaped()));
-        } else {
-            current->setText(QStringLiteral("In use: <b>Custom</b>"));
+        bool headed = false;
+        QList<QList<Theme::Flavor>> own; // the user's themes, with their variants
+        for (const auto &look : mainWindow->looks()) {
+            if (look.isBuiltIn())
+                continue;
+            if (!std::exchange(headed, true)) {
+                auto *heading = new QListWidgetItem(list);
+                heading->setData(LookDelegate::NameRole, QStringLiteral("Yours"));
+                heading->setData(LookDelegate::HeadingRole, true);
+                heading->setData(Qt::AccessibleTextRole, QStringLiteral("Yours"));
+                heading->setFlags(Qt::NoItemFlags);
+            }
+            if (const auto known = std::find_if(own.begin(), own.end(), [&](const auto &variants) { return variants.first().look.name == look.name; }); known != own.end())
+                known->append({look.variant, look, QColor(), QColor()});
+            else
+                own.append({{look.variant, look, QColor(), QColor()}});
         }
+        for (const auto &variants : std::as_const(own)) {
+            const QString theme = variants.first().look.name, key = QStringLiteral("user:") + theme;
+            auto *item = new QListWidgetItem(theme, list);
+            item->setData(LookDelegate::NameRole, theme);
+            item->setData(LookDelegate::ThemeRole, key);
+            item->setData(LookDelegate::IconRole, signOf(variants.first().look));
+            const QStringList ids = setFlavors(item, variants);
+            qsizetype at = 0;
+            for (const auto &id : {base, shown.value(key), active, selected})
+                if (ids.contains(id))
+                    at = ids.indexOf(id);
+            setLook(item, variants[at].look);
+            if (ids.contains(wanted))
+                list->setCurrentItem(item);
+        }
+        // Every theme in sight, and a few of the user's before it scrolls.
+        int height = 2 * list->frameWidth();
+        for (int row = 0; row < qMin(list->count(), int(themes(true).size()) + 4); ++row)
+            height += list->sizeHintForRow(row);
+        list->setFixedHeight(height + 2);
+        list->verticalScrollBar()->setValue(scrolled);
+        QString inUse = QStringLiteral("Custom");
+        if (const auto look = lookById(active)) {
+            inUse = look->fullName();
+        } else if (const auto from = lookById(base)) {
+            inUse = QStringLiteral("Custom, from %1 (changed: %2)")
+                        .arg(from->fullName(), lookDifferences(*from, mainWindow->currentLook()).join(QStringLiteral(", ")));
+        }
+        current->setStatus(QStringLiteral("In use: ") + inUse);
+        current->setForegroundRole(QPalette::WindowText);
     };
     const auto selectedLook = [list, lookById]() -> std::optional<Look> {
         return list->currentItem() ? lookById(list->currentItem()->data(Qt::UserRole).toString())
@@ -965,52 +1145,78 @@ SettingsPage *PreferencesWindow::buildLooksPage()
     const auto updateButtons = [=] {
         const auto look = selectedLook();
         const Look now = mainWindow->currentLook();
-        const QString missing = look ? mainWindow->missingForLook(*look) : QString();
-        apply->setEnabled(look && missing.isEmpty());
-        apply->setToolTip(missing);
         rename->setEnabled(look && !look->isBuiltIn());
         remove->setEnabled(look && !look->isBuiltIn());
-        exportButton->setEnabled(look.has_value());
+        exportAction->setEnabled(look.has_value());
         const bool room = ownCount() < MaximumUserLooks;
         const QString full = QStringLiteral("Up to %1 looks of your own; delete one first.").arg(MaximumUserLooks);
-        for (auto *button : {saveNew, duplicate, importButton}) {
-            button->setEnabled(room && (button != duplicate || look.has_value()));
-            button->setToolTip(room ? QString() : full);
+        saveNew->setEnabled(room);
+        saveNew->setToolTip(room ? QString() : full);
+        for (auto *action : {duplicate, importAction}) {
+            action->setEnabled(room && (action != duplicate || look.has_value()));
+            action->setToolTip(room ? action->text() : full);
         }
         const bool own = look && !look->isBuiltIn();
-        // One width whatever the name (the confirmation names the look).
-        saveInto->setText(QStringLiteral("Save into Selected Look…"));
-        saveInto->setToolTip(own ? QStringLiteral("Replaces \"%1\" with the current appearance.").arg(look->name)
+        saveInto->setToolTip(own ? QStringLiteral("Replaces \"%1\" with the current appearance.").arg(look->fullName())
                                  : QStringLiteral("Select one of your own looks first."));
         saveInto->setEnabled(own && !look->sameAppearance(now));
         const auto base = lookById(mainWindow->baseLookId());
-        revert->setText(QStringLiteral("Revert Unsaved Changes"));
-        revert->setToolTip(base ? QStringLiteral("Undoes the changes made by hand since \"%1\" was applied.").arg(base->name)
+        revert->setToolTip(base ? QStringLiteral("Undoes the changes made by hand since \"%1\" was applied.").arg(base->fullName())
                                 : QStringLiteral("Undoes the changes made by hand since a look was applied."));
         revert->setEnabled(base && !base->sameAppearance(now));
     };
-    const auto askName = [this](const QString &title, const QString &name) {
-        bool ok = false;
-        const QString text = QInputDialog::getText(this, title, QStringLiteral("Name of the look:"),
-                                                   QLineEdit::Normal, name, &ok).trimmed();
-        return ok ? text : QString();
+    // The names a new look starts with: beside the user's own it comes from, or
+    // a theme of their own from one of OpsRemote's.
+    const auto namesFrom = [mainWindow](const std::optional<Look> &from, QString *said) {
+        Look named;
+        named.name = QStringLiteral("My theme");
+        for (const auto &theme : themes(true))
+            for (const auto &flavor : theme.flavors)
+                if (from && flavor.look.id == from->id) {
+                    named.name = QStringLiteral("My %1").arg(theme.name);
+                    named.variant = flavor.name;
+                    *said = theme.name + QStringLiteral(", ") + flavor.name;
+                }
+        if (from && !from->isBuiltIn()) {
+            named.name = from->name;
+            *said = from->fullName();
+        }
+        if (!lookNameProblem(mainWindow->ownLooks(), named.name, named.variant).isEmpty())
+            named.variant.clear();
+        return named;
     };
+    // A flavor's preview: chosen and applied at once.
+    const auto pick = [=](QListWidgetItem *item, const QString &id) {
+        const auto look = lookById(id);
+        if (!look)
+            return;
+        setLook(item, *look);
+        list->setCurrentItem(item);
+        updateButtons();
+        if (mainWindow->missingForLook(*look).isEmpty())
+            mainWindow->applyLook(*look);
+    };
+    list->setItemDelegate(new LookDelegate(list, pick));
     refresh();
     updateButtons();
     connect(list, &QListWidget::currentItemChanged, this, updateButtons);
-    connect(list, &QListWidget::itemDoubleClicked, apply, &QPushButton::click);
-    connect(apply, &QPushButton::clicked, this, [mainWindow, selectedLook] {
-        if (const auto look = selectedLook())
-            mainWindow->applyLook(*look);
+    // Enter or a double click on the row: the flavor it shows.
+    connect(list, &QListWidget::itemActivated, this, [pick, list](QListWidgetItem *item) {
+        QTimer::singleShot(0, list, [pick, list, row = list->row(item)] {
+            if (auto *item = list->item(row))
+                pick(item, item->data(Qt::UserRole).toString());
+        });
     });
-    connect(saveNew, &QPushButton::clicked, this, [this, mainWindow, askName] {
-        const QString name = askName(QStringLiteral("Save as New Look"), QString());
-        if (!name.isEmpty() && !mainWindow->saveCurrentLookAs(name))
+    connect(saveNew, &QPushButton::clicked, this, [this, mainWindow, lookById, namesFrom] {
+        QString from;
+        Look named = namesFrom(lookById(mainWindow->baseLookId()), &from);
+        if (askLookName(this, {QStringLiteral("Save as New Look"), from, QStringLiteral("Save")}, mainWindow->ownLooks(), &named)
+            && !mainWindow->saveCurrentLookAs(named))
             QMessageBox::information(this, QStringLiteral("Save Look"),
                                      QStringLiteral("You can keep up to %1 looks of your own. "
                                                     "Delete one first.").arg(MaximumUserLooks));
     });
-    connect(saveInto, &QPushButton::clicked, this, [this, mainWindow, selectedLook] {
+    connect(saveInto, &QAction::triggered, this, [this, mainWindow, selectedLook] {
         const auto look = selectedLook();
         if (!look || look->isBuiltIn())
             return;
@@ -1018,11 +1224,11 @@ SettingsPage *PreferencesWindow::buildLooksPage()
         QMessageBox confirm(this);
         confirm.setIcon(QMessageBox::Question);
         confirm.setWindowTitle(QStringLiteral("Save into Look"));
-        confirm.setText(QStringLiteral("Replace your look \"%1\" with the current appearance?").arg(look->name));
+        confirm.setText(QStringLiteral("Replace your look \"%1\" with the current appearance?").arg(look->fullName()));
         confirm.setInformativeText(QStringLiteral("Changes: %1. This cannot be undone.")
                                        .arg(lookDifferences(*look, mainWindow->currentLook())
                                                 .join(QStringLiteral(", "))));
-        auto *replace = confirm.addButton(QStringLiteral("Replace \"%1\"").arg(look->name),
+        auto *replace = confirm.addButton(QStringLiteral("Replace \"%1\"").arg(look->fullName()),
                                           QMessageBox::AcceptRole);
         confirm.addButton(QMessageBox::Cancel);
         confirm.setDefaultButton(QMessageBox::Cancel);
@@ -1034,45 +1240,45 @@ SettingsPage *PreferencesWindow::buildLooksPage()
         if (const auto look = lookById(mainWindow->baseLookId()))
             mainWindow->applyLook(*look);
     });
-    connect(duplicate, &QPushButton::clicked, this, [mainWindow, selectedLook, askName] {
+    connect(duplicate, &QAction::triggered, this, [this, mainWindow, selectedLook, namesFrom] {
         auto look = selectedLook();
         if (!look)
             return;
-        const QString name = askName(QStringLiteral("Duplicate Look"), QStringLiteral("%1 (copy)").arg(look->name));
-        if (name.isEmpty())
+        QString from;
+        Look named = namesFrom(look, &from);
+        if (!askLookName(this, {QStringLiteral("Duplicate Look"), from, QStringLiteral("Duplicate")}, mainWindow->ownLooks(), &named))
             return;
-        look->name = name;
+        look->name = named.name;
+        look->variant = named.variant;
         mainWindow->addLook(*look);
     });
-    connect(rename, &QPushButton::clicked, this, [mainWindow, selectedLook, askName] {
-        const auto look = selectedLook();
-        if (!look || look->isBuiltIn())
-            return;
-        const QString name = askName(QStringLiteral("Rename Look"), look->name);
-        if (!name.isEmpty())
-            mainWindow->renameLook(look->id, name);
+    connect(rename, &QAction::triggered, this, [this, mainWindow, selectedLook] {
+        auto look = selectedLook();
+        if (look && !look->isBuiltIn()
+            && askLookName(this, {QStringLiteral("Rename Look"), QString(), QStringLiteral("Rename"), true}, mainWindow->ownLooks(), &*look))
+            mainWindow->renameLook(look->id, look->name, look->variant);
     });
-    connect(remove, &QPushButton::clicked, this, [this, mainWindow, selectedLook] {
+    connect(remove, &QAction::triggered, this, [this, mainWindow, selectedLook] {
         const auto look = selectedLook();
         if (look && !look->isBuiltIn()
             && QMessageBox::question(this, QStringLiteral("Delete Look"),
-                                     QStringLiteral("Delete the look \"%1\"?").arg(look->name))
+                                     QStringLiteral("Delete the look \"%1\"?").arg(look->fullName()))
                    == QMessageBox::Yes)
             mainWindow->deleteLook(look->id);
     });
-    connect(exportButton, &QPushButton::clicked, this, [this, selectedLook] {
+    connect(exportAction, &QAction::triggered, this, [this, selectedLook] {
         const auto look = selectedLook();
         if (!look)
             return;
         const QString path = FileDialogs::saveFileName(
             this, QStringLiteral("Export Look"),
-            FileDialogs::proposedName({look->name}, QStringLiteral("opsremote-look.yaml")),
+            FileDialogs::proposedName({look->fullName()}, QStringLiteral("opsremote-look.yaml")),
             QStringLiteral("OpsRemote looks (*.opsremote-look.yaml *.yaml)"));
         if (!path.isEmpty() && !exportLook(*look, path))
             QMessageBox::warning(this, QStringLiteral("Export Look"),
                                  QStringLiteral("Could not write %1.").arg(QDir::toNativeSeparators(path)));
     });
-    connect(importButton, &QPushButton::clicked, this, [this, mainWindow] {
+    connect(importAction, &QAction::triggered, this, [this, mainWindow] {
         const QString path = FileDialogs::openFileName(
             this, QStringLiteral("Import Look"), QDir::homePath(),
             QStringLiteral("OpsRemote looks (*.opsremote-look.yaml *.yaml)"));
@@ -1162,6 +1368,18 @@ void PreferencesWindow::buildAppearancePage()
         mainWindow->setCornerRadius(corners->currentData().toInt());
     });
 
+    auto *arrows = new QComboBox;
+    for (const auto &[text, kind] : {std::pair{QStringLiteral("As the theme"), ListArrow::Kind::AsTheme}, std::pair{QStringLiteral("Triangle"), ListArrow::Kind::Triangle},
+                                     std::pair{QStringLiteral("Pointed"), ListArrow::Kind::Pointed}, std::pair{QStringLiteral("Thin"), ListArrow::Kind::Thin}})
+        arrows->addItem(text, int(kind));
+    arrows->setCurrentIndex(qMax(0, arrows->findData(int(ListArrow::chosen()))));
+    colours->addRow(QStringLiteral("List arrows"),
+                    QStringLiteral("Open and close the lines of a list. Stays the same when you change the look."),
+                    arrows, QStringLiteral("tree expand collapse folder triangle pointed thin"));
+    connect(arrows, &QComboBox::activated, this, [mainWindow, arrows] {
+        mainWindow->setListArrow(ListArrow::Kind(arrows->currentData().toInt()));
+    });
+
     // Icons and text
     auto *iconsAndText = page->addCard(QStringLiteral("Interface: icons & text"));
     auto *iconTheme = new QComboBox;
@@ -1238,8 +1456,7 @@ void PreferencesWindow::buildAppearancePage()
 void PreferencesWindow::buildTerminalPage()
 {
     auto *mainWindow = m_mainWindow;
-    auto *page = addPage(QStringLiteral("terminal"), QStringLiteral("Behaviour"),
-                         QStringLiteral("utilities-terminal"), QStyle::SP_ComputerIcon);
+    auto *page = addPage(QStringLiteral("terminal"), QStringLiteral("Behaviour"));
     // Every control edits one field and applies it to all open terminals.
     auto update = [mainWindow](auto change) {
         auto behaviour = mainWindow->terminalBehaviour();
@@ -1453,8 +1670,7 @@ void PreferencesWindow::buildTabActivityCard(SettingsPage *page)
 void PreferencesWindow::buildStartupPage()
 {
     auto *mainWindow = m_mainWindow;
-    auto *page = addPage(QStringLiteral("startup"), QStringLiteral("Startup & exit"),
-                         QStringLiteral("system-run"), QStyle::SP_MediaPlay);
+    auto *page = addPage(QStringLiteral("startup"), QStringLiteral("Startup & exit"));
     auto update = [mainWindow](auto change) {
         auto preferences = mainWindow->startupPreferences();
         change(preferences);
@@ -1468,12 +1684,10 @@ void PreferencesWindow::buildStartupPage()
     const auto current = mainWindow->startupPreferences();
 
     auto *startup = page->addCard(QStringLiteral("When OpsRemote starts"));
-    QList<QPair<QString, QString>> startChoices{
+    const QList<QPair<QString, QString>> startChoices{
         {QStringLiteral("nothing"), QStringLiteral("Show the session list")},
+        {QStringLiteral("local"), QStringLiteral("Open a local terminal")},
         {QStringLiteral("restore"), QStringLiteral("Reopen the last tabs")}};
-#ifndef Q_OS_WIN
-    startChoices.insert(1, {QStringLiteral("local"), QStringLiteral("Open a local terminal")});
-#endif
     auto *onStartup = choiceBox(startChoices, current.onStartup);
     startup->addRow(QStringLiteral("Open"),
                     QStringLiteral("Reopening asks for the vault password first when sessions "
@@ -1494,30 +1708,28 @@ void PreferencesWindow::buildStartupPage()
                         : QStringLiteral("Starting it again brings the open window to the front."),
                     single, QStringLiteral("instance single multiple second window"));
     connectToggle(single, &StartupPreferences::singleInstance);
-    if (Platform::has(Platform::Feature::WaylandActivation)) {
-        auto *activation = toggle(current.waylandActivation);
-        startup->addRow(QStringLiteral("Bring windows to the front (Wayland)"),
-                        QStringLiteral("Lets OpsRemote raise its windows, such as the open window when it "
-                                       "is started again. On GNOME each time shows the busy pointer for "
-                                       "several seconds, after most menus and dialogs. Applies after a "
-                                       "restart."),
-                        activation, QStringLiteral("activation raise focus busy cursor pointer wayland gnome"));
-        connectToggle(activation, &StartupPreferences::waylandActivation);
-    }
-    if (Platform::has(Platform::Feature::DesktopEntry)) {
-        auto *taskbar = toggle(current.taskbarIcon);
-        startup->addRow(QStringLiteral("Show the OpsRemote icon in the taskbar"),
-                        QStringLiteral("Keeps a hidden launcher entry for this copy in your desktop's "
-                                       "applications folder (%1.desktop, not listed in menus), so the "
-                                       "taskbar and dock show OpsRemote's icon. Nothing is written when "
-                                       "that folder is missing or read-only; off removes the entry.")
-                            .arg(QLatin1String(DesktopEntry::Id)),
-                        taskbar, QStringLiteral("icon taskbar dock desktop file launcher gear gnome kde"));
-        connect(taskbar, &QAbstractButton::toggled, this, [update](bool on) {
-            update([on](StartupPreferences &p) { p.taskbarIcon = on; });
-            qInfo("Taskbar icon: %s", qUtf8Printable(DesktopEntry::update(on)));
-        });
-    }
+    auto *activation = toggle(current.waylandActivation);
+    startup->addRow(QStringLiteral("Bring windows to the front (Wayland)"),
+                    QStringLiteral("Lets OpsRemote raise its windows, such as the open window when it "
+                                   "is started again. On GNOME each time shows the busy pointer for "
+                                   "several seconds, after most menus and dialogs. Applies after a "
+                                   "restart."),
+                    activation, QStringLiteral("activation raise focus busy cursor pointer wayland gnome"));
+    connectToggle(activation, &StartupPreferences::waylandActivation);
+    AvailabilityNote::otherSystem(activation, Platform::Feature::WaylandActivation);
+    auto *taskbar = toggle(current.taskbarIcon);
+    startup->addRow(QStringLiteral("Show the OpsRemote icon in the taskbar"),
+                    QStringLiteral("Keeps a hidden launcher entry for this copy in your desktop's "
+                                   "applications folder (%1.desktop, not listed in menus), so the "
+                                   "taskbar and dock show OpsRemote's icon. Nothing is written when "
+                                   "that folder is missing or read-only; off removes the entry.")
+                        .arg(QLatin1String(DesktopEntry::Id)),
+                    taskbar, QStringLiteral("icon taskbar dock desktop file launcher gear gnome kde"));
+    connect(taskbar, &QAbstractButton::toggled, this, [update](bool on) {
+        update([on](StartupPreferences &p) { p.taskbarIcon = on; });
+        qInfo("Taskbar icon: %s", qUtf8Printable(DesktopEntry::update(on)));
+    });
+    AvailabilityNote::otherSystem(taskbar, Platform::Feature::DesktopEntry);
 
     auto *closing = page->addCard(QStringLiteral("When OpsRemote closes"));
     auto *exit = toggle(current.confirmExit);
@@ -1525,8 +1737,7 @@ void PreferencesWindow::buildStartupPage()
                     QStringLiteral("confirm quit close"));
     connectToggle(exit, &StartupPreferences::confirmExit);
 
-    page = addPage(QStringLiteral("tabs"), QStringLiteral("Tabs"), QStringLiteral("tab-new"),
-                   QStyle::SP_FileDialogDetailedView);
+    page = addPage(QStringLiteral("tabs"), QStringLiteral("Tabs"));
     auto *tabs = page->addCard(QStringLiteral("General"));
     auto *title = choiceBox({{QStringLiteral("name"), QStringLiteral("Session name")},
                              {QStringLiteral("userhost"), QStringLiteral("user@host")},
@@ -1557,8 +1768,7 @@ void PreferencesWindow::buildStartupPage()
     buildTabActivityCard(page);
 
     // Workspace → Panes: the bar on each pane, and moving terminals.
-    page = addPage(QStringLiteral("panes"), QStringLiteral("Panes"), QStringLiteral("view-split-left-right"),
-                   QStyle::SP_TitleBarNormalButton);
+    page = addPage(QStringLiteral("panes"), QStringLiteral("Panes"));
     auto *bar = page->addCard(QStringLiteral("Pane bar"));
     auto *strip = choiceBox({{QStringLiteral("top"), QStringLiteral("Top")},
                              {QStringLiteral("bottom"), QStringLiteral("Bottom")},
@@ -1670,8 +1880,7 @@ void PreferencesWindow::buildStartupPage()
 void PreferencesWindow::buildMouseClipboardPage()
 {
     auto *mainWindow = m_mainWindow;
-    auto *page = addPage(QStringLiteral("mouse"), QStringLiteral("Mouse & clipboard"),
-                         QStringLiteral("input-mouse"), QStyle::SP_ArrowUp);
+    auto *page = addPage(QStringLiteral("mouse"), QStringLiteral("Mouse & clipboard"));
     auto update = [mainWindow](auto change) {
         auto preferences = mainWindow->mouseClipboardPreferences();
         change(preferences);
@@ -1735,18 +1944,17 @@ void PreferencesWindow::buildMouseClipboardPage()
                                    "the clipboard."),
                     paste, QStringLiteral("clipboard selection primary newest middle"));
     connectChoice(paste, &MouseClipboardPreferences::paste);
-    if (Platform::has(Platform::Feature::SelectionClipboard)) {
-        auto *otherPrograms = toggle(current.otherProgramsSelection);
-        pasting->addRow(QStringLiteral("Selections in other programs count too"),
-                        QStringLiteral("With The newest: text only selected (not copied) in another program "
-                                       "counts as well. Off: reading a web page does not change what you paste."),
-                        otherPrograms, QStringLiteral("primary selection linux browser"));
-        connectToggle(otherPrograms, &MouseClipboardPreferences::otherProgramsSelection);
-        otherPrograms->setEnabled(current.paste == QStringLiteral("newest"));
-        connect(paste, &QComboBox::activated, otherPrograms, [paste, otherPrograms] {
-            otherPrograms->setEnabled(paste->currentData().toString() == QStringLiteral("newest"));
-        });
-    }
+    auto *otherPrograms = toggle(current.otherProgramsSelection);
+    pasting->addRow(QStringLiteral("Selections in other programs count too"),
+                    QStringLiteral("With The newest: text only selected (not copied) in another program "
+                                   "counts as well. Off: reading a web page does not change what you paste."),
+                    otherPrograms, QStringLiteral("primary selection linux browser"));
+    connectToggle(otherPrograms, &MouseClipboardPreferences::otherProgramsSelection);
+    otherPrograms->setEnabled(current.paste == QStringLiteral("newest"));
+    connect(paste, &QComboBox::activated, otherPrograms, [paste, otherPrograms] {
+        otherPrograms->setEnabled(Platform::has(Platform::Feature::SelectionClipboard) && paste->currentData().toString() == QStringLiteral("newest"));
+    });
+    AvailabilityNote::otherSystem(otherPrograms, Platform::Feature::SelectionClipboard);
 
     auto *buttons = page->addCard(QStringLiteral("Mouse buttons"));
     auto *rightClick = choiceBox({{QStringLiteral("menu"), QStringLiteral("Show menu")},
@@ -1851,8 +2059,7 @@ void PreferencesWindow::buildMouseClipboardPage()
 void PreferencesWindow::buildShortcutsPage()
 {
     auto *mainWindow = m_mainWindow;
-    auto *page = addPage(QStringLiteral("shortcuts"), QStringLiteral("Keyboard shortcuts"),
-                         QStringLiteral("preferences-desktop-keyboard"), QStyle::SP_DialogHelpButton);
+    auto *page = addPage(QStringLiteral("shortcuts"), QStringLiteral("Keyboard shortcuts"));
 
     auto *general = page->addCard();
     auto *conflicts = secondaryLabel(QString(), nullptr);
@@ -2101,8 +2308,7 @@ QTableWidget *editorTable(const QStringList &headers)
 
 void PreferencesWindow::buildSshPage()
 {
-    auto *page = addPage(QStringLiteral("ssh"), QStringLiteral("SSH"),
-                         QStringLiteral("network-server"), QStyle::SP_DriveNetIcon);
+    auto *page = addPage(QStringLiteral("ssh"), QStringLiteral("SSH"));
     auto update = PREFERENCE_UPDATER(SshPreferences, sshPreferences, setSshPreferences);
     const auto current = m_mainWindow->sshPreferences();
 
@@ -2183,20 +2389,19 @@ void PreferencesWindow::buildSshPage()
                                 "Only for servers you trust; sessions can turn it on or off."),
                  forwardX11, QStringLiteral("x11 xorg display gui -X -Y vcxsrv xming xquartz"));
     bindToggle(this, forwardX11, update, &SshPreferences::forwardX11);
-    keys->addWideRow(new AvailabilityNote(&LocalResources::x11Problem, [forwardX11](bool available) {
+    AvailabilityNote::beside(forwardX11, &LocalResources::x11Problem, [forwardX11](bool available) {
         forwardX11->setEnabled(available || forwardX11->isChecked());
-    }, nullptr, AvailabilityNote::Run::Background), QStringLiteral("x11 xorg display"));
-    if (Platform::has(Platform::Feature::PageantAgent)) {
-        auto *agent = choiceBox({{QStringLiteral("auto"), QStringLiteral("Automatic")},
-                                 {QStringLiteral("openssh"), QStringLiteral("OpenSSH agent")},
-                                 {QStringLiteral("pageant"), QStringLiteral("Pageant (PuTTY)")}},
-                                current.agent);
-        keys->addRow(QStringLiteral("SSH agent"),
-                     QStringLiteral("Which agent forwarded requests go to. Automatic uses the Windows "
-                                    "OpenSSH agent when it runs, otherwise Pageant."),
-                     agent, QStringLiteral("pageant putty agent openssh"));
-        bindChoice(this, agent, update, &SshPreferences::agent);
-    }
+    }, AvailabilityNote::Run::Background);
+    auto *agent = choiceBox({{QStringLiteral("auto"), QStringLiteral("Automatic")},
+                             {QStringLiteral("openssh"), QStringLiteral("OpenSSH agent")},
+                             {QStringLiteral("pageant"), QStringLiteral("Pageant (PuTTY)")}},
+                            current.agent);
+    keys->addRow(QStringLiteral("SSH agent"),
+                 QStringLiteral("Which agent forwarded requests go to. Automatic uses the Windows "
+                                "OpenSSH agent when it runs, otherwise Pageant."),
+                 agent, QStringLiteral("pageant putty agent openssh"));
+    bindChoice(this, agent, update, &SshPreferences::agent);
+    AvailabilityNote::otherSystem(agent, Platform::Feature::PageantAgent);
     keys->addRow(QStringLiteral("Extra private key"),
                  QStringLiteral("Tried first. Keep it next to the program (for example in "
                                 "settings/) to carry it with you. Keys with a passphrase are not "
@@ -2265,8 +2470,7 @@ void PreferencesWindow::buildSshPage()
 // Login scripts and triggers: on or off, and triggers for every tab.
 void PreferencesWindow::buildAutomationPage()
 {
-    auto *page = addPage(QStringLiteral("automation"), QStringLiteral("Automation"),
-                         QStringLiteral("system-run"), QStyle::SP_MediaPlay);
+    auto *page = addPage(QStringLiteral("automation"), QStringLiteral("Automation"));
     const auto current = loadAutomationPreferences();
     // Saved at once, like the other pages; tabs opened later use it.
     const auto update = [](const std::function<void(AutomationPreferences &)> &change) {
@@ -2326,8 +2530,7 @@ void PreferencesWindow::buildAutomationPage()
 // Saved scripts (Tools → Scripts).
 void PreferencesWindow::buildScriptsPage()
 {
-    auto *page = addPage(QStringLiteral("scripts"), QStringLiteral("Scripts"),
-                         QStringLiteral("text-x-script"), QStyle::SP_FileIcon);
+    auto *page = addPage(QStringLiteral("scripts"), QStringLiteral("Scripts"));
     const auto current = loadScriptPreferences();
     const auto update = [](const std::function<void(ScriptPreferences &)> &change) {
         auto value = loadScriptPreferences();
@@ -2380,11 +2583,11 @@ void addProgramRow(SettingsCard *card, const QString &name, const QString &value
     }
     card->addRow(name, QStringLiteral("Not needed for sessions that run on an SSH server."), picker,
                  QStringLiteral("path program ") + name);
-    card->addWideRow(new AvailabilityNote([name] {
+    AvailabilityNote::beside(picker->findChild<QLineEdit *>(), [name] {
         return containerProgram(name).isEmpty()
                    ? QStringLiteral("%1 is not installed here (or not on the PATH).").arg(name)
                    : QString();
-    }, {}, nullptr, AvailabilityNote::Run::Background), name);
+    }, {}, AvailabilityNote::Run::Background);
 }
 
 void updateContainers(const std::function<void(ContainerPreferences &)> &change)
@@ -2398,8 +2601,7 @@ void updateContainers(const std::function<void(ContainerPreferences &)> &change)
 // Docker (and Podman) sessions.
 void PreferencesWindow::buildDockerPage()
 {
-    auto *page = addPage(QStringLiteral("docker"), QStringLiteral("Docker"),
-                         QStringLiteral("package-x-generic"), QStyle::SP_DirIcon);
+    auto *page = addPage(QStringLiteral("docker"), QStringLiteral("Docker"));
     const auto current = loadContainerPreferences();
     auto *sessions = page->addCard(QStringLiteral("Docker sessions"));
     auto *enabled = toggle(current.docker.enabled);
@@ -2438,8 +2640,7 @@ void PreferencesWindow::buildDockerPage()
 // Kubernetes sessions.
 void PreferencesWindow::buildKubernetesPage()
 {
-    auto *page = addPage(QStringLiteral("kubernetes"), QStringLiteral("Kubernetes"),
-                         QStringLiteral("network-server"), QStyle::SP_DriveNetIcon);
+    auto *page = addPage(QStringLiteral("kubernetes"), QStringLiteral("Kubernetes"));
     const auto current = loadContainerPreferences();
     auto *sessions = page->addCard(QStringLiteral("Kubernetes sessions"));
     auto *enabled = toggle(current.kubernetes.enabled);
@@ -2472,11 +2673,10 @@ void PreferencesWindow::buildKubernetesPage()
     });
 }
 
-// WSL sessions (Windows).
+// WSL sessions (Windows; elsewhere shown, not offered).
 void PreferencesWindow::buildWslPage()
 {
-    auto *page = addPage(QStringLiteral("wsl"), QStringLiteral("WSL"),
-                         QStringLiteral("utilities-terminal"), QStyle::SP_ComputerIcon);
+    auto *page = addPage(QStringLiteral("wsl"), QStringLiteral("WSL"));
     const auto current = loadContainerPreferences();
     auto *sessions = page->addCard(QStringLiteral("WSL sessions"));
     auto *enabled = toggle(current.wsl.enabled);
@@ -2486,9 +2686,9 @@ void PreferencesWindow::buildWslPage()
                      enabled, QStringLiteral("wsl linux ubuntu distribution"));
     connect(enabled, &QCheckBox::toggled, this,
             [](bool on) { updateContainers([on](ContainerPreferences &v) { v.wsl.enabled = on; }); });
-    sessions->addWideRow(new AvailabilityNote([] { return localSessionProblem(QStringLiteral("WSL")); }, {},
-                                              nullptr, AvailabilityNote::Run::Background),
-                         QStringLiteral("wsl install"));
+    if (Platform::has(Platform::Feature::WslSessions))
+        AvailabilityNote::beside(enabled, [] { return localSessionProblem(QStringLiteral("WSL")); }, {},
+                                 AvailabilityNote::Run::Background);
     auto *distribution = new QLineEdit(current.wsl.distribution);
     distribution->setPlaceholderText(QStringLiteral("WSL's default"));
     sessions->addRow(QStringLiteral("Distribution"),
@@ -2504,13 +2704,14 @@ void PreferencesWindow::buildWslPage()
                      timeout, QStringLiteral("timeout list"));
     connect(timeout, &QSpinBox::valueChanged, this,
             [](int seconds) { updateContainers([seconds](ContainerPreferences &v) { v.wsl.listTimeout = seconds; }); });
+    for (QWidget *option : {static_cast<QWidget *>(enabled), static_cast<QWidget *>(distribution), static_cast<QWidget *>(timeout)})
+        AvailabilityNote::otherSystem(option, Platform::Feature::WslSessions);
 }
 
 // Certificates and FIDO2 security keys for SSH logons.
 void PreferencesWindow::buildKeysPage()
 {
-    auto *page = addPage(QStringLiteral("ssh-keys"), QStringLiteral("Keys & certificates"),
-                         QStringLiteral("dialog-password"), QStyle::SP_DialogApplyButton);
+    auto *page = addPage(QStringLiteral("ssh-keys"), QStringLiteral("Keys & certificates"));
     auto update = PREFERENCE_UPDATER(SshPreferences, sshPreferences, setSshPreferences);
     const auto current = m_mainWindow->sshPreferences();
 
@@ -2532,9 +2733,9 @@ void PreferencesWindow::buildKeysPage()
                                         "needs one. Off: such keys are skipped."),
                          useSecurityKeys, QStringLiteral("fido fido2 u2f yubikey sk webauthn hello"));
     bindToggle(this, useSecurityKeys, update, &SshPreferences::securityKeys);
-    securityKeys->addWideRow(new AvailabilityNote(&securityKeyProblem, [useSecurityKeys](bool available) {
+    AvailabilityNote::beside(useSecurityKeys, &securityKeyProblem, [useSecurityKeys](bool available) {
         useSecurityKeys->setEnabled(available || useSecurityKeys->isChecked());
-    }, nullptr, AvailabilityNote::Run::Background), QStringLiteral("fido fido2 yubikey"));
+    }, AvailabilityNote::Run::Background);
     auto *openKeys = new QPushButton(QStringLiteral("SSH Keys…"));
     connect(openKeys, &QPushButton::clicked, m_mainWindow, &MainWindow::showKeyManager);
     securityKeys->addRow(QStringLiteral("Create and import"),
@@ -2546,8 +2747,7 @@ void PreferencesWindow::buildKeysPage()
 // Kerberos (GSSAPI) logons: the default, and the current ticket.
 void PreferencesWindow::buildKerberosPage()
 {
-    auto *page = addPage(QStringLiteral("kerberos"), QStringLiteral("Kerberos"),
-                         QStringLiteral("security-high"), QStyle::SP_DialogYesButton);
+    auto *page = addPage(QStringLiteral("kerberos"), QStringLiteral("Kerberos"));
     auto update = PREFERENCE_UPDATER(SshPreferences, sshPreferences, setSshPreferences);
     const auto current = m_mainWindow->sshPreferences();
 
@@ -2582,10 +2782,10 @@ void PreferencesWindow::buildKerberosPage()
     });
     order->setEnabled(current.kerberos);
     connect(kerberos, &QAbstractButton::toggled, order, &QWidget::setEnabled);
-    logon->addWideRow(new AvailabilityNote(&kerberosProblem, [kerberos, delegate](bool available) {
+    AvailabilityNote::beside(kerberos, &kerberosProblem, [kerberos, delegate](bool available) {
         kerberos->setEnabled(available || kerberos->isChecked());
         delegate->setEnabled(available && kerberos->isChecked());
-    }, nullptr, AvailabilityNote::Run::Background), QStringLiteral("kerberos gssapi"));
+    }, AvailabilityNote::Run::Background);
 
     auto *ticket = page->addCard(QStringLiteral("Your ticket"));
     auto *status = new QLabel(QStringLiteral("Not checked yet."));
@@ -2649,8 +2849,7 @@ void PreferencesWindow::buildKerberosPage()
 // The proxy for every SSH connection, unless a folder or session sets one.
 void PreferencesWindow::buildProxyPage()
 {
-    auto *page = addPage(QStringLiteral("proxy"), QStringLiteral("Proxy"),
-                         QStringLiteral("network-wired"), QStyle::SP_DriveNetIcon);
+    auto *page = addPage(QStringLiteral("proxy"), QStringLiteral("Proxy"));
     auto update = PREFERENCE_UPDATER(SshPreferences, sshPreferences, setSshPreferences);
     auto *card = page->addCard(QStringLiteral("Proxy for SSH connections"));
     auto *proxy = new ProxyEditor(m_mainWindow->sshPreferences().proxy, QString(), QString());
@@ -2672,8 +2871,7 @@ void PreferencesWindow::buildProxyPage()
 
 void PreferencesWindow::buildVncPage()
 {
-    auto *page = addPage(QStringLiteral("vnc"), QStringLiteral("VNC"),
-                         QStringLiteral("preferences-desktop-remote-desktop"), QStyle::SP_DesktopIcon);
+    auto *page = addPage(QStringLiteral("vnc"), QStringLiteral("VNC"));
     const auto current = loadVncDefaults();
     auto update = [](auto change) {
         auto options = loadVncDefaults();
@@ -2760,8 +2958,7 @@ void PreferencesWindow::buildVncPage()
 
 void PreferencesWindow::buildTelnetPage()
 {
-    auto *page = addPage(QStringLiteral("telnet"), QStringLiteral("Telnet"),
-                         QStringLiteral("utilities-terminal"), QStyle::SP_ComputerIcon);
+    auto *page = addPage(QStringLiteral("telnet"), QStringLiteral("Telnet"));
     const auto current = loadTelnetDefaults();
     auto update = [](auto change) {
         auto options = loadTelnetDefaults();
@@ -2790,8 +2987,7 @@ void PreferencesWindow::buildTelnetPage()
 
 void PreferencesWindow::buildRshPage()
 {
-    auto *page = addPage(QStringLiteral("rlogin"), QStringLiteral("Rlogin & RSH"),
-                         QStringLiteral("utilities-terminal"), QStyle::SP_ComputerIcon);
+    auto *page = addPage(QStringLiteral("rlogin"), QStringLiteral("Rlogin & RSH"));
     const auto current = loadRshDefaults();
     auto update = [](auto change) {
         auto options = loadRshDefaults();
@@ -2836,8 +3032,7 @@ void PreferencesWindow::buildRshPage()
 
 void PreferencesWindow::buildXdmcpPage()
 {
-    auto *page = addPage(QStringLiteral("xdmcp"), QStringLiteral("XDMCP"),
-                         QStringLiteral("video-display"), QStyle::SP_DesktopIcon);
+    auto *page = addPage(QStringLiteral("xdmcp"), QStringLiteral("XDMCP"));
     const auto current = loadXdmcpDefaults();
     auto update = [](auto change) {
         auto options = loadXdmcpDefaults();
@@ -2866,15 +3061,14 @@ void PreferencesWindow::buildXdmcpPage()
     programLayout->setContentsMargins(0, 0, 0, 0);
     programLayout->addWidget(program);
     programLayout->addWidget(path);
-    auto *availability = new AvailabilityNote(
-        [program, path] {
+    auto *availability = AvailabilityNote::beside(
+        programBox, [program, path] {
             QString choice = program->currentData().toString();
             if (choice == QStringLiteral("custom"))
                 choice = path->text().trimmed().isEmpty() ? QStringLiteral("custom") : path->text().trimmed();
             return findXServer(choice).problem;
         },
         {});
-    programLayout->addWidget(availability);
     card->addRow(QStringLiteral("X server program"),
                  QStringLiteral("XDMCP shows the login screen in an X server of this computer, in a "
                                 "window of its own."),
@@ -2900,8 +3094,7 @@ void PreferencesWindow::buildXdmcpPage()
 
 void PreferencesWindow::buildNetworkToolsPage()
 {
-    auto *page = addPage(QStringLiteral("network-tools"), QStringLiteral("Network Tools"),
-                         QStringLiteral("network-wired"), QStyle::SP_DriveNetIcon);
+    auto *page = addPage(QStringLiteral("network-tools"), QStringLiteral("Network Tools"));
     const auto current = ToolPreferences::load();
     const auto update = [](auto change) {
         auto preferences = ToolPreferences::load();
@@ -2938,8 +3131,7 @@ static QSpinBox *linesBox(int value)
 
 void PreferencesWindow::buildLimitsPage()
 {
-    auto *page = addPage(QStringLiteral("limits"), QStringLiteral("Limits"),
-                         QStringLiteral("view-list-details"), QStyle::SP_FileDialogDetailedView);
+    auto *page = addPage(QStringLiteral("limits"), QStringLiteral("Limits"));
     const auto current = Limits::load();
     const auto update = [](auto change) {
         auto limits = Limits::load();
@@ -2967,8 +3159,7 @@ void PreferencesWindow::buildLimitsPage()
 
 void PreferencesWindow::buildHttpRequestPage()
 {
-    auto *page = addPage(QStringLiteral("http-request"), QStringLiteral("HTTP requests"),
-                         QStringLiteral("internet-web-browser"), QStyle::SP_DriveNetIcon);
+    auto *page = addPage(QStringLiteral("http-request"), QStringLiteral("HTTP requests"));
     const auto current = loadHttpRequestPreferences();
     auto update = [](auto change) {
         auto preferences = loadHttpRequestPreferences();
@@ -3010,8 +3201,7 @@ void PreferencesWindow::buildHttpRequestPage()
 
 void PreferencesWindow::buildRunCommandPage()
 {
-    auto *page = addPage(QStringLiteral("run-command"), QStringLiteral("Run on hosts"),
-                         QStringLiteral("system-run"), QStyle::SP_MediaPlay);
+    auto *page = addPage(QStringLiteral("run-command"), QStringLiteral("Run on hosts"));
     const auto current = loadRunCommandPreferences();
     auto update = [](auto change) {
         auto preferences = loadRunCommandPreferences();
@@ -3020,7 +3210,7 @@ void PreferencesWindow::buildRunCommandPage()
     };
     auto *defaults = page->addCard(QStringLiteral("Each Run on Hosts window starts with"));
     auto *parallel = spinBox(1, 50, current.parallel, QStringLiteral(" hosts"));
-    defaults->addRow(QStringLiteral("At once"),
+    defaults->addRow(QStringLiteral("In parallel"),
                      QStringLiteral("How many hosts run the command at the same time. Each window can "
                                     "change it for itself."),
                      parallel, QStringLiteral("parallel concurrent simultaneous"));
@@ -3043,7 +3233,7 @@ void PreferencesWindow::buildRunCommandPage()
     auto *kept = page->addCard(QStringLiteral("Results & history"));
     auto *output = spinBox(16, 64 * 1024, current.outputKb, QStringLiteral(" KB"));
     kept->addRow(QStringLiteral("Output kept per host"),
-                 QStringLiteral("Beyond this, a host's output is read and left out."), output,
+                 QStringLiteral("Of a longer output the start and the end are kept."), output,
                  QStringLiteral("limit size"));
     connect(output, &QSpinBox::valueChanged, this,
             [update](int value) { update([&](RunCommandPreferences &p) { p.outputKb = value; }); });
@@ -3066,8 +3256,7 @@ void PreferencesWindow::buildRunCommandPage()
 
 void PreferencesWindow::buildFtpPage()
 {
-    auto *page = addPage(QStringLiteral("ftp"), QStringLiteral("FTP"),
-                         QStringLiteral("folder-remote"), QStyle::SP_DriveNetIcon);
+    auto *page = addPage(QStringLiteral("ftp"), QStringLiteral("FTP"));
     const auto current = loadFtpDefaults();
     auto update = [](auto change) {
         auto options = loadFtpDefaults();
@@ -3123,9 +3312,7 @@ void PreferencesWindow::buildFtpPage()
 
 void PreferencesWindow::buildRdpPage()
 {
-    auto *page = addPage(QStringLiteral("rdp"), QStringLiteral("RDP"),
-                         QStringLiteral("preferences-desktop-remote-desktop"),
-                         QStyle::SP_DesktopIcon);
+    auto *page = addPage(QStringLiteral("rdp"), QStringLiteral("RDP"));
     const auto current = loadRdpDefaults();
     auto update = [](auto change) {
         auto options = loadRdpDefaults();
@@ -3303,8 +3490,7 @@ void PreferencesWindow::buildRdpPage()
 
 void PreferencesWindow::buildSftpPage()
 {
-    auto *page = addPage(QStringLiteral("sftp"), QStringLiteral("Files & transfers"),
-                         QStringLiteral("folder-remote"), QStyle::SP_DirLinkIcon);
+    auto *page = addPage(QStringLiteral("sftp"), QStringLiteral("Files & transfers"));
     auto update = PREFERENCE_UPDATER(SftpPreferences, sftpPreferences, setSftpPreferences);
     const auto current = m_mainWindow->sftpPreferences();
 
@@ -3395,8 +3581,7 @@ void PreferencesWindow::buildSftpPage()
 void PreferencesWindow::buildSecurityPage()
 {
     auto *mainWindow = m_mainWindow;
-    auto *page = addPage(QStringLiteral("vault"), QStringLiteral("Vault"),
-                         QStringLiteral("security-high"), QStyle::SP_MessageBoxWarning);
+    auto *page = addPage(QStringLiteral("vault"), QStringLiteral("Vault"));
     auto update = PREFERENCE_UPDATER(SecurityPreferences, securityPreferences, setSecurityPreferences);
     const auto current = mainWindow->securityPreferences();
 
@@ -3477,8 +3662,7 @@ void PreferencesWindow::buildSecurityPage()
                   strength, QStringLiteral("argon2 kdf key derivation memory cost"));
     bindChoice(this, strength, update, &SecurityPreferences::vaultKeyStrength);
 
-    page = addPage(QStringLiteral("locking"), QStringLiteral("Locking"),
-                   QStringLiteral("system-lock-screen"), QStyle::SP_MessageBoxWarning);
+    page = addPage(QStringLiteral("locking"), QStringLiteral("Locking"));
     auto *locking = page->addCard(QStringLiteral("Locking"));
     auto *autoLock = spinBox(0, 24 * 60, current.autoLockMinutes, QStringLiteral(" min"),
                              QStringLiteral("Never"));
@@ -3497,27 +3681,20 @@ void PreferencesWindow::buildSecurityPage()
                     startup, QStringLiteral("unlock start"));
     bindToggle(this, startup, update, &SecurityPreferences::unlockAtStartup);
 
-    page = addPage(QStringLiteral("password-storage"), QStringLiteral("Password storage"),
-                   QStringLiteral("dialog-password"), QStyle::SP_DialogApplyButton);
-    auto *storage = page->addCard(QStringLiteral("Where passwords are kept"));
-    QString why;
-    const bool systemAvailable = SystemCredentials::isAvailable(&why);
-    auto *store = choiceBox({{QStringLiteral("vault"), QStringLiteral("OpsRemote vault")},
-                             {QStringLiteral("system"), QStringLiteral("System credential store")},
+    page = addPage(QStringLiteral("passwords"), QStringLiteral("Passwords"));
+    auto *storage = page->addCard(QStringLiteral("Where new passwords are kept"));
+    auto *store = choiceBox({{QStringLiteral("vault"), QStringLiteral("Vault")},
+                             {QStringLiteral("system"), QStringLiteral("System")},
                              {QStringLiteral("both"), QStringLiteral("Both")}},
                             current.passwordStore);
-    storage->addRow(QStringLiteral("Store"),
-                    QStringLiteral("The vault is encrypted with your master password and travels "
-                                   "with the portable folder. The system store (%1) needs no master "
-                                   "password but stays on this computer. Both: saved in both, read "
-                                   "from the system first. Each session can choose its own (Edit "
-                                   "Session).%2")
-                        .arg(SystemCredentials::name(),
-                             systemAvailable ? QString() : QStringLiteral(" Not available here: ") + why),
-                    store, QStringLiteral("keyring credential manager secret service keychain"));
+    store->setAccessibleName(QStringLiteral("Where new passwords are kept"));
+    storage->addRow(QString(),
+                    QStringLiteral("The vault has a master password and travels with the folder. "
+                                   "The system store stays on this computer."),
+                    store, QStringLiteral("password storage keyring credential manager secret service keychain"));
     bindChoice(this, store, update, &SecurityPreferences::passwordStore);
-    auto *storeNote = new AvailabilityNote(
-        [] {
+    auto *storeNote = AvailabilityNote::beside(
+        store, [] {
             QString reason;
             return SystemCredentials::isAvailable(&reason) ? QString() : reason;
         },
@@ -3530,50 +3707,21 @@ void PreferencesWindow::buildSecurityPage()
                         item->setEnabled(available || row == store->currentIndex());
                 }
             }
-            // The copy buttons, found by name (made after this note).
-            for (const auto *name : {"copyToSystemStore", "copyToVault"}) {
-                if (auto *button = store->window()->findChild<QPushButton *>(QLatin1String(name)))
-                    button->setEnabled(available);
-            }
         });
-    storage->addWideRow(storeNote, QStringLiteral("keyring libsecret"));
+    storeNote->check();
     auto *offer = toggle(current.offerToSave);
-    storage->addRow(QStringLiteral("Offer to save passwords typed at log-on"),
-                    QStringLiteral("After a saved session logs on with a password you typed (SSH, "
-                                   "SFTP, SCP, RDP, jump hosts), the tab asks whether to keep it in "
-                                   "the session's store. Never for one-time codes."),
+    storage->addRow(QStringLiteral("Offer to save passwords typed at log-on"), QString(),
                     offer, QStringLiteral("remember save typed password prompt"));
     bindToggle(this, offer, update, &SecurityPreferences::offerToSave);
-    auto *copies = page->addCard(QStringLiteral("Copy saved passwords"));
-    auto *toSystem = new QPushButton(QStringLiteral("Copy to the system store"));
-    toSystem->setEnabled(systemAvailable);
-    copies->addRow(QStringLiteral("Vault → system store"),
-                   QStringLiteral("Every password in the vault (unlocks it if needed). Shows first "
-                                  "what is new and what differs; nothing is replaced unless you tick it."),
-                   toSystem, QStringLiteral("migrate export"));
-    auto *toVault = new QPushButton(QStringLiteral("Copy to the vault"));
-    toVault->setEnabled(systemAvailable);
-    copies->addRow(QStringLiteral("System store → vault"),
-                   QStringLiteral("The saved sessions' passwords, so they travel with the folder. "
-                                  "Shows first what is new and what differs."),
-                   toVault, QStringLiteral("migrate import"));
-    toSystem->setObjectName(QStringLiteral("copyToSystemStore"));
-    toVault->setObjectName(QStringLiteral("copyToVault"));
-    storeNote->check();
-    connect(toSystem, &QPushButton::clicked, this, [this, mainWindow = m_mainWindow] {
-        if (const auto result = mainWindow->copyPasswords(true); !result.isEmpty())
-            QMessageBox::information(this, QStringLiteral("Copy Passwords"), result);
-    });
-    connect(toVault, &QPushButton::clicked, this, [this, mainWindow = m_mainWindow] {
-        if (const auto result = mainWindow->copyPasswords(false); !result.isEmpty())
-            QMessageBox::information(this, QStringLiteral("Copy Passwords"), result);
-    });
+    auto *saved = page->addCard(QStringLiteral("Saved passwords"));
+    saved->addWideRow(new PasswordsPanel(mainWindow->passwordSources(), saved),
+                      QStringLiteral("saved passwords manage show copy change delete merge sync export migrate vault system store"));
+    page->fillWith(saved);
 }
 
 void PreferencesWindow::buildConnectionInfoPage()
 {
-    auto *page = addPage(QStringLiteral("connection-info"), QStringLiteral("Connection info"),
-                         QStringLiteral("security-high"), QStyle::SP_MessageBoxInformation);
+    auto *page = addPage(QStringLiteral("connection-info"), QStringLiteral("Connection info"));
     auto update = PREFERENCE_UPDATER(ConnectionInfoPreferences, connectionInfoPreferences,
                                      setConnectionInfoPreferences);
     const auto current = m_mainWindow->connectionInfoPreferences();
@@ -3609,8 +3757,7 @@ void PreferencesWindow::buildConnectionInfoPage()
 
 void PreferencesWindow::buildLoggingPage()
 {
-    auto *page = addPage(QStringLiteral("logging"), QStringLiteral("Session logging"),
-                         QStringLiteral("text-x-generic"), QStyle::SP_FileDialogContentsView);
+    auto *page = addPage(QStringLiteral("logging"), QStringLiteral("Session logging"));
     auto update = PREFERENCE_UPDATER(LoggingPreferences, loggingPreferences, setLoggingPreferences);
     const auto current = m_mainWindow->loggingPreferences();
 
@@ -3678,8 +3825,7 @@ void PreferencesWindow::buildLoggingPage()
 void PreferencesWindow::buildSnippetsPage()
 {
     auto *mainWindow = m_mainWindow;
-    auto *page = addPage(QStringLiteral("snippets"), QStringLiteral("Commands & broadcast"),
-                         QStringLiteral("insert-text"), QStyle::SP_FileDialogListView);
+    auto *page = addPage(QStringLiteral("snippets"), QStringLiteral("Commands"));
 
     auto *commands = page->addCard(QStringLiteral("Commands"));
     commands->addRow(QStringLiteral("Saved commands"),
@@ -3706,8 +3852,7 @@ void PreferencesWindow::buildSnippetsPage()
 void PreferencesWindow::buildHighlightsPage()
 {
     auto *mainWindow = m_mainWindow;
-    auto *page = addPage(QStringLiteral("highlights"), QStringLiteral("Highlight rules"),
-                         QStringLiteral("format-text-color"), QStyle::SP_DialogApplyButton);
+    auto *page = addPage(QStringLiteral("highlights"), QStringLiteral("Highlight rules"));
     auto *card = page->addCard();
     auto *table = editorTable({QStringLiteral("On"), QStringLiteral("Colour"), QStringLiteral("Bold"),
                                QStringLiteral("Match case"), QStringLiteral("Pattern")});
@@ -3807,8 +3952,7 @@ void PreferencesWindow::buildHighlightsPage()
 // shell a terminal runs is the Local session's choice.)
 void PreferencesWindow::buildLocalShellPage()
 {
-    auto *page = addPage(QStringLiteral("local-shell"), QStringLiteral("Administrator"),
-                         QStringLiteral("security-high"), QStyle::SP_VistaShield);
+    auto *page = addPage(QStringLiteral("local-shell"), QStringLiteral("Administrator"));
     auto update = PREFERENCE_UPDATER(LocalShellPreferences, localShellPreferences,
                                      setLocalShellPreferences);
     const auto current = m_mainWindow->localShellPreferences();
@@ -3843,8 +3987,7 @@ void PreferencesWindow::buildLocalShellPage()
 void PreferencesWindow::buildEffectsPage()
 {
     using namespace SeeThrough;
-    auto *page = addPage(QStringLiteral("appearance-effects"), QStringLiteral("Effects"),
-                         QStringLiteral("preferences-desktop-effects"), QStyle::SP_DesktopIcon);
+    auto *page = addPage(QStringLiteral("appearance-effects"), QStringLiteral("Effects"));
     auto *card = page->addCard(QStringLiteral("Transparency"));
     const QString words = QStringLiteral("see-through transparent translucent opacity glass effect");
     const QString problem = Platform::problem(Platform::Feature::SeeThroughWindows);
@@ -3941,8 +4084,7 @@ void PreferencesWindow::buildEffectsPage()
 
 void PreferencesWindow::buildSessionListPage()
 {
-    auto *page = addPage(QStringLiteral("appearance-sessions"), QStringLiteral("Session list"),
-                         QStringLiteral("view-list-tree"), QStyle::SP_FileDialogListView);
+    auto *page = addPage(QStringLiteral("appearance-sessions"), QStringLiteral("Session list"));
     auto update = PREFERENCE_UPDATER(SessionListPreferences, sessionListPreferences,
                                      setSessionListPreferences);
     const auto current = m_mainWindow->sessionListPreferences();
@@ -4051,8 +4193,7 @@ void PreferencesWindow::buildSessionListPage()
 void PreferencesWindow::buildPresentationPage()
 {
     auto *mainWindow = m_mainWindow;
-    auto *page = addPage(QStringLiteral("presentation"), QStringLiteral("Presentation mode"),
-                         QStringLiteral("video-display"), QStyle::SP_DesktopIcon);
+    auto *page = addPage(QStringLiteral("presentation"), QStringLiteral("Presentation mode"));
     auto update = PREFERENCE_UPDATER(PresentationPreferences, presentationPreferences,
                                      setPresentationPreferences);
     const auto current = mainWindow->presentationPreferences();
@@ -4084,8 +4225,7 @@ void PreferencesWindow::buildPresentationPage()
 
 void PreferencesWindow::buildDataPage()
 {
-    auto *page = addPage(QStringLiteral("locations"), QStringLiteral("Locations"),
-                         QStringLiteral("drive-removable-media"), QStyle::SP_DriveFDIcon);
+    auto *page = addPage(QStringLiteral("locations"), QStringLiteral("Locations"));
     auto current = loadBackupPreferences();
 
     auto *locations = page->addCard(QStringLiteral("Where your data lives"));
@@ -4112,8 +4252,7 @@ void PreferencesWindow::buildDataPage()
                  QCoreApplication::applicationDirPath(),
                  QStringLiteral("runtime cache unpacked compressed zstd"));
 
-    page = addPage(QStringLiteral("backups"), QStringLiteral("Backups"),
-                   QStringLiteral("document-save"), QStyle::SP_DialogSaveButton);
+    page = addPage(QStringLiteral("backups"), QStringLiteral("Backups"));
     auto *backups = page->addCard(QStringLiteral("Backups"));
     auto *onStart = toggle(current.backupOnStart);
     backups->addRow(QStringLiteral("Back up at every start"),
@@ -4199,8 +4338,7 @@ void PreferencesWindow::buildDataPage()
 
 void PreferencesWindow::buildAboutPage()
 {
-    auto *page = addPage(QStringLiteral("about-program"), QStringLiteral("OpsRemote"),
-                         QStringLiteral("help-about"), QStyle::SP_MessageBoxInformation);
+    auto *page = addPage(QStringLiteral("about-program"), QStringLiteral("OpsRemote"));
 
     auto *product = page->addCard();
     // The program's icon beside its name, so the page shows what OpsRemote is.
@@ -4215,7 +4353,7 @@ void PreferencesWindow::buildAboutPage()
     auto *identityTexts = new QVBoxLayout;
     identityTexts->setSpacing(2);
     auto *name = new QLabel(QStringLiteral("OpsRemote"), identity);
-    setHeadingFont(name, 1.4);
+    setHeadingFont(name, 1.0);
     identityTexts->addWidget(name);
     identityTexts->addWidget(new QLabel(
         QStringLiteral("Version %1").arg(QStringLiteral(OPSREMOTE_VERSION)), identity));
@@ -4297,8 +4435,7 @@ void PreferencesWindow::buildAboutPage()
     });
 
     // Bundled open-source components and their licences.
-    page = addPage(QStringLiteral("components"), QStringLiteral("Components"),
-                   QStringLiteral("help-about"), QStyle::SP_MessageBoxInformation);
+    page = addPage(QStringLiteral("components"), QStringLiteral("Components"));
     auto *components = page->addCard(QStringLiteral("Open-source components"));
     const QList<QPair<QString, QString>> list{
         {QStringLiteral("Qt %1").arg(QString::fromLatin1(qVersion())), QStringLiteral("LGPL-3.0 · qt.io")},
@@ -4355,6 +4492,8 @@ void PreferencesWindow::changeEvent(QEvent *event)
     if (event->type() == QEvent::PaletteChange && !m_applyingStyle) {
         m_applyingStyle = true;
         applyStyleSheet();
+        m_navigation->drawIcons();
+        m_navigation->setRowHeight(themeValues(m_mainWindow->uiStyle()).pageRow);
         m_applyingStyle = false;
     }
     // Headings have their own font, so follow interface font changes by hand.
@@ -4363,6 +4502,7 @@ void PreferencesWindow::changeEvent(QEvent *event)
         // Make the Preferences navigation follow the current interface font
         // just like the page text and headings.
         m_navigation->setFont(QApplication::font());
+        fitNavigation();
         for (auto *label : findChildren<QLabel *>()) {
             const auto scale = label->property("headingScale");
             if (scale.isValid())

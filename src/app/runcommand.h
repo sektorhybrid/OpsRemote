@@ -5,6 +5,7 @@
 
 #include <optional>
 
+#include "keptoutput.h"
 #include "preferences.h"
 #include "scripts.h"
 #include "sshsession.h"
@@ -17,11 +18,11 @@
 
 class JumpChain;
 class QCheckBox;
+class QComboBox;
 class QLabel;
 class QPlainTextEdit;
 class QPushButton;
 class QSpinBox;
-class QToolButton;
 class QTreeWidget;
 class QTreeWidgetItem;
 
@@ -71,8 +72,7 @@ private:
         QPointer<JumpChain> chain;
         QElapsedTimer timer;
         int exitStatus = -1;
-        QByteArray output;
-        bool truncated = false;
+        KeptOutput output;
         QString message;
         qint64 milliseconds = 0;
     };
@@ -88,7 +88,6 @@ private:
     void updateSummary();
     void rememberCommand(const QString &command);
     void fillRecentMenu();
-    QList<QStringList> results(bool full) const; // the column names first
     bool running() const;
 
     Resolver m_resolver;
@@ -107,10 +106,11 @@ private:
     QSpinBox *m_parallel = nullptr;
     QSpinBox *m_timeout = nullptr;
     QCheckBox *m_terminal = nullptr;
-    QPushButton *m_run = nullptr;
-    QPushButton *m_stop = nullptr;
+    QPushButton *m_run = nullptr; // Stop while it runs
     QPushButton *m_again = nullptr;
     QTreeWidget *m_table = nullptr;
+    QComboBox *m_shown = nullptr; // which line the table has
+    QLabel *m_outputTitle = nullptr;
     QPlainTextEdit *m_output = nullptr;
     QLabel *m_summary = nullptr;
 };

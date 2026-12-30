@@ -223,18 +223,19 @@ void MainWindow::runSavedScriptInTab(TerminalPage *page, const QString &name)
     }
     // Stored through the channel's input and kept for the line typed below,
     // which runs and removes it.
-    const int id = ssh->runCommand(QStringLiteral("echo OPSREMOTE-SCRIPT:") + RemoteFilePlaceholder, false, 30, 4096,
+    const int id = ssh->runCommand(QStringLiteral("echo OPSREMOTE-SCRIPT:") + RemoteFilePlaceholder, false, 30, 8192,
                                    scriptFile(body), true);
     auto *connection = new QMetaObject::Connection;
     *connection = connect(ssh, &SshSession::commandFinished, page,
                           [this, page, id, connection, script = *script](int finished, int exitStatus,
-                                                                         const QByteArray &output, bool,
+                                                                         const KeptOutput &kept,
                                                                          const QString &error, int) {
                               if (finished != id)
                                   return;
                               disconnect(*connection);
                               delete connection;
                               const auto marker = QByteArrayLiteral("OPSREMOTE-SCRIPT:");
+                              const QByteArray output = kept.start();
                               const int at = output.indexOf(marker);
                               if (exitStatus != 0 || at < 0) {
                                   tabMessage(page,

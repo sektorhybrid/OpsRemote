@@ -7,12 +7,12 @@
 #include "filedialogs.h"
 #include "lineicons.h"
 #include "panelmenu.h"
+#include "secretcopy.h"
 #include "toollogic.h"
 #include "toolpage.h"
 #include "toolpreferences.h"
 
 #include <QCheckBox>
-#include <QClipboard>
 #include <QComboBox>
 #include <QCryptographicHash>
 #include <QDateTime>
@@ -20,12 +20,10 @@
 #include <QFileInfo>
 #include <QFontDatabase>
 #include <QFutureWatcher>
-#include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMessageAuthenticationCode>
-#include <QMimeData>
 #include <QPlainTextEdit>
 #include <QPromise>
 #include <QPushButton>
@@ -34,7 +32,6 @@
 #include <QSpinBox>
 #include <QThreadPool>
 #include <QTimeZone>
-#include <QTimer>
 #include <QVBoxLayout>
 
 #include <zlib.h>
@@ -44,44 +41,6 @@
 namespace {
 
 using Mark = ToolTable::Mark;
-
-// A password on the clipboard: clipboard managers are asked not to keep it,
-// and it leaves after the time in Preferences, or when OpsRemote ends.
-void copySecret(const QString &text)
-{
-    auto *data = new QMimeData;
-    data->setText(text);
-    data->setData(QStringLiteral("x-kde-passwordManagerHint"), "secret");
-#ifdef Q_OS_WIN
-    data->setData(QStringLiteral("application/x-qt-windows-mime;value=\"ExcludeClipboardContentFromMonitorProcessing\""), QByteArray(4, '\0'));
-#elif defined(Q_OS_MACOS)
-    data->setData(QStringLiteral("application/x-nspasteboard-concealed-type"), QByteArray());
-#endif
-    auto *clipboard = QGuiApplication::clipboard();
-    clipboard->setMimeData(data);
-    static QTimer *timer = nullptr;
-    static QString last;
-    last = text;
-    if (!timer) {
-        timer = new QTimer(qApp);
-        timer->setSingleShot(true);
-        const auto clear = [clipboard] {
-            // Not what another program or a later copy put there.
-            if (!last.isEmpty() && clipboard->text() == last)
-                clipboard->clear();
-            last.fill(QChar(0));
-            last.clear();
-        };
-        QObject::connect(timer, &QTimer::timeout, timer, clear);
-        QObject::connect(qApp, &QCoreApplication::aboutToQuit, timer, clear);
-    }
-    const int seconds = ToolPreferences::load().clipboardSeconds;
-    timer->stop();
-    if (seconds > 0)
-        timer->start(seconds * 1000);
-    else
-        last.clear();
-}
 
 QStringList wordList()
 {
@@ -206,9 +165,7 @@ private:
     {
         if (text.isEmpty())
             return;
-        copySecret(text);
-        const int seconds = ToolPreferences::load().clipboardSeconds;
-        setStatus(seconds > 0 ? QStringLiteral("Copied. It leaves the clipboard in %1 s.").arg(seconds) : QStringLiteral("Copied."));
+        setStatus(SecretCopy::copy(text));
     }
     void showKind()
     {

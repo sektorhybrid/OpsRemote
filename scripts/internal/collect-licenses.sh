@@ -243,7 +243,7 @@ if [[ -f "${OUT}/.packages" ]]; then
 fi
 
 # Kvantum, compiled into OpsRemote with OpsRemote's changes; its themes are in
-# data/Kvantum/.
+# data/Kvantum/, those OpsRemote made from them in the program itself.
 mkdir -p "${OUT}/kvantum"
 cp "${PROJECT_DIR}/third_party/kvantum/COPYING" \
     "${PROJECT_DIR}/third_party/kvantum/OPSREMOTE-CHANGES.md" "${OUT}/kvantum/"

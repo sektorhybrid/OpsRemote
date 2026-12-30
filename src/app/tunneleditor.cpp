@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Thanos Athanasopoulos
 
 #include "tunneleditor.h"
+#include "tabactivity.h"
 
 #include "plaintexts.h"
 
@@ -255,64 +256,6 @@ void PortField::setUnused(const QString &instead)
     setEnabled(false);
 }
 
-InfoIcon::InfoIcon(QWidget *parent) : QAbstractButton(parent)
-{
-    setFocusPolicy(Qt::TabFocus);
-    setCursor(Qt::WhatsThisCursor);
-    setAccessibleName(QStringLiteral("Information"));
-    PlainTexts::allowFormattedTips(this); // setInfo()
-    setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
-    // For touch screens and the keyboard, where nothing hovers.
-    connect(this, &QAbstractButton::clicked, this, [this] {
-        PlainTexts::showFormattedTip(mapToGlobal(QPoint(width() / 2, height())), toolTip(), this, 20000);
-    });
-}
-
-void InfoIcon::setInfo(const QString &html)
-{
-    // Rich text wraps by itself, at a width that reads well.
-    setToolTip(QStringLiteral("<div style='white-space: normal; width: 300px'>%1</div>").arg(html));
-    setAccessibleDescription(QTextDocumentFragment::fromHtml(html).toPlainText());
-}
-
-QSize InfoIcon::sizeHint() const
-{
-    const int side = fontMetrics().height() + 2;
-    return {side, side};
-}
-
-void InfoIcon::enterEvent(QEnterEvent *event)
-{
-    QAbstractButton::enterEvent(event);
-    update();
-}
-
-void InfoIcon::leaveEvent(QEvent *event)
-{
-    QAbstractButton::leaveEvent(event);
-    update();
-}
-
-void InfoIcon::paintEvent(QPaintEvent *)
-{
-    QPainter painter(this);
-    painter.setRenderHint(QPainter::Antialiasing);
-    const bool lit = underMouse() || hasFocus();
-    const QColor color = palette().color(lit ? QPalette::Highlight : QPalette::PlaceholderText);
-    const qreal side = qMin(width(), height()) - 2.5;
-    const QRectF circle((width() - side) / 2, (height() - side) / 2, side, side);
-    painter.setPen(QPen(color, 1.3));
-    painter.setBrush(lit ? QBrush(color) : QBrush(Qt::NoBrush));
-    painter.drawEllipse(circle);
-    // The letter as shapes: sharp and centred with every font.
-    const QColor letter = lit ? palette().color(QPalette::HighlightedText) : color;
-    const QPointF centre = circle.center();
-    painter.setPen(Qt::NoPen);
-    painter.setBrush(letter);
-    painter.drawEllipse(centre - QPointF(0, side * 0.23), side * 0.075, side * 0.075);
-    painter.drawRoundedRect(QRectF(centre.x() - side * 0.06, centre.y() - side * 0.08, side * 0.12, side * 0.36), 0.6, 0.6);
-}
-
 TunnelCard::TunnelCard(QWidget *parent) : QFrame(parent)
 {
     setObjectName(QStringLiteral("tunnelCard"));
@@ -512,7 +455,7 @@ void TunnelLink::setLevel(TunnelCard::Level level)
 QFont TunnelLink::smallFont() const
 {
     QFont small = font();
-    small.setPointSizeF(small.pointSizeF() * 0.85);
+    small.setPointSizeF(small.pointSizeF() * 0.9);
     return small;
 }
 

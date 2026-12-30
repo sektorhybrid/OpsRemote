@@ -28,6 +28,7 @@ QString read(const QString &, QString *) { return {}; }
 bool write(const QString &, const QString &, QString *) { return false; }
 bool remove(const QString &, QString *) { return true; }
 QString name() { return QStringLiteral("none"); }
+QStringList keys(QString *) { return {}; }
 }
 
 static int failures = 0;
@@ -204,6 +205,23 @@ int main()
                   && vault.passwordForSession(QStringLiteral("b")) == QStringLiteral("2")
                   && readAll(fresh).at(8) == 1,
               "new vault: Strong, entry kept after the password change");
+    }
+
+    // For Preferences → Passwords: the master password asked again, also of an
+    // open vault, and one password taken out.
+    {
+        CredentialVault vault(fresh);
+        QString error;
+        check(vault.unlock(QStringLiteral("another password")) && vault.isMasterPassword(QStringLiteral("another password"), &error)
+                  && !vault.isMasterPassword(password, &error) && !vault.isMasterPassword({}, &error) && vault.isUnlocked(),
+              "open vault: only the master password is right, and it stays open");
+        check(vault.setPassword(QStringLiteral("c"), QStringLiteral("3")) && vault.removeVaultPassword(QStringLiteral("b"), &error), "one password removed");
+    }
+    {
+        CredentialVault vault(fresh);
+        check(vault.unlock(QStringLiteral("another password")) && vault.passwordForSession(QStringLiteral("b")).isEmpty()
+                  && vault.passwordForSession(QStringLiteral("c")) == QStringLiteral("3"),
+              "the removed one is gone from the file, the other is there");
     }
 
     std::printf("%s\n", failures ? "FAILED" : "all passed");

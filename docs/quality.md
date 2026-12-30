@@ -78,3 +78,5 @@ On Windows, run `Get-FileHash <file>` in PowerShell and compare the result with 
 ## Report a problem
 
 Open an [issue on GitHub](https://github.com/sektorhybrid/OpsRemote/issues) with your OpsRemote version, your system and what you did. Please leave out passwords, server names and addresses.
+
+A **security problem** goes into a [private report](https://github.com/sektorhybrid/OpsRemote/security/advisories/new) instead, which only you and the maintainer see: [how to report it](../SECURITY.md).

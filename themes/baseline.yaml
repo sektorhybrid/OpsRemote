@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Thanos Athanasopoulos
+# What every theme has in common (private/4-test/visual.md, "The baseline").
+# Read first the theme's own files, then this, then the "overrides" of the
+# theme (<theme>.yaml): the last one wins. px at normal screen scale.
+gaps:
+  side_by_side: 8  # between buttons, label and field
+  rows: 4          # between rows, one below the other
+  edge: 8          # around windows, cards and groups
+control:
+  height: 24   # buttons, fields, drop-downs, numbers; "theme": as the theme draws them
+  room: 7      # at least this much above and below a larger text, together
+# A line of a list or table; themes with higher ones keep theirs.
+list:
+  room: 4      # at least this much above and below the text, together
+  # Opens and closes a line; drawn by OpsRemote in every theme, of the kind the
+  # theme has: triangle, pointed (a notch at its back) or thin (user, 2026-12-29).
+  arrow: triangle
+# The list at the left of Preferences: the same in every theme (user, 2026-12-29).
+page_list:
+  row: 26      # one line; higher only for a larger text
+# A style that no theme below has (a user's own Kvantum theme, the system's).
+unknown:
+  control: {height: theme}
+  list: {arrow: theme}  # found by the shape of its own
+# The order in the list.
+themes: [opsremote, whitesur, mojave, arc, adapta, nord, dracula, gruvbox, solarized, classic, windows-11]

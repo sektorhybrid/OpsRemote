@@ -402,6 +402,24 @@ int loadCornerRadiusPreference()
     return Look().cornerRadius;
 }
 
+ListArrow::Kind loadListArrowPreference()
+{
+    try {
+        if (const auto ui = loadPreferencesSection("ui"); ui["list_arrows"])
+            return ListArrow::fromKey(QString::fromStdString(ui["list_arrows"].as<std::string>()));
+    } catch (const YAML::Exception &) {
+        // An invalid value uses the default.
+    }
+    return ListArrow::Kind::AsTheme;
+}
+
+void saveListArrowPreference(ListArrow::Kind kind)
+{
+    auto ui = loadPreferencesSection("ui");
+    ui["list_arrows"] = ListArrow::key(kind).toStdString();
+    savePreferencesSection("ui", ui);
+}
+
 void saveCornerRadiusPreference(int radius)
 {
     auto ui = loadPreferencesSection("ui");

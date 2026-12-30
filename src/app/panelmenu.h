@@ -29,12 +29,28 @@ public:
     // None: nothing is saved, a table of settings.
     explicit PanelMenu(QAbstractScrollArea *box, const std::function<QStringList()> &name = {});
 
+    // Of a cell that shows only a part of its text: all of it, for CSV.
+    static constexpr int WholeRole = 0x4f50;
+
     // Instead of saving the box's text.
     void setSave(const std::function<void()> &save) { m_save = save; }
     QAbstractScrollArea *box() const { return m_box; }
     // Selected cells only: the columns that have one, empty where none is.
-    // Tick boxes and drop-down lists are left out.
-    static QList<QStringList> rows(const QAbstractScrollArea *box, bool selectedOnly, bool titles);
+    // Tick boxes and drop-down lists are left out. whole: with WholeRole.
+    static QList<QStringList> rows(const QAbstractScrollArea *box, bool selectedOnly, bool titles, bool whole = false);
+    // How all of a list with levels is copied and saved (the menu's last two
+    // entries, remembered in settings.yaml, lists).
+    struct Levels
+    {
+        bool collapsed = true; // also the lines below a closed one
+        // The line above is not written; what it says stands in each of the
+        // lines below it, where they say nothing themselves. Otherwise as on
+        // the screen, with empty cells.
+        bool repeat = true;
+
+        static Levels load();
+        static void save(const Levels &levels);
+    };
     // The rows, tabs between the cells, the column titles first (not with
     // selectedOnly); or the text.
     static QString text(const QAbstractScrollArea *box, bool selectedOnly = false);

@@ -7,6 +7,7 @@ ui:
   font_size: 0
   window_border: true
   corner_radius: 6
+  list_arrows: theme
   transparency:
     enabled: false
     background: 0
@@ -188,6 +189,9 @@ http_request:
 network_tools:
   clipboard_seconds: 30
   public_address: ""
+lists:
+  include_collapsed_rows: true
+  repeat_names: true
 limits:
   table_rows: 10000
   text_lines: 20000

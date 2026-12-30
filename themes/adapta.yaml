@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Thanos Athanasopoulos
+name: Adapta
+overrides:
+  control: {height: theme}  # as its makers drew it
+# The first one is the default. An id is what settings save: it never changes.
+flavors:
+  - id: kvantum-adapta-dark
+    name: Dark
+    title: Adapta Dark
+    colors: system
+    style: kvantum:KvAdaptaDark
+    icons: Papirus-Dark
+    terminal: Atom One Dark

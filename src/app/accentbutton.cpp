@@ -6,6 +6,7 @@
 #include "picturecolours.h"
 #include "readable.h"
 
+#include <QDialog>
 #include <QImage>
 #include <QPainter>
 #include <QStyleOptionButton>
@@ -99,6 +100,19 @@ QColor writtenColour(const QStyleOptionButton &button, const QWidget *widget)
 
 }
 
+static QColor ownFill;
+
+void AccentButton::setFill(const QColor &colour)
+{
+    ownFill = colour;
+}
+
+void noButtonOnEnter(QDialog *window)
+{
+    for (auto *button : window->findChildren<QPushButton *>())
+        button->setAutoDefault(false);
+}
+
 AccentButton::AccentButton(QWidget *parent) : QPushButton(parent)
 {
     setAttribute(Qt::WA_Hover);
@@ -112,7 +126,7 @@ void AccentButton::paintEvent(QPaintEvent *event)
     }
     QStyleOptionButton option;
     initStyleOption(&option);
-    QColor fill = accentColour(palette());
+    QColor fill = ownFill.isValid() ? ownFill : accentColour(palette());
     fill.setAlpha(255);
     if (isDown())
         fill = fill.darker(118);
@@ -121,7 +135,7 @@ void AccentButton::paintEvent(QPaintEvent *event)
     QPainter painter(this);
     painter.drawImage(0, 0, tinted(option, this, fill));
     // The look's own text, with its shadow, unless it cannot be read here.
-    const QColor own = writtenColour(option, this), text = Readable::onAccent(own, fill);
+    const QColor own = writtenColour(option, this), text = ownFill.isValid() ? QColor(Qt::white) : Readable::onAccent(own, fill);
     if (text == own) {
         style()->drawControl(QStyle::CE_PushButtonLabel, &option, &painter, this);
     } else {

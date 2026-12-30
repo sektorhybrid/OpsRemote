@@ -20,12 +20,14 @@ double contrastOf(const QColor &a, const QColor &b)
     return (qMax(one, other) + 0.05) / (qMin(one, other) + 0.05);
 }
 
-QColor mainColour(const QImage &image)
+QColor mainColour(const QImage &image, const QColor &text)
 {
     QHash<QRgb, int> found;
     for (int y = 0; y < image.height(); ++y)
         for (int x = 0; x < image.width(); ++x)
             ++found[image.pixel(x, y)];
+    if (text.isValid() && 2 * found.value(text.rgb()) < image.width() * image.height())
+        found.remove(text.rgb());
     QRgb most = 0;
     for (auto it = found.cbegin(); it != found.cend(); ++it)
         if (it.value() > found.value(most))

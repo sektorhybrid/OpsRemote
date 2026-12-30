@@ -7,13 +7,13 @@
 
 namespace {
 
-QString cell(QString text)
+QString cell(QString text, bool exact)
 {
     // What a server says must not become a formula in a spreadsheet: one
     // begins with =, +, - or @. Numbers such as "-3.5 ms" stay as they are.
     static const QRegularExpression formula(QStringLiteral("^[\\t\\r]*[=+\\-@]"));
     static const QRegularExpression number(QStringLiteral("^[+-]?\\d+([.,]\\d+)?( ?[A-Za-zµ%]{1,3})?$"));
-    if (formula.match(text).hasMatch() && !number.match(text).hasMatch())
+    if (!exact && formula.match(text).hasMatch() && !number.match(text).hasMatch())
         text.prepend(QLatin1Char('\''));
     static const QRegularExpression special(QStringLiteral("[\",;\\t\\r\\n]|^\\s|\\s$"));
     if (!special.match(text).hasMatch())
@@ -23,19 +23,19 @@ QString cell(QString text)
 
 }
 
-QString Csv::text(const QList<QStringList> &rows)
+QString Csv::text(const QList<QStringList> &rows, int exact)
 {
     QString all;
     for (const auto &row : rows) {
         QStringList cells;
-        for (const auto &one : row)
-            cells << cell(one);
+        for (int column = 0; column < row.size(); ++column)
+            cells << cell(row[column], column == exact);
         all += cells.join(QLatin1Char(',')) + QLatin1Char('\n');
     }
     return all;
 }
 
-QByteArray Csv::file(const QList<QStringList> &rows)
+QByteArray Csv::file(const QList<QStringList> &rows, int exact)
 {
-    return QByteArrayLiteral("\xEF\xBB\xBF") + text(rows).toUtf8();
+    return QByteArrayLiteral("\xEF\xBB\xBF") + text(rows, exact).toUtf8();
 }

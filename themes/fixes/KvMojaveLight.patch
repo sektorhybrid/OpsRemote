@@ -1,0 +1,30 @@
+--- a/KvMojaveLight/KvMojaveLight.svg
++++ b/KvMojaveLight/KvMojaveLight.svg
+@@ -1434,4 +1434,14 @@
+ <path style="opacity:.8;fill:#fff;color:#000" id="path4258" d="m 182.1227,500.5651 c -1.57142,1.40579 0.23773,3.00995 1.98734,2.28308 l 4.56,-1.8944 c 1.23591,-0.51345 1.41681,-0.5179 2.54642,-0.0455 l 4.5114,1.8867 c 2.00859,0.84 3.68576,-0.86236 2.14431,-2.24022 l -6.8224,-6.0984 c -0.31253,-0.27937 -0.71001,-0.44501 -1.09886,-0.43077 -0.38887,0.0142 -0.73721,0.1959 -0.96464,0.39936 z"/>
+ <use width="100%" height="100%" xlink:href="#path4258" transform="matrix(1,0,0,-1,0,1011.9786)"/>
+ </g>
++
++ <!-- OpsRemote: tree expanders as the small arrows (Kvantum draws <element>-plus/-minus). -->
++ <use xlink:href="#arrow-right-normal" id="arrow-plus-normal"/>
++ <use xlink:href="#arrow-down-normal" id="arrow-minus-normal"/>
++ <use xlink:href="#arrow-right-focused" id="arrow-plus-focused"/>
++ <use xlink:href="#arrow-down-focused" id="arrow-minus-focused"/>
++ <use xlink:href="#arrow-right-pressed" id="arrow-plus-pressed"/>
++ <use xlink:href="#arrow-down-pressed" id="arrow-minus-pressed"/>
++ <use xlink:href="#arrow-right-disabled" id="arrow-plus-disabled"/>
++ <use xlink:href="#arrow-down-disabled" id="arrow-minus-disabled"/>
+ </svg>
+--- a/KvMojaveLight/KvMojaveLight.kvconfig
++++ b/KvMojaveLight/KvMojaveLight.kvconfig
+@@ -290,8 +290,8 @@
+ inherits=PanelButtonCommand
+ frame=false
+ interior=false
+-indicator.size=12
+-indicator.element=sarrow
++indicator.size=9
++indicator.element=arrow
+ 
+ [HeaderSection]
+ inherits=PanelButtonCommand

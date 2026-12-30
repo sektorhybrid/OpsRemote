@@ -55,6 +55,31 @@ QPainterPath drawing(LineIcon icon)
     case LineIcon::Remove:
         line({{3, 8}, {13, 8}});
         break;
+    case LineIcon::Hide:
+        line({{3, 2.5}, {13, 13.5}});
+        [[fallthrough]];
+    case LineIcon::Show:
+        path.moveTo(1.5, 8);
+        path.quadTo(8, -0.5, 14.5, 8);
+        path.quadTo(8, 16.5, 1.5, 8);
+        path.addEllipse(QPointF(8, 8), 2.2, 2.2);
+        break;
+    case LineIcon::CopyTo:
+        line({{1.5, 8}, {10, 8}});
+        line({{7, 5}, {10, 8}, {7, 11}});
+        line({{9, 2.5}, {13.5, 2.5}, {13.5, 13.5}, {9, 13.5}});
+        break;
+    case LineIcon::Edit:
+        line({{2.5, 13.5}, {3.2, 10.3}, {11, 2.5}, {13.5, 5}, {5.7, 12.8}, {2.5, 13.5}});
+        line({{9.3, 4.2}, {11.8, 6.7}});
+        break;
+    case LineIcon::Lock:
+        path.addRoundedRect(QRectF(3, 7, 10, 7), 1.5, 1.5);
+        path.moveTo(5, 7);
+        path.lineTo(5, 4.5);
+        path.arcTo(QRectF(5, 1.5, 6, 6), 180, -180);
+        path.lineTo(11, 7);
+        break;
     }
     return path;
 }

@@ -4,6 +4,7 @@
 #include "looks.h"
 #include "appdirs.h"
 #include "settingsmigrations.h"
+#include "themes.h"
 #include "yamlfile.h"
 
 #include <QDir>
@@ -24,20 +25,6 @@ QString text(const YAML::Node &node, const char *key)
     return QString::fromStdString(node[key].as<std::string>(""));
 }
 
-Look builtIn(const char *id, const char *name, const char *colorTheme, const char *style,
-             const char *iconTheme, const char *terminalScheme, const char *darkTerminalScheme)
-{
-    Look look;
-    look.id = QStringLiteral("builtin:") + QLatin1String(id);
-    look.name = QString::fromUtf8(name);
-    look.colorTheme = QLatin1String(colorTheme);
-    look.style = QLatin1String(style);
-    look.iconTheme = QLatin1String(iconTheme);
-    look.terminalScheme = QString::fromUtf8(terminalScheme);
-    look.darkTerminalScheme = QString::fromUtf8(darkTerminalScheme);
-    return look;
-}
-
 }
 
 bool Look::sameAppearance(const Look &other) const
@@ -55,62 +42,12 @@ bool Look::sameAppearance(const Look &other) const
            && cornerRadius == other.cornerRadius && transparency.looksLike(other.transparency);
 }
 
-QList<Look> builtInLooks()
+QList<Look> builtInLooks(bool everySystem)
 {
-    QList<Look> looks{
-        // Follows the operating system's light or dark setting.
-        builtIn("opsremote", "OpsRemote", "auto", "opsremote", "Papirus-Readable",
-                "Atom One Light", "Atom One Dark"),
-        builtIn("opsremote-light", "OpsRemote Light Blue", "light", "opsremote", "Papirus",
-                "Atom One Light", ""),
-        builtIn("opsremote-light-orange", "OpsRemote Light Orange", "light", "opsremote",
-                "Papirus-Orange", "Nord", ""),
-        builtIn("opsremote-dark", "OpsRemote Dark", "dark", "opsremote", "Papirus-Dark",
-                "Atom One Dark", ""),
-        builtIn("nord", "Nord", "nord", "opsremote", "Papirus-Dark", "Nord", ""),
-        builtIn("dracula", "Dracula", "dracula", "opsremote", "Papirus-Dark", "Dracula", ""),
-        builtIn("gruvbox", "Gruvbox", "gruvbox-dark", "opsremote", "Papirus-Dark", "Gruvbox Dark", ""),
-        builtIn("solarized", "Solarized", "solarized-light", "opsremote", "Papirus",
-                "SolarizedLight", ""),
-        // Plain Qt: the system's colours and Fusion.
-        builtIn("classic", "Classic", "system", "fusion", "", "", ""),
-        // Kvantum themes, with their own colours.
-        builtIn("kvantum-arc", "Arc", "system", "kvantum:KvArc", "Papirus", "Atom One Light", ""),
-        builtIn("kvantum-arc-dark", "Arc Dark", "system", "kvantum:KvArcDark", "Papirus-Dark",
-                "Atom One Dark", ""),
-        builtIn("kvantum-mojave", "Mojave", "system", "kvantum:KvMojaveLight", "WhiteSur",
-                "Atom One Light", ""),
-        builtIn("kvantum-mojave-orange", "Mojave Orange", "system", "kvantum:KvMojaveLightOrange",
-                "Papirus-Orange", "Nord", ""),
-        builtIn("kvantum-mojave-dark", "Mojave Dark", "system", "kvantum:KvMojave", "WhiteSur-Dark",
-                "Apple System Colors", ""),
-        // WhiteSur (macOS Big Sur), its opaque variants: OpsRemote draws no
-        // translucency or blur.
-        builtIn("kvantum-whitesur", "WhiteSur", "system", "kvantum:WhiteSur-opaque", "WhiteSur",
-                "Apple System Colors Light", ""),
-        builtIn("kvantum-whitesur-dark", "WhiteSur Dark", "system", "kvantum:WhiteSur-opaqueDark",
-                "WhiteSur-Dark", "Apple System Colors", ""),
-        // The orange variants (scripts/internal/make-kvantum-orange.py).
-        builtIn("kvantum-mojave-dark-orange", "Mojave Dark Orange", "system", "kvantum:KvMojaveDarkOrange",
-                "WhiteSur-Dark-Orange", "Apple System Colors", ""),
-        builtIn("kvantum-whitesur-orange", "WhiteSur Orange", "system", "kvantum:WhiteSur-opaqueOrange",
-                "WhiteSur-Orange", "Apple System Colors Light", ""),
-        builtIn("kvantum-whitesur-dark-orange", "WhiteSur Dark Orange", "system",
-                "kvantum:WhiteSur-opaqueDarkOrange", "WhiteSur-Dark-Orange", "Apple System Colors", ""),
-        builtIn("kvantum-adapta-dark", "Adapta Dark", "system", "kvantum:KvAdaptaDark",
-                "Papirus-Dark", "Atom One Dark", ""),
-    };
-#ifdef Q_OS_WIN
-    looks.append(builtIn("windows11", "Windows 11", "auto", "windows11", "Fluent-Readable", "Atom One Light",
-                         "Atom One Dark"));
-#endif
-    for (auto &look : looks) {
-        // Classic and Windows 11 look like the system's own windows.
-        if (look.id == QStringLiteral("builtin:classic") || look.style == QStringLiteral("windows11"))
-            look.windowBorder = false;
-        if (look.id == QStringLiteral("builtin:classic"))
-            look.cornerRadius = 0;
-    }
+    QList<Look> looks;
+    for (const auto &theme : themes(everySystem))
+        for (const auto &flavor : theme.flavors)
+            looks.append(flavor.look);
     return looks;
 }
 
@@ -121,6 +58,7 @@ Look lookFromNode(const YAML::Node &node)
     Look look;
     look.id = text(node, "id");
     look.name = text(node, "name");
+    look.variant = text(node, "variant");
     look.colorTheme = text(node, "color_theme");
     for (const auto &color : node["custom_colors"])
         look.customColors.insert(QString::fromStdString(color.first.as<std::string>()),
@@ -144,6 +82,8 @@ YAML::Node lookToNode(const Look &look)
     YAML::Node node;
     node["id"] = look.id.toStdString();
     node["name"] = look.name.toStdString();
+    if (!look.variant.isEmpty())
+        node["variant"] = look.variant.toStdString();
     node["color_theme"] = look.colorTheme.toStdString();
     if (look.colorTheme == QStringLiteral("custom")) {
         for (auto it = look.customColors.cbegin(); it != look.customColors.cend(); ++it)

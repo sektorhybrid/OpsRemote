@@ -1,0 +1,55 @@
+<!DOCTYPE RCC>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later
+     SPDX-FileCopyrightText: 2026 Thanos Athanasopoulos -->
+<RCC version="1.0">
+    <qresource prefix="/themes">
+        <file>baseline.yaml</file>
+        <file>adapta.yaml</file>
+        <file>arc.yaml</file>
+        <file>classic.yaml</file>
+        <file>dracula.yaml</file>
+        <file>gruvbox.yaml</file>
+        <file>mojave.yaml</file>
+        <file>nord.yaml</file>
+        <file>opsremote.yaml</file>
+        <file>solarized.yaml</file>
+        <file>whitesur.yaml</file>
+        <file>windows-11.yaml</file>
+        <file>icons/adapta.svg</file>
+        <file>icons/arc.svg</file>
+        <file>icons/classic.svg</file>
+        <file>icons/dracula.svg</file>
+        <file>icons/gruvbox.svg</file>
+        <file>icons/mojave.svg</file>
+        <file>icons/nord.svg</file>
+        <file>icons/solarized.svg</file>
+        <file>icons/whitesur.svg</file>
+        <file>icons/windows-11.svg</file>
+        <file alias="icons/opsremote.png">../src/app/resources/icons/opsremote-64.png</file>
+    </qresource>
+    <!-- Kvantum themes that are OpsRemote's own (scripts/internal/make-kvantum-orange.py). -->
+    <qresource prefix="/own">
+        <!-- WhiteSur changes one file only; the other one is its maker's. -->
+        <file alias="Kvantum/KvMojave/KvMojave.kvconfig">made/KvMojave/KvMojave.kvconfig</file>
+        <file alias="Kvantum/WhiteSur-opaque/WhiteSur-opaque.svg">../third_party/kvantum/vendor/WhiteSur-opaque/WhiteSur-opaque.svg</file>
+        <file alias="Kvantum/KvMojave/KvMojave.svg">made/KvMojave/KvMojave.svg</file>
+        <file alias="Kvantum/KvMojaveDarkOrange/KvMojaveDarkOrange.kvconfig">made/KvMojaveDarkOrange/KvMojaveDarkOrange.kvconfig</file>
+        <file alias="Kvantum/KvMojaveDarkOrange/KvMojaveDarkOrange.svg">made/KvMojaveDarkOrange/KvMojaveDarkOrange.svg</file>
+        <file alias="Kvantum/KvMojaveLight/KvMojaveLight.kvconfig">made/KvMojaveLight/KvMojaveLight.kvconfig</file>
+        <file alias="Kvantum/KvMojaveLight/KvMojaveLight.svg">made/KvMojaveLight/KvMojaveLight.svg</file>
+        <file alias="Kvantum/KvMojaveLightOrange/KvMojaveLightOrange.kvconfig">made/KvMojaveLightOrange/KvMojaveLightOrange.kvconfig</file>
+        <file alias="Kvantum/KvMojaveLightOrange/KvMojaveLightOrange.svg">made/KvMojaveLightOrange/KvMojaveLightOrange.svg</file>
+        <file alias="Kvantum/WhiteSur-opaque/SOURCE.txt">made/WhiteSur-opaque/SOURCE.txt</file>
+        <file alias="Kvantum/WhiteSur-opaque/WhiteSur-opaque.kvconfig">made/WhiteSur-opaque/WhiteSur-opaque.kvconfig</file>
+        <file alias="Kvantum/WhiteSur-opaqueDarkOrange/AUTHORS">made/WhiteSur-opaqueDarkOrange/AUTHORS</file>
+        <file alias="Kvantum/WhiteSur-opaqueDarkOrange/LICENSE">made/WhiteSur-opaqueDarkOrange/LICENSE</file>
+        <file alias="Kvantum/WhiteSur-opaqueDarkOrange/SOURCE.txt">made/WhiteSur-opaqueDarkOrange/SOURCE.txt</file>
+        <file alias="Kvantum/WhiteSur-opaqueDarkOrange/WhiteSur-opaqueDarkOrange.kvconfig">made/WhiteSur-opaqueDarkOrange/WhiteSur-opaqueDarkOrange.kvconfig</file>
+        <file alias="Kvantum/WhiteSur-opaqueDarkOrange/WhiteSur-opaqueDarkOrange.svg">made/WhiteSur-opaqueDarkOrange/WhiteSur-opaqueDarkOrange.svg</file>
+        <file alias="Kvantum/WhiteSur-opaqueOrange/AUTHORS">made/WhiteSur-opaqueOrange/AUTHORS</file>
+        <file alias="Kvantum/WhiteSur-opaqueOrange/LICENSE">made/WhiteSur-opaqueOrange/LICENSE</file>
+        <file alias="Kvantum/WhiteSur-opaqueOrange/SOURCE.txt">made/WhiteSur-opaqueOrange/SOURCE.txt</file>
+        <file alias="Kvantum/WhiteSur-opaqueOrange/WhiteSur-opaqueOrange.kvconfig">made/WhiteSur-opaqueOrange/WhiteSur-opaqueOrange.kvconfig</file>
+        <file alias="Kvantum/WhiteSur-opaqueOrange/WhiteSur-opaqueOrange.svg">made/WhiteSur-opaqueOrange/WhiteSur-opaqueOrange.svg</file>
+    </qresource>
+</RCC>
