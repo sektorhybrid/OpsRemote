@@ -506,6 +506,10 @@ void DownloadPage::start()
     // single download gains nothing from HTTP/2.
     request.setAttribute(QNetworkRequest::Http2AllowedAttribute, false);
     request.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("OpsRemote"));
+    // The file as the server has it. Unpacked on the way, it would not be that
+    // file, Resume would count wrong, and Qt's reading of Brotli can be crashed
+    // by a server (CVE-2026-134929, CVE-2026-134930: the Linux package's Qt).
+    request.setRawHeader("Accept-Encoding", "identity");
     const qint64 already = resume ? m_downloadFile->size() : 0;
     if (already > 0)
         request.setRawHeader("Range", "bytes=" + QByteArray::number(already) + '-');

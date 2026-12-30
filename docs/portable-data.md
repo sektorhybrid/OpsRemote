@@ -31,6 +31,6 @@ Some of these appear only once you use the feature. Backups made in **Preference
 
 On Linux and Windows the program is stored compressed, in the `compressed/` folder, to keep the package small. Start `OpsRemote` (Linux) or `OpsRemote.exe` (Windows): it unpacks the program into the `runtime/` folder next to it, which takes a few seconds. The scripts in `legacy/` do the same and are kept as fallbacks.
 
-When OpsRemote closes, the unpacked copy is removed, also after a crash, unless another OpsRemote window still runs from it. Turn off **Preferences → Data & backup → Remove the unpacked program when closing** to keep it for quicker starts. A copy left behind, after a power cut for example, is checked at the next start and repaired or unpacked again. `settings/` is never touched by any of this.
+When OpsRemote closes, the unpacked copy is removed, also after a crash, unless another OpsRemote window still runs from it. Turn off **Preferences → Data & backup → Backups → Remove the unpacked program when closing** to keep it for quicker starts. A copy left behind, after a power cut for example, is checked at the next start and repaired or unpacked again. `settings/` is never touched by any of this.
 
 `OpsRemote.app` (macOS, Intel) is stored as it is, since macOS checks an app's signature where it lies. When macOS runs a downloaded copy from a temporary place of its own (it does so until the first **Open**), OpsRemote still finds the folder the app was unpacked in.

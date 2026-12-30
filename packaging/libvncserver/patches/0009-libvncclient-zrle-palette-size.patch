@@ -1,0 +1,34 @@
+From 4d7ec8ce199053f8da514d2f2f5c33386372661c Mon Sep 17 00:00:00 2001
+From: Alex J <dev@jipa.ai>
+Date: Sat, 19 Dec 2026 01:43:59 +0200
+Subject: [PATCH] libvncclient: reject ZRLE palette sizes above 16
+
+Palette sizes 17 to 127 are not used by the protocol. The decoder read
+such a tile with 8-bit indices and indexed palette[128] with them
+without a check.
+---
+ src/libvncclient/zrle.c | 6 +++++-
+ 1 file changed, 5 insertions(+), 1 deletion(-)
+
+diff --git a/src/libvncclient/zrle.c b/src/libvncclient/zrle.c
+index ce16e1e8f..a0e22936f 100644
+--- a/src/libvncclient/zrle.c
++++ b/src/libvncclient/zrle.c
+@@ -303,12 +303,16 @@ static int HandleZRLETile(rfbClient* client,
+ 		}
+ 		else if( type <= 127 ) /* packed Palette */
+ 		{
+-			CARDBPP palette[128];
++			CARDBPP palette[128] = {0};
+ 			int i,j,shift,
+ 				bpp=(type>4?(type>16?8:4):(type>2?2:1)),
+ 				mask=(1<<bpp)-1,
+ 				divider=(8/bpp);
+ 
++			/* sizes 17 to 127 are unused by the protocol and would index
++			   past the palette with 8-bit indices */
++			if(type>16)
++				return -5;
+ 			if(1+type*REALBPP/8+((w+divider-1)/divider)*h>buffer_length)
+ 				return -5;
+ 

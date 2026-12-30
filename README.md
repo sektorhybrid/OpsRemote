@@ -30,7 +30,7 @@ Download the package from the [releases](https://github.com/sektorhybrid/OpsRemo
 
 **First start on macOS (Intel):** OpsRemote is not signed by an Apple developer account, so macOS says it cannot check it. Control-click `OpsRemote.app`, choose **Open**, then **Open** again (macOS 14 and newer: **System Settings → Privacy & Security → Open Anyway**). Keep the folder somewhere macOS does not ask about, such as `~/Applications/OpsRemote` or a USB stick, rather than Desktop, Documents or Downloads.
 
-On Linux and Windows, OpsRemote unpacks its program when it starts, which takes a few seconds, and removes the unpacked copy when it closes. For quicker starts, turn off **Preferences → Data & backup → Remove the unpacked program when closing**. Your sessions, preferences and vault stay in the package's `settings/` folder, shared by all three systems.
+On Linux and Windows, OpsRemote unpacks its program when it starts, which takes a few seconds, and removes the unpacked copy when it closes. For quicker starts, turn off **Preferences → Data & backup → Backups → Remove the unpacked program when closing**. Your sessions, preferences and vault stay in the package's `settings/` folder, shared by all three systems.
 
 **Upgrading from a version before 0.7.0:** the first time you unlock the password vault, it is upgraded to a stronger key. Update OpsRemote on every computer that uses the same `settings/` folder: an older version then says **"The credential vault file is invalid."** The vault is not damaged; that version simply cannot read the new format. The previous file is kept as `settings/credentials.v1.vault`, should you need it there (passwords saved after the upgrade are not in it).
 

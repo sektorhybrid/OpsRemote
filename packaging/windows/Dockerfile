@@ -181,8 +181,8 @@ ARG LIBVNC_VERSION=0.9.15
 ARG LIBVNC_SHA256=62352c7795e231dfce044beb96156065a05a05c974e5de9e023d688d8ff675d7
 # CMAKE_POLICY_VERSION_MINIMUM: LibVNC 0.9.15 asks for a CMake older than
 # 3.5, which CMake 4 (Fedora 45) refuses without it.
-# Four upstream security fixes no LibVNCServer release has yet (Tight and
-# UltraZip decoding), and our own for certificates checked by IP address; see
+# Nine upstream security fixes no LibVNCServer release has yet (what a hostile
+# server sends), and our own for certificates checked by IP address; see
 # libvncserver/OPSREMOTE-CHANGES.md. A patch that no longer applies stops the
 # build.
 COPY libvncserver/patches/ /tmp/libvnc-patches/

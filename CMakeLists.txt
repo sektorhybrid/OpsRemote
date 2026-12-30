@@ -2,10 +2,10 @@
 # SPDX-FileCopyrightText: 2026 Thanos Athanasopoulos
 cmake_minimum_required(VERSION 3.21)
 
-project(OpsRemote VERSION 0.7.1 LANGUAGES CXX)
+project(OpsRemote VERSION 0.8.0 LANGUAGES CXX)
 # A pre-release label ("beta.1", "rc.1"; empty for a release): the version
 # is then 0.6.6-beta.1 (About page, archive names, tag v0.6.6-beta.1).
-set(OPSREMOTE_VERSION_LABEL "")
+set(OPSREMOTE_VERSION_LABEL "rc.1")
 if(OPSREMOTE_VERSION_LABEL)
     set(OPSREMOTE_FULL_VERSION "${PROJECT_VERSION}-${OPSREMOTE_VERSION_LABEL}")
 else()
@@ -250,6 +250,9 @@ add_test(NAME messages COMMAND messages-test)
 # (private/2-change/patches.md).
 add_executable(endless-answer-test EXCLUDE_FROM_ALL tests/endlessanswertest.cpp)
 target_link_libraries(endless-answer-test PRIVATE Qt6::Network)
+# A VNC server with broken screen updates: the same, for libvncclient.
+add_executable(hostile-vnc-test EXCLUDE_FROM_ALL tests/hostilevnctest.cpp)
+target_link_libraries(hostile-vnc-test PRIVATE Qt6::Network PkgConfig::LIBVNCCLIENT PkgConfig::ZLIB)
 # Choosing files and folders.
 add_executable(file-dialogs-test EXCLUDE_FROM_ALL
     tests/filedialogstest.cpp

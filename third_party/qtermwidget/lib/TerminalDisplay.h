@@ -272,6 +272,8 @@ public:
      * See fontWidth()
      */
     int  columns() { return _columns; }
+    // OpsRemote addition: whether the window has given it a size yet.
+    bool hasPlace() const { return _hasPlace; }
 
     /**
      * Returns the height of the characters in the font used to draw the text in the display.
@@ -857,6 +859,7 @@ private:
     bool _ctrlDrag;           // require Ctrl key for drag
     TripleClickMode _tripleClickMode;
     bool _isFixedSize; //Columns / lines are locked.
+    bool _hasPlace = false; // OpsRemote addition
     QTimer* _blinkTimer;  // active when hasBlinker
     QTimer* _blinkCursorTimer;  // active when hasBlinkingCursor
     static std::shared_ptr<QTimer> _hideMouseTimer;

@@ -1,0 +1,61 @@
+From eb17538d13fbf7676de33bc7a0b2c97261c0e559 Mon Sep 17 00:00:00 2001
+From: safana s <safana@medios.digiscrypt.com>
+Date: Fri, 11 Dec 2026 14:36:26 +0530
+Subject: [PATCH] libvncserver,libvncclient: check ExtendedClipboard inflate()
+ output
+
+rfbProcessExtendedServerCutTextData() reads the ExtendedClipboard length
+prefix and the payload with two inflate() calls and treats Z_OK as proof
+that next_out was filled. zlib returns Z_OK as soon as the input runs out,
+so a truncated deflate stream satisfies both calls having written fewer
+bytes than were asked for. buf comes from malloc() and setXCutTextUTF8()
+is still handed the declared size, so the bytes inflate() never wrote
+reach the clipboard handler as uninitialized server heap. The 1 MB cap in
+rfbClientCutText was added for this same uninitialized-memory class
+(CVE-2018-7225), but it only bounds the allocation. The 4-byte length read
+has the same hole and can leave part of the uint32_t unwritten on the
+stack before Swap32IfLE() reads it.
+
+Require avail_out == 0 after each inflate(). The client-side twin
+rfbClientProcessExtServerCutText() already compares total_out against size
+for its payload read but not for its length read, so cover that too.
+---
+ src/libvncclient/rfbclient.c | 2 +-
+ src/libvncserver/rfbserver.c | 4 ++--
+ 2 files changed, 3 insertions(+), 3 deletions(-)
+
+diff --git a/src/libvncclient/rfbclient.c b/src/libvncclient/rfbclient.c
+index c5cac48cd..8988a8c3d 100644
+--- a/src/libvncclient/rfbclient.c
++++ b/src/libvncclient/rfbclient.c
+@@ -1991,7 +1991,7 @@ rfbClientProcessExtServerCutText(rfbClient* client, char *data, int len)
+   uint32_t size;
+   stream.avail_out = sizeof(size);
+   stream.next_out = (unsigned char *)&size;
+-  if (inflate(&stream, Z_SYNC_FLUSH) != Z_OK) {
++  if (inflate(&stream, Z_SYNC_FLUSH) != Z_OK || stream.avail_out != 0) {
+     rfbClientLog("rfbClientProcessExtServerCutText. inflate size failed\n");
+     inflateEnd(&stream);
+     return FALSE;
+diff --git a/src/libvncserver/rfbserver.c b/src/libvncserver/rfbserver.c
+index 73ef772e7..8afa3daed 100644
+--- a/src/libvncserver/rfbserver.c
++++ b/src/libvncserver/rfbserver.c
+@@ -2231,7 +2231,7 @@ rfbProcessExtendedServerCutTextData(rfbClientPtr cl, uint32_t flags, const char
+         stream.avail_out = 4;
+         stream.next_out = (unsigned char *)&size;
+         int err = inflate(&stream, Z_NO_FLUSH);
+-        if (err != Z_OK) {
++        if (err != Z_OK || stream.avail_out != 0) {
+             rfbLogPerror("rfbProcessExtendedServerCutTextData: zlib inflation error");
+             if (buf != NULL) {
+                 free(buf);
+@@ -2261,7 +2261,7 @@ rfbProcessExtendedServerCutTextData(rfbClientPtr cl, uint32_t flags, const char
+         stream.avail_out = size;
+         stream.next_out = (unsigned char *)buf;
+         err = inflate(&stream, Z_NO_FLUSH);
+-        if (err != Z_OK && err != Z_STREAM_END) {
++        if ((err != Z_OK && err != Z_STREAM_END) || stream.avail_out != 0) {
+             rfbLogPerror("rfbProcessExtendedServerCutTextData: zlib inflation error");
+             free(buf);
+             inflateEnd(&stream);

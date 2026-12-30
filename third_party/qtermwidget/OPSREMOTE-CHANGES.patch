@@ -591,7 +591,25 @@ diff -ru --unidirectional-new-file -x .git -x OPSREMOTE-CHANGES.md -x OPSREMOTE-
  //#include "kptyprocess.h"
  #include "TerminalCharacterDecoder.h"
  #include "TerminalDisplay.h"
-@@ -579,7 +590,15 @@
+@@ -539,8 +550,15 @@
+         if ( view->isHidden() == false &&
+                 view->lines() >= VIEW_LINES_THRESHOLD &&
+                 view->columns() >= VIEW_COLUMNS_THRESHOLD ) {
+-            minLines = (minLines == -1) ? view->lines() : qMin( minLines , view->lines() );
+-            minColumns = (minColumns == -1) ? view->columns() : qMin( minColumns , view->columns() );
++            // OpsRemote addition: a view without its place in the window has
++            // Qt's first size, 100x30 pixels. With small letters that is two
++            // lines or more; text written meanwhile wrapped there and lost its
++            // start. Until then it may only make the terminal larger.
++            const QSize now = view->hasPlace() ? QSize(1, 1) : _emulation->imageSize();
++            const int viewLines = qMax( view->lines() , now.height() );
++            const int viewColumns = qMax( view->columns() , now.width() );
++            minLines = (minLines == -1) ? viewLines : qMin( minLines , viewLines );
++            minColumns = (minColumns == -1) ? viewColumns : qMin( minColumns , viewColumns );
+         }
+     }
+ 
+@@ -579,7 +597,15 @@
          return false;
      }
  
@@ -1090,7 +1108,15 @@ diff -ru --unidirectional-new-file -x .git -x OPSREMOTE-CHANGES.md -x OPSREMOTE-
               isLineChar(_image[loc(x+len,y)]) == lineDraw) // Assignment!
        {
          c = _image[loc(x+len,y)].character;
-@@ -3094,12 +3235,12 @@
+@@ -2028,6 +2169,7 @@
+ 
+ void TerminalDisplay::resizeEvent(QResizeEvent*)
+ {
++  _hasPlace = true; // OpsRemote addition: Qt sends the first one when it is shown
+   updateImageSize();
+   processFilters();
+ }
+@@ -3094,12 +3236,12 @@
          const uint* chars = ExtendedCharTable::instance.lookupExtendedChar(ch.character, extendedCharLength);
          if (chars && extendedCharLength > 0)
          {
@@ -1105,7 +1131,7 @@ diff -ru --unidirectional-new-file -x .git -x OPSREMOTE-CHANGES.md -x OPSREMOTE-
              if (_wordCharacters.contains(s, Qt::CaseInsensitive))
                  return QLatin1Char('a');
              bool allLetterOrNumber = true;
-@@ -3111,7 +3252,10 @@
+@@ -3111,7 +3253,10 @@
      }
      else
      {
@@ -1117,7 +1143,7 @@ diff -ru --unidirectional-new-file -x .git -x OPSREMOTE-CHANGES.md -x OPSREMOTE-
          if (qch.isSpace())
              return QLatin1Char(' ');
          if (qch.isLetterOrNumber() || _wordCharacters.contains(qch, Qt::CaseInsensitive ))
-@@ -3161,8 +3305,18 @@
+@@ -3161,8 +3306,18 @@
        return;
  
    // Paste Clipboard by simulating keypress events
@@ -1136,7 +1162,7 @@ diff -ru --unidirectional-new-file -x .git -x OPSREMOTE-CHANGES.md -x OPSREMOTE-
    if ( ! text.isEmpty() )
    {
      text.replace(QLatin1String("\r\n"), QLatin1String("\n"));
-@@ -3173,13 +3327,23 @@
+@@ -3173,13 +3328,23 @@
          text.replace(regexp, QString());
      }
  
@@ -1162,7 +1188,7 @@ diff -ru --unidirectional-new-file -x .git -x OPSREMOTE-CHANGES.md -x OPSREMOTE-
  
      // appendReturn is intentionally handled _after_ enclosing texts with brackets as
      // that feature is used to allow execution of commands immediately after paste.
-@@ -3223,27 +3387,83 @@
+@@ -3223,27 +3388,83 @@
      }
  }
  
@@ -1264,7 +1290,7 @@ diff -ru --unidirectional-new-file -x .git -x OPSREMOTE-CHANGES.md -x OPSREMOTE-
  }
  
  void TerminalDisplay::setSelection(const QString& t)
-@@ -3252,6 +3472,10 @@
+@@ -3252,6 +3473,10 @@
      {
          QApplication::clipboard()->setText(t, QClipboard::Selection);
      }
@@ -1275,7 +1301,7 @@ diff -ru --unidirectional-new-file -x .git -x OPSREMOTE-CHANGES.md -x OPSREMOTE-
  }
  
  void TerminalDisplay::copyClipboard()
-@@ -3361,7 +3585,7 @@
+@@ -3361,7 +3586,7 @@
      QKeyEvent keyEvent(QEvent::KeyPress,0,Qt::NoModifier,event->commitString());
      emit keyPressedSignal(&keyEvent, false);
  
@@ -1284,7 +1310,7 @@ diff -ru --unidirectional-new-file -x .git -x OPSREMOTE-CHANGES.md -x OPSREMOTE-
      update(preeditRect() | _inputMethodData.previousPreeditRect);
  
      event->accept();
-@@ -3683,22 +3907,9 @@
+@@ -3683,22 +3908,9 @@
    }
    else
    {
@@ -1310,7 +1336,7 @@ diff -ru --unidirectional-new-file -x .git -x OPSREMOTE-CHANGES.md -x OPSREMOTE-
    }
  
    emit sendStringToEmu(dropText.toLocal8Bit().constData());
-@@ -3730,6 +3941,9 @@
+@@ -3730,6 +3942,9 @@
                                                  " by pressing Ctrl+S."
                                                 "  Press <b>Ctrl+Q</b> to resume.</qt>"),
                                                 this );
@@ -1320,7 +1346,7 @@ diff -ru --unidirectional-new-file -x .git -x OPSREMOTE-CHANGES.md -x OPSREMOTE-
  
              QPalette palette(_outputSuspendedLabel->palette());
              //KColorScheme::adjustBackground(palette,KColorScheme::NeutralBackground);
-@@ -3773,8 +3987,15 @@
+@@ -3773,8 +3988,15 @@
  
  void TerminalDisplay::setMargin(int i)
  {
@@ -1336,7 +1362,7 @@ diff -ru --unidirectional-new-file -x .git -x OPSREMOTE-CHANGES.md -x OPSREMOTE-
  }
  
  AutoScrollHandler::AutoScrollHandler(QWidget* parent)
-@@ -3802,11 +4023,13 @@
+@@ -3802,11 +4024,13 @@
      Q_ASSERT( watched == parent() );
      Q_UNUSED( watched )
  
@@ -1351,7 +1377,7 @@ diff -ru --unidirectional-new-file -x .git -x OPSREMOTE-CHANGES.md -x OPSREMOTE-
              bool mouseInWidget = widget()->rect().contains(mouseEvent->pos());
  
              if (mouseInWidget)
-@@ -3823,7 +4046,7 @@
+@@ -3823,7 +4047,7 @@
                  break;
          }
          case QEvent::MouseButtonRelease:
@@ -1360,7 +1386,7 @@ diff -ru --unidirectional-new-file -x .git -x OPSREMOTE-CHANGES.md -x OPSREMOTE-
              {
                  killTimer(_timerId);
                  _timerId = 0;
-@@ -3838,6 +4061,20 @@
+@@ -3838,6 +4062,20 @@
  
  ScrollBar::ScrollBar(QWidget* parent) : QScrollBar(parent) {}
  
@@ -1399,7 +1425,16 @@ diff -ru --unidirectional-new-file -x .git -x OPSREMOTE-CHANGES.md -x OPSREMOTE-
  
      /** change and wrap text corresponding to paste mode **/
      void bracketText(QString& text) const;
-@@ -431,6 +435,15 @@
+@@ -268,6 +272,8 @@
+      * See fontWidth()
+      */
+     int  columns() { return _columns; }
++    // OpsRemote addition: whether the window has given it a size yet.
++    bool hasPlace() const { return _hasPlace; }
+ 
+     /**
+      * Returns the height of the characters in the font used to draw the text in the display.
+@@ -431,6 +437,15 @@
      void setMotionAfterPasting(MotionAfterPasting action);
      int motionAfterPasting();
      void setConfirmMultilinePaste(bool confirmMultilinePaste);
@@ -1415,7 +1450,7 @@ diff -ru --unidirectional-new-file -x .git -x OPSREMOTE-CHANGES.md -x OPSREMOTE-
      void setTrimPastedTrailingNewlines(bool trimPastedTrailingNewlines);
  
      /** Show destination URL tooltips when hovering link hotspots. */
-@@ -595,6 +608,9 @@
+@@ -595,6 +610,9 @@
  
     // qtermwidget signals
  	void copyAvailable(bool);
@@ -1425,7 +1460,7 @@ diff -ru --unidirectional-new-file -x .git -x OPSREMOTE-CHANGES.md -x OPSREMOTE-
  	void termGetFocus();
  	void termLostFocus();
  
-@@ -688,7 +704,7 @@
+@@ -688,7 +706,7 @@
      // draws a section of text, all the text in this section
      // has a common color and style
      void drawTextFragment(QPainter& painter, const QRect& rect,
@@ -1434,7 +1469,7 @@ diff -ru --unidirectional-new-file -x .git -x OPSREMOTE-CHANGES.md -x OPSREMOTE-
      // draws the background for a text fragment
      // if useOpacitySetting is true then the color's alpha value will be set to
      // the display's transparency (set with setOpacity()), otherwise the background
-@@ -699,12 +715,12 @@
+@@ -699,12 +717,12 @@
      void drawCursor(QPainter& painter, const QRect& rect , const QColor& foregroundColor,
                                         const QColor& backgroundColor , bool& invertColors);
      // draws the characters or line graphics in a text fragment
@@ -1449,7 +1484,7 @@ diff -ru --unidirectional-new-file -x .git -x OPSREMOTE-CHANGES.md -x OPSREMOTE-
  
      // draws the preedit string for input methods
      void drawInputMethodPreeditString(QPainter& painter , const QRect& rect);
-@@ -730,7 +746,8 @@
+@@ -730,7 +748,8 @@
      void scrollImage(int lines , const QRect& region);
  
      // shows the multiline prompt
@@ -1459,7 +1494,7 @@ diff -ru --unidirectional-new-file -x .git -x OPSREMOTE-CHANGES.md -x OPSREMOTE-
  
      void calcGeometry();
      void propagateSize();
-@@ -759,7 +776,9 @@
+@@ -759,7 +778,9 @@
      bool handleShortcutOverrideEvent(QKeyEvent* event);
  
      bool isLineChar(Character c) const;
@@ -1470,7 +1505,15 @@ diff -ru --unidirectional-new-file -x .git -x OPSREMOTE-CHANGES.md -x OPSREMOTE-
  
      void hideStaleMouse() const; // conditionally hides the mouse cursor
  
-@@ -884,6 +903,9 @@
+@@ -838,6 +859,7 @@
+     bool _ctrlDrag;           // require Ctrl key for drag
+     TripleClickMode _tripleClickMode;
+     bool _isFixedSize; //Columns / lines are locked.
++    bool _hasPlace = false; // OpsRemote addition
+     QTimer* _blinkTimer;  // active when hasBlinker
+     QTimer* _blinkCursorTimer;  // active when hasBlinkingCursor
+     static std::shared_ptr<QTimer> _hideMouseTimer;
+@@ -884,6 +906,9 @@
  
      MotionAfterPasting mMotionAfterPasting;
      bool _confirmMultilinePaste;
@@ -1480,7 +1523,7 @@ diff -ru --unidirectional-new-file -x .git -x OPSREMOTE-CHANGES.md -x OPSREMOTE-
      bool _trimPastedTrailingNewlines;
      bool _linkTooltipsEnabled;
      QTimer* _linkTooltipTimer;
-@@ -892,7 +914,7 @@
+@@ -892,7 +917,7 @@
  
      struct InputMethodData
      {
@@ -1489,7 +1532,7 @@ diff -ru --unidirectional-new-file -x .git -x OPSREMOTE-CHANGES.md -x OPSREMOTE-
          QRect previousPreeditRect;
      };
      InputMethodData _inputMethodData;
-@@ -936,6 +958,9 @@
+@@ -936,6 +961,9 @@
  
  public:
      ScrollBar(QWidget* parent = nullptr);

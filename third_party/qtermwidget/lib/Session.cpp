@@ -550,8 +550,15 @@ void Session::updateTerminalSize()
         if ( view->isHidden() == false &&
                 view->lines() >= VIEW_LINES_THRESHOLD &&
                 view->columns() >= VIEW_COLUMNS_THRESHOLD ) {
-            minLines = (minLines == -1) ? view->lines() : qMin( minLines , view->lines() );
-            minColumns = (minColumns == -1) ? view->columns() : qMin( minColumns , view->columns() );
+            // OpsRemote addition: a view without its place in the window has
+            // Qt's first size, 100x30 pixels. With small letters that is two
+            // lines or more; text written meanwhile wrapped there and lost its
+            // start. Until then it may only make the terminal larger.
+            const QSize now = view->hasPlace() ? QSize(1, 1) : _emulation->imageSize();
+            const int viewLines = qMax( view->lines() , now.height() );
+            const int viewColumns = qMax( view->columns() , now.width() );
+            minLines = (minLines == -1) ? viewLines : qMin( minLines , viewLines );
+            minColumns = (minColumns == -1) ? viewColumns : qMin( minColumns , viewColumns );
         }
     }
 

@@ -80,6 +80,8 @@ ninja -C build/mac ${tests}
 (cd build/mac && ctest --output-on-failure < /dev/null)
 # Our Qt has its fixes: a web server whose answer never ends is refused.
 build/mac/endless-answer-test
+# And our libvncclient: a VNC server's broken screen updates are refused.
+build/mac/hostile-vnc-test
 ./scripts/internal/make-bundle-macos.sh build/mac dist/mac/OpsRemote
 MAC
     arch="$("${remote[@]}" "${host}" uname -m)"

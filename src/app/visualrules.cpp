@@ -455,6 +455,7 @@ void VisualRules::inspectLook()
         {QPalette::Window, "Window"}, {QPalette::WindowText, "WindowText"}, {QPalette::Base, "Base"}, {QPalette::Text, "Text"},
         {QPalette::Button, "Button"}, {QPalette::ButtonText, "ButtonText"}, {QPalette::Highlight, "Highlight"},
         {QPalette::HighlightedText, "HighlightedText"}, {QPalette::Link, "Link"}};
+    // OPSREMOTE_TEST_VISUAL_OWN=1: also lists where the colours in use are not the look's own.
     if (qEnvironmentVariableIsSet("OPSREMOTE_TEST_VISUAL_OWN"))
         for (const auto &[role, name] : roles)
             if (own.color(QPalette::Active, role) != used.color(QPalette::Active, role))

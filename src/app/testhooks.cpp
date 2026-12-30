@@ -2360,7 +2360,8 @@ void installWindowTestHooks(MainWindow &window)
     }
     // OPSREMOTE_TEST_ENDED_TAB=picture: once the current tab's session is over
     // or could not connect (OPSREMOTE_TEST_OPEN), prints the status bar's text, the strip's message,
-    // the terminal's last lines and whether the strip's buttons show their whole text; pictures and closes the window.
+    // the terminal's last lines, how many lines left its top and whether the strip's buttons show their whole text;
+    // pictures and closes the window.
     if (const auto picture = qEnvironmentVariable("OPSREMOTE_TEST_ENDED_TAB"); !picture.isEmpty()) {
         auto *poll = new QTimer(&window);
         poll->setInterval(300);
@@ -2380,6 +2381,9 @@ void installWindowTestHooks(MainWindow &window)
                                         textDrawnWhole(button) ? "whole" : "CUT");
                 }
                 printTerminals(window, QStringLiteral("ended tab: says"));
+                for (auto *page : window.findChildren<TerminalPage *>())
+                    if (auto *terminal = page->findChild<QTermWidget *>(); terminal && page->isVisible())
+                        std::printf("ended tab: lines gone from the top: %d.\n", terminal->historyLinesCount());
                 std::fflush(stdout);
                 window.grab().save(picture);
                 window.close(); // as closed by hand, with the ended tab open

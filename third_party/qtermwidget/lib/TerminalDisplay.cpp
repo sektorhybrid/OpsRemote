@@ -2169,6 +2169,7 @@ void TerminalDisplay::blinkCursorEvent()
 
 void TerminalDisplay::resizeEvent(QResizeEvent*)
 {
+  _hasPlace = true; // OpsRemote addition: Qt sends the first one when it is shown
   updateImageSize();
   processFilters();
 }

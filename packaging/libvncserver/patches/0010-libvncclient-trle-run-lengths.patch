@@ -1,0 +1,45 @@
+From 583c971d54a1a5381d0f74ecc57ba9c913d63d74 Mon Sep 17 00:00:00 2001
+From: safana s <safana@medios.digiscrypt.com>
+Date: Fri, 18 Dec 2026 11:00:57 +0530
+Subject: [PATCH] libvncclient/trle: reset raw buffer cursor per RLE run
+
+HandleTRLE advances the raw buffer cursor across runs within a tile but
+bounds the run-length reads with buffer_pos, a per-run counter reset to 0
+each run, so it never tracks the real offset of the cursor into
+raw_buffer. A server that sends many short runs followed by a run with a
+long 0xff run-length chain walks the cursor past the allocation while
+buffer_pos stays below raw_buffer_size, giving a server-controlled heap
+out-of-bounds read and write from one framebuffer update.
+
+Restart the cursor at the raw buffer base each run so the buffer_pos
+guard bounds it. raw_buffer is scratch, so decoded output is unchanged.
+---
+ src/libvncclient/trle.c | 8 ++++++++
+ 1 file changed, 8 insertions(+)
+
+diff --git a/src/libvncclient/trle.c b/src/libvncclient/trle.c
+index 81b4dabc6..2b9d2a59b 100644
+--- a/src/libvncclient/trle.c
++++ b/src/libvncclient/trle.c
+@@ -170,6 +170,10 @@ static rfbBool HandleTRLE(rfbClient *client, int rx, int ry, int rw, int rh) {
+         int i = 0, j = 0;
+         while (j < h) {
+ 	  int color, length, buffer_pos = 0;
++          /* buffer_pos bounds the reads below, so restart from the raw
++             buffer base each run instead of letting buffer run past its
++             end across runs */
++          buffer = (uint8_t*)(client->raw_buffer);
+           /* read color */
+           if (!ReadFromRFBServer(client, (char*)buffer, REALBPP / 8 + 1))
+             return FALSE;
+@@ -212,6 +216,10 @@ static rfbBool HandleTRLE(rfbClient *client, int rx, int ry, int rw, int rh) {
+         i = j = 0;
+         while (j < h) {
+ 	  int color, length, buffer_pos = 0;
++          /* buffer_pos bounds the reads below, so restart from the raw
++             buffer base each run instead of letting buffer run past its
++             end across runs */
++          buffer = (uint8_t*)(client->raw_buffer);
+           /* read color */
+           if (!ReadFromRFBServer(client, (char *)buffer, 1))
+             return FALSE;
