@@ -6,12 +6,21 @@
 #include <QHash>
 #include <QImage>
 
+#include <array>
 #include <cmath>
 
 double lightOf(const QColor &colour)
 {
-    const auto part = [](double c) { return c <= 0.03928 ? c / 12.92 : std::pow((c + 0.055) / 1.055, 2.4); };
-    return 0.2126 * part(colour.redF()) + 0.7152 * part(colour.greenF()) + 0.0722 * part(colour.blueF());
+    // Worked out once: it is asked for every text that is painted.
+    static const auto part = [] {
+        std::array<double, 256> all{};
+        for (int i = 0; i < 256; ++i) {
+            const double c = i / 255.0;
+            all[size_t(i)] = c <= 0.03928 ? c / 12.92 : std::pow((c + 0.055) / 1.055, 2.4);
+        }
+        return all;
+    }();
+    return 0.2126 * part[size_t(colour.red())] + 0.7152 * part[size_t(colour.green())] + 0.0722 * part[size_t(colour.blue())];
 }
 
 double contrastOf(const QColor &a, const QColor &b)
@@ -45,6 +54,11 @@ QColor clearestColour(const QImage &image, const QColor &behind)
     return clearest;
 }
 
+bool isColoured(const QColor &colour)
+{
+    return colour.hsvSaturation() >= 70 && colour.value() >= 70;
+}
+
 QColor mixed(const QColor &back, const QColor &front, double part)
 {
     const auto one = [part](int a, int b) { return qRound(a * (1 - part) + b * part); };
@@ -76,4 +90,9 @@ QColor readableShade(const QColor &colour, const QList<QColor> &grounds, double 
         }
     }
     return best; // the grounds are too different for any shade
+}
+
+QColor frontColour(const QPalette &palette, QPalette::ColorRole role)
+{
+    return palette.color(palette.currentColorGroup() == QPalette::Disabled ? QPalette::Disabled : QPalette::Active, role);
 }

@@ -155,6 +155,10 @@ class Style : public QCommonStyle {
                        const QStyleOption *option = nullptr,
                        const QWidget *widget = nullptr) const;
 
+    /* OpsRemote addition: what fades from one state to another is shown in its
+       last one at once (after a change of look, before the windows are painted) */
+    void endFades() const;
+
     enum CustomElements {
       CE_Kv_KCapacityBar = CE_CustomBase + 0x00FFFF00,
     };
@@ -166,6 +170,17 @@ class Style : public QCommonStyle {
       Q_UNUSED(widgetName) Q_UNUSED(lspec)
     }
     QColor themeColour(const QString &str) const { return getFromRGBA(str); }
+    /* OpsRemote addition: the colour a label is written in, when what stands
+       behind it is already painted. state: as in renderLabel(), 0 is disabled. */
+    virtual QColor labelColour(QPainter *painter, const QRect &rect, const QColor &colour, int state) const {
+      Q_UNUSED(painter) Q_UNUSED(rect) Q_UNUSED(state)
+      return colour;
+    }
+    /* OpsRemote addition: and the icon beside it, under the mouse or pressed. */
+    virtual QPixmap labelIcon(QPainter *painter, const QRect &rect, const QPixmap &icon) const {
+      Q_UNUSED(painter) Q_UNUSED(rect)
+      return icon;
+    }
 
   private:
     /* For handling disabled icons with all icon engines: */

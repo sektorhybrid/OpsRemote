@@ -5,6 +5,7 @@
 
 #include <QColor>
 #include <QList>
+#include <QPalette>
 
 class QImage;
 
@@ -30,5 +31,14 @@ QColor clearestColour(const QImage &image, const QColor &behind);
 // see-through is taken as it looks on the first ground.
 QColor readableShade(const QColor &colour, const QList<QColor> &grounds, double least);
 
+// Whether it is seen as a colour, not as a grey or nearly black.
+bool isColoured(const QColor &colour);
+
 // front laid over back, part of it (0 to 1) covering.
 QColor mixed(const QColor &back, const QColor &front, double part);
+
+// The look's colour for this role as in the window in front, also while the
+// window is behind another one: macOS makes its selection grey there, and what
+// is chosen from it would change its colour with it (no. 251). A part that
+// cannot be used keeps the colours of its own state.
+QColor frontColour(const QPalette &palette, QPalette::ColorRole role);

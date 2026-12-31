@@ -3,6 +3,7 @@
 
 #include "infoicon.h"
 
+#include "picturecolours.h"
 #include "plaintexts.h"
 #include "readable.h"
 #include "tabactivity.h"
@@ -152,7 +153,7 @@ void InfoIcon::paintEvent(QPaintEvent *)
     painter.setBrush(lit ? QBrush(color) : QBrush(Qt::NoBrush));
     painter.drawEllipse(circle);
     // The letter as shapes: sharp and centred with every font.
-    const QColor letter = lit ? palette().color(QPalette::HighlightedText) : color;
+    const QColor letter = lit ? Readable::onAccent(frontColour(palette(), QPalette::HighlightedText), color) : color;
     const QPointF centre = circle.center();
     painter.setPen(Qt::NoPen);
     painter.setBrush(letter);

@@ -277,7 +277,7 @@ void MainWindow::openLocalTerminalAsAdministrator()
     applyTabSettings(page, QStringLiteral("local-administrator"));
     addSessionTab(page, label, label);
     if (const int index = m_sessionTabs->indexOf(page); index >= 0)
-        m_sessionTabs->setTabIcon(index, style()->standardIcon(QStyle::SP_VistaShield));
+        m_sessionTabs->setTabIcon(index, administratorIcon());
 }
 
 // Windows: through Windows sudo when it is on in inline mode (and chosen),

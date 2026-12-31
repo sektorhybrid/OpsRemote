@@ -9,6 +9,7 @@
 #include "mainwindow_p.h"
 
 #include "accentbutton.h"
+#include "lookchange.h"
 #include "plaintexts.h"
 #include "readable.h"
 
@@ -92,12 +93,22 @@ QStyle *MainWindow::newUiStyle(const QString &key)
     style = withCommonFormRules(withTestFormRule(style));
     if (auto *layer = dynamic_cast<SeeThroughLayer *>(style))
         layer->setValues(themeValues(key));
+    LookChange::setForget([] {
+        for (const QStyle *each = QApplication::style(); each;) {
+            if (const auto *layer = dynamic_cast<const SeeThroughLayer *>(each))
+                layer->forget();
+            const auto *proxy = qobject_cast<const QProxyStyle *>(each);
+            const QStyle *base = proxy ? proxy->baseStyle() : nullptr;
+            each = base == each ? nullptr : base;
+        }
+    });
     AccentButton::setFill(themeValues(key).mainButton);
     return style;
 }
 
 void MainWindow::applyUiStyle(const QString &styleKey)
 {
+    const LookChange change;
     const QString key = styleKey == QStringLiteral("system") ? m_systemStyleKey : styleKey;
     QStyle *style = newUiStyle(key);
     if (!style && key.compare(m_systemStyleKey, Qt::CaseInsensitive) != 0)
@@ -107,10 +118,12 @@ void MainWindow::applyUiStyle(const QString &styleKey)
 
     QApplication::setStyle(style);
     applyColorTheme(m_colorThemeKey);
+    renewIcons();
 }
 
 void MainWindow::applyColorTheme(const QString &requestedKey)
 {
+    const LookChange change;
     // A Kvantum theme brings its own colours: "System" uses those.
     const bool themeColors =
         requestedKey == QStringLiteral("system") && KvantumThemes::isKvantumKey(m_selectedStyleKey);
@@ -366,6 +379,7 @@ QString MainWindow::matchingLookId() const
 
 void MainWindow::applyLook(const Look &look)
 {
+    const LookChange change;
     {
         const QSignalBlocker blocker(this);
         if (look.colorTheme == QStringLiteral("custom"))
@@ -514,6 +528,7 @@ void MainWindow::deleteLook(const QString &id)
 
 void MainWindow::setUiStyle(const QString &styleKey)
 {
+    const LookChange change;
     m_selectedStyleKey = styleKey;
     applyUiStyle(styleKey);
     saveUiStylePreference(styleKey);
@@ -534,6 +549,7 @@ QList<QPair<QString, QString>> MainWindow::colorThemeChoices() const
 
 void MainWindow::setColorTheme(const QString &themeKey)
 {
+    const LookChange change;
     m_colorThemeKey = themeKey;
     applyColorTheme(themeKey);
     saveColorThemePreference(themeKey, m_customColors);
@@ -548,6 +564,7 @@ bool MainWindow::isDarkInterface() const
 
 void MainWindow::setIconThemeChoice(const QString &themeName)
 {
+    const LookChange change;
     m_iconTheme = themeName;
     setIconTheme(themeName);
     saveIconThemePreference(themeName);
@@ -567,6 +584,7 @@ int MainWindow::interfaceFontSize() const
 
 void MainWindow::setInterfaceFont(const QString &family, int pointSize)
 {
+    const LookChange change;
     const InterfaceFont font{family, pointSize};
     saveInterfaceFont(font);
     applyInterfaceFont(m_systemFont, font);
@@ -580,6 +598,7 @@ bool MainWindow::windowBorders() const
 
 void MainWindow::setWindowBorders(bool enabled)
 {
+    const LookChange change;
     saveWindowBorderPreference(enabled);
     setWindowBordersEnabled(enabled);    emit appearanceChanged();
 }
@@ -591,6 +610,7 @@ int MainWindow::cornerRadius() const
 
 void MainWindow::setCornerRadius(int radius)
 {
+    const LookChange change;
     radius = validCornerRadius(radius);
     saveCornerRadiusPreference(radius);
     RoundedCorners::setRadius(radius);
@@ -608,6 +628,7 @@ void MainWindow::setListArrow(ListArrow::Kind kind)
 
 void MainWindow::setTransparency(const SeeThrough::Transparency &transparency)
 {
+    const LookChange change;
     saveTransparencyPreference(transparency);
     SeeThrough::set(transparency);
     emit appearanceChanged();

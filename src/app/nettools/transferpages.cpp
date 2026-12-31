@@ -14,6 +14,7 @@
 #include "listenaddress.h"
 #include "toollogic.h"
 #include "growthlimits.h"
+#include "lookchange.h"
 #include "toolpage.h"
 
 #include "panelmenu.h"
@@ -779,7 +780,11 @@ void BandwidthPage::build()
     m_bandwidthDirection = addCombo(row, "direction", {}, {{QStringLiteral("Upload"), false}, {QStringLiteral("Download"), true}});
     m_bandwidthDirection->setToolTip(QStringLiteral("Upload: this computer sends. Download: the server sends."));
     auto *seconds = addLabel(row, QStringLiteral("at most"));
-    seconds->setMinimumWidth(seconds->sizeHint().width()); // "for" is shorter
+    LookChange::follow(seconds, "width", [seconds] {
+        QLabel longest(QStringLiteral("at most")); // "for" is shorter
+        longest.setFont(seconds->font());
+        seconds->setMinimumWidth(longest.sizeHint().width());
+    });
     seconds->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
     m_bandwidthSeconds = addSpin(row, "seconds", {}, 1, 3600, 10, QStringLiteral(" s"));
     row = moreRow();

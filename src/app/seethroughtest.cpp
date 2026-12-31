@@ -78,6 +78,24 @@ int alphaAt(QWidget *widget, const QPoint &where)
     return qAlpha(picture.pixel(at.toPoint()));
 }
 
+// Counts windows the system has to make again.
+class SurfacesLost final : public QObject
+{
+public:
+    SurfacesLost() { qApp->installEventFilter(this); }
+    int count = 0;
+
+protected:
+    bool eventFilter(QObject *object, QEvent *event) override
+    {
+        const auto *window = object->isWindowType() ? static_cast<QWindow *>(object) : nullptr;
+        if (window && event->type() == QEvent::PlatformSurface && (window->type() == Qt::Window || window->type() == Qt::Dialog)
+            && static_cast<QPlatformSurfaceEvent *>(event)->surfaceEventType() == QPlatformSurfaceEvent::SurfaceAboutToBeDestroyed)
+            ++count;
+        return false;
+    }
+};
+
 // A place of each part, in windows that are open.
 struct Place
 {
@@ -393,9 +411,25 @@ void SeeThroughTest::run(MainWindow *window, const QString &folder)
     const Look glass = window->currentLook();
     Look plain = glass;
     plain.transparency = {};
+    SurfacesLost lost;
     applied(plain);
     if (enabled = switchNow(); !enabled || enabled->isChecked() || current().of(Part::Cards) != Level)
         fault(QStringLiteral("a look without transparency does not switch it off, or loses the numbers"));
+    // Only the Messages and Transfers lists, which show the window under them:
+    // no window has to be made again for that (no. 215, the user's look).
+    Look lists = plain;
+    lists.transparency.enabled = true;
+    lists.transparency.level[size_t(Part::Lists)] = 49;
+    const int forGlass = std::exchange(lost.count, 0);
+    applied(lists);
+    if (!on() || solid(Part::Lists) >= 1)
+        fault(QStringLiteral("a look with see-through lists does not switch them on"));
+    applied(plain);
+    say(QStringLiteral("windows made again: %1 for see-through windows, %2 for see-through lists").arg(forGlass).arg(lost.count));
+    if (lost.count > 0)
+        fault(QStringLiteral("see-through lists made %1 windows again").arg(lost.count));
+    if (forGlass == 0)
+        fault(QStringLiteral("windows made again are not seen by this test"));
     applied(glass);
     if (enabled = switchNow(); !enabled || !enabled->isChecked() || !box->isVisible()) {
         fault(QStringLiteral("a look with transparency does not switch it on, or closed an open question"));

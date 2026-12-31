@@ -136,7 +136,7 @@ std::optional<QString> MainWindow::choosePaneSession(const QString &currentId)
         add(QStringLiteral("Local terminal"), QStringLiteral("local"), terminalIcon);
     if (Platform::has(Platform::Feature::AdministratorTerminals))
         add(QStringLiteral("Local terminal as administrator"), QStringLiteral("local-administrator"),
-            style()->standardIcon(QStyle::SP_VistaShield));
+            administratorIcon());
     // Saved terminal sessions, in the list's order, with their folder.
     for (QTreeWidgetItemIterator it(m_sessionTree); *it; ++it) {
         if ((*it)->data(0, ItemKindRole).toString() != QStringLiteral("session"))

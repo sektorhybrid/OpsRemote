@@ -3,15 +3,22 @@
 
 #include "layoutcheck.h"
 
+#include "icons.h"
+
+#include "accentbutton.h"
 #include "elidedcombobox.h"
 #include "mainwindow.h"
+#include "onesteptest.h"
 #include "nettools/toolpage.h"
 #include "picturecolours.h"
 #include "settingsnavigation.h"
 #include "statusindicators.h"
 #include "statusline.h"
+#include "tabactivity.h"
 #include "visualrules.h"
 
+#include <QElapsedTimer>
+#include <QHash>
 #include <QAbstractButton>
 #include <QAbstractItemView>
 #include <QAbstractScrollArea>
@@ -410,7 +417,10 @@ void picture(QWidget *window, const QString &name, Totals &totals)
     if (shot.save(folder.filePath(file)))
         ++totals.pictures;
     if (VisualRules::wanted())
+    {
         VisualRules::inspect(window, name, shot, file);
+        VisualRules::inspectStates(window, name, [&](const QImage &image, const QString &kept) { image.save(folder.filePath(kept)); });
+    }
     // What a page shows only further down.
     static bool scrolling = false;
     if (!VisualRules::wanted() || scrolling)
@@ -456,7 +466,7 @@ void inspectAround(QWidget *window, QTabWidget *tabs, const QString &name, Total
 void inspectTabs(QWidget *window, const QString &name, Totals &totals)
 {
     // Network Tools: every tool.
-    if (auto *tools = window->findChild<QListWidget *>(QStringLiteral("toolList"))) {
+    if (auto *tools = window->findChild<QListWidget *>(QStringLiteral("toolList")); tools && tools->window() == window->window()) {
         for (int row = 0; row < tools->count(); ++row) {
             if (tools->item(row)->isHidden() || !tools->item(row)->flags().testFlag(Qt::ItemIsSelectable))
                 continue;
@@ -528,9 +538,12 @@ void checkPreferences(MainWindow &window, Totals &totals)
                 say(QStringLiteral("layout CUT %1: \"%2\" in the list at the left").arg(title, name));
                 ++totals.cut;
             }
-            // The list itself, at its longest.
-            if (title.endsWith(QStringLiteral("/ SSH")))
-                picture(preferences, QStringLiteral("Preferences"), totals);
+            // The list itself, once with the pages of each category open.
+            static QSet<QString> open;
+            const auto category = navigation->pageName(page).section(QStringLiteral(" / "), 0, 0);
+            if (VisualRules::wanted() ? !open.contains(category) : title.endsWith(QStringLiteral("/ SSH")))
+                picture(preferences, QStringLiteral("Preferences, ") + category, totals);
+            open.insert(category);
         }
         for (int row = 0; row < navigation->count(); ++row) {
             if (!navigation->item(row)->icon().isNull())
@@ -557,6 +570,17 @@ void checkSessionWindow(QDialog *dialog, Totals &totals, int &types)
             settle(120);
             inspectTabs(dialog, QStringLiteral("Session / ") + protocol->currentText(), totals);
         }
+        // With an error in it: saved without what is needed.
+        protocol->setCurrentIndex(protocol->findText(QStringLiteral("SSH")));
+        for (auto *field : dialog->findChildren<QLineEdit *>())
+            if (field->isVisible())
+                field->clear();
+        for (auto *box : dialog->findChildren<QDialogButtonBox *>())
+            for (auto *button : box->buttons())
+                if (box->buttonRole(button) == QDialogButtonBox::AcceptRole)
+                    button->click();
+        settle(120);
+        picture(dialog, QStringLiteral("Session / SSH / error"), totals);
         return;
     }
 }
@@ -721,6 +745,16 @@ void checkColours()
     if (const auto fields = QApplication::palette("QLineEdit");
         fields.color(QPalette::Active, QPalette::PlaceholderText) == fields.color(QPalette::Active, QPalette::Text))
         say(QStringLiteral("layout COLOUR hints look like typed text"));
+    // Behind another window an indicator keeps its colour (macOS: orange
+    // instead of blue, no. 251).
+    auto front = palette, behind = palette;
+    front.setCurrentColorGroup(QPalette::Active);
+    behind.setCurrentColorGroup(QPalette::Inactive);
+    const QColor ground = palette.color(QPalette::Active, QPalette::Window);
+    for (const auto &[one, other, name] : {std::tuple{markColour(front, ground), markColour(behind, ground), "indicators"},
+                                           {accentColour(front), accentColour(behind), "the main button"}})
+        if (one != other)
+            say(QStringLiteral("layout COLOUR %1: %2 in front, %3 behind another window").arg(QLatin1String(name), one.name(), other.name()));
     // macOS, dark: panels in mid grey under white text (2026-12-24).
     // As seen: Windows' colour is white, 6 % opaque.
     const auto base = palette.color(QPalette::Base), over = palette.color(QPalette::AlternateBase);
@@ -789,6 +823,23 @@ void checkAtWork(MainWindow &window, const QString &name, Totals &totals)
     for (auto *strip : strips) {
         strip->clearTransfer();
         strip->clear();
+    }
+    // Commands and Scripts with a line chosen: only then are their buttons
+    // available (no. 219). The first line that is not a group.
+    for (auto *panel : window.findChildren<QWidget *>()) {
+        if (!panel->inherits("CommandsPanel") && !panel->inherits("ScriptsPanel"))
+            continue;
+        for (auto *tabs : window.findChildren<QTabWidget *>())
+            if (tabs->indexOf(panel) >= 0)
+                tabs->setCurrentWidget(panel);
+        auto *tree = panel->findChild<QTreeWidget *>();
+        for (QTreeWidgetItemIterator line(tree); *line; ++line)
+            if (!(*line)->childCount()) {
+                tree->setCurrentItem(*line);
+                break;
+            }
+        settle();
+        picture(&window, name + QStringLiteral(" / ") + QLatin1String(panel->metaObject()->className()), totals);
     }
     for (auto *menu : window.menuBar()->findChildren<QMenu *>()) {
         menu->popup(window.mapToGlobal(QPoint(20, 40)));
@@ -870,6 +921,86 @@ void checkConnected(MainWindow &window, int milliseconds)
     });
 }
 
+// OPSREMOTE_TEST_LAYOUT_CHANGE="style|colours|icons": started in another look,
+// the program changes to this one as a person does it, with the windows that
+// can stay open standing there; those are looked at as they are now, before
+// everything else is opened. What a window kept of the look before shows only
+// then (white icons on white, no. 223).
+// Where every part of the windows is, with its name: it may be gone later.
+QHash<QWidget *, QPair<QRect, QString>> places()
+{
+    QHash<QWidget *, QPair<QRect, QString>> all;
+    for (auto *top : shownWindows())
+        for (auto *part : top->findChildren<QWidget *>())
+            if (part->isVisible())
+                all.insert(part, {part->geometry(), QStringLiteral("%1 %2 in %3").arg(QString::fromLatin1(part->metaObject()->className()), part->objectName(), top->windowTitle())});
+    return all;
+}
+
+void changeLook(MainWindow &window, Totals &totals)
+{
+    const auto wanted = qEnvironmentVariable("OPSREMOTE_TEST_LAYOUT_CHANGE").split(QLatin1Char('|'));
+    if (wanted.size() != 3)
+        return;
+    window.openLocalTerminal();
+    window.showPreferences(QStringLiteral("appearance"));
+    window.showNetworkTools();
+    window.showTunnels();
+    window.showScripts();
+    settle(600);
+    auto look = window.currentLook();
+    look.style = wanted.at(0);
+    look.colorTheme = wanted.at(1);
+    look.iconTheme = wanted.at(2);
+    QElapsedTimer clock;
+    clock.start();
+    // Painted at once when the change is complete, as on macOS or a slow
+    // computer: what is measured then must not stay (no. 233), and nothing
+    // looks different afterwards (no. 240).
+    qint64 took = 0;
+    QHash<QWidget *, QPair<QRect, QString>> changed;
+    const auto later = OneStepTest::change(&window, look, 600, qEnvironmentVariable("OPSREMOTE_TEST_LAYOUT_CHECK"), [&] {
+        took = clock.elapsed();
+        changed = places();
+    });
+    for (const auto &line : later)
+        say(QStringLiteral("layout SECOND STEP ") + line);
+    // The change was complete when it returned (LookChange, no. 234): nothing
+    // moves afterwards.
+    int moved = 0;
+    const auto now = places();
+    for (auto it = changed.cbegin(); it != changed.cend(); ++it) {
+        const bool gone = !now.contains(it.key());
+        if (!gone && now.value(it.key()).first == it.value().first)
+            continue;
+        const auto rect = [](const QRect &r) { return QStringLiteral("%1,%2 %3x%4").arg(r.x()).arg(r.y()).arg(r.width()).arg(r.height()); };
+        if (++moved <= 20)
+            say(QStringLiteral("layout MOVED LATE %1: %2, then %3").arg(it.value().second, rect(it.value().first), gone ? QStringLiteral("gone") : rect(now.value(it.key()).first)));
+    }
+    // Kept icons are those of the new look (no. 238).
+    for (auto *top : shownWindows())
+        for (const auto *label : top->findChildren<QLabel *>())
+            if (const QString icon = label->property("themedIcon").toString(); !icon.isEmpty()
+                && label->pixmap().toImage() != themedIcon(icon, QStyle::SP_ComputerIcon).pixmap(18, 18).toImage())
+                say(QStringLiteral("layout OLD ICON %1 in %2").arg(icon, top->windowTitle()));
+    say(QStringLiteral("layout settled: %1 parts, %2 moved after the change, which took %3 ms, %4 windows in a second step").arg(changed.size()).arg(moved).arg(took).arg(later.size()));
+    int stayed = 0;
+    for (auto *top : shownWindows()) {
+        ++stayed;
+        if (top == &window)
+            continue;
+        const auto name = QStringLiteral("Stayed open / ") + top->windowTitle();
+        if (top->windowTitle() == QStringLiteral("Preferences")) {
+            picture(top, name, totals); // its pages come below
+            continue;
+        }
+        inspectTabs(top, name, totals);
+        top->close();
+    }
+    inspectTabs(&window, QStringLiteral("Stayed open / Main window"), totals);
+    say(QStringLiteral("layout changed: to %1, %2 windows stayed open").arg(wanted.join(QLatin1Char('|'))).arg(stayed));
+}
+
 } // namespace
 
 QStyle *withTestFormRule(QStyle *style)
@@ -889,6 +1020,8 @@ void startLayoutCheck(MainWindow &window)
     }
     QTimer::singleShot(500, &window, [&window, folder] {
         QDir().mkpath(folder);
+        Totals others;
+        changeLook(window, others);
         checkColours();
         checkTooltip(&window);
         if (VisualRules::wanted())
@@ -904,7 +1037,6 @@ void startLayoutCheck(MainWindow &window)
             }
         });
         QMetaObject::invokeMethod(&window, "createSession");
-        Totals others;
         checkOtherWindows(window, others);
         say(QStringLiteral("layout windows: %1 pages of the main window and the windows of the menus, %2 fields, "
                            "%3 pictures: %4 empty, %5 cut, %6 not shown")

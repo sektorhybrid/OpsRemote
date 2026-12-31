@@ -4,6 +4,7 @@
 #include "sessionendedpanel.h"
 #include "statusindicators.h"
 #include "seethrough.h"
+#include "readable.h"
 
 #include <QEvent>
 #include <QHBoxLayout>
@@ -93,7 +94,7 @@ void SessionEndedPanel::applyTitleFont()
 void SessionEndedPanel::setMessage(const QString &title, const QString &detail, bool error)
 {
     m_title->setText(title);
-    m_title->setStyleSheet(error ? QStringLiteral("color: #c0392b;") : QString());
+    Readable::setError(m_title, error);
     m_detail->setText(detail);
     m_detail->setVisible(!detail.isEmpty());
     m_error = error;

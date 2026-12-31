@@ -8,6 +8,7 @@
 #include "filedialogs.h"
 #include "appdirs.h"
 #include "jumphost.h"
+#include "readable.h"
 #include "sshauth.h"
 
 #include <QApplication>
@@ -322,7 +323,7 @@ void KeyManagerDialog::showSelected()
         const bool bad = !info.valid || info.expired() || info.notYetValid();
         m_certificate->setText(QStringLiteral("Certificate %1: %2")
                                    .arg(QFileInfo(certificatePath).fileName(), info.summary()));
-        m_certificate->setStyleSheet(bad ? QStringLiteral("color: #c0392b;") : QString());
+        Readable::setError(m_certificate, bad);
         m_certificate->show();
     } else {
         m_certificate->hide();

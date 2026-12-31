@@ -8,7 +8,7 @@
 
 // Simple one-colour drawings for the everyday buttons, in the colour of a
 // button's text: the same in every look, whatever the icon theme.
-enum class LineIcon { Copy, Save, SaveAs, Delete, Add, Remove, Show, Hide, CopyTo, Edit, Lock };
+enum class LineIcon { Copy, Save, SaveAs, Delete, Add, Remove, Show, Hide, CopyTo, Edit, Lock, Up, Down, Send, Run, Hosts };
 QIcon lineIcon(LineIcon icon);
 void paintLineIcon(QPainter *painter, const QRectF &place, LineIcon icon, const QColor &colour);
 

@@ -37,6 +37,7 @@
 #include <QSlider>
 #include <QSpinBox>
 #include <QTableWidget>
+#include <QThread>
 #include <QTimer>
 
 #include <cstdio>
@@ -320,8 +321,22 @@ void report(const std::shared_ptr<Run> &run, const QJsonObject &one, const char 
     auto *tools = run->tools.data();
     auto *page = tools->page(one["tool"].toString());
     const auto text = page->report();
-    for (const auto &line : text.split(QLatin1Char('\n')))
-        say("| ", line);
+    const auto write = [&text] {
+        for (const auto &line : text.split(QLatin1Char('\n')))
+            say("| ", line);
+    };
+    // A long one beside the window, or this test's own writing counts as the
+    // window standing still (growth-encode-quick, 2026-12-30).
+    if (text.size() > 1'000'000) {
+        QEventLoop written;
+        const std::unique_ptr<QThread> writer(QThread::create(write));
+        QObject::connect(writer.get(), &QThread::finished, &written, &QEventLoop::quit);
+        writer->start();
+        written.exec();
+        writer->wait();
+    } else {
+        write();
+    }
     say("status: ", page->status());
     say("problem: ", page->statusIsProblem() ? QStringLiteral("yes") : QStringLiteral("no"));
     say("note: ", tools->note());
@@ -433,7 +448,9 @@ void watch(const std::shared_ptr<Run> &run, const QJsonObject &one)
             if (page->report().contains(until) || page->status().contains(until))
                 how = "until";
         } else if (after > 0) {
-            if (seconds >= after)
+            // Not while the server is still asked what it has: the panel then
+            // says only that (no. 244). Too long ends by the time limit below.
+            if (seconds >= after && !tools->checking())
                 how = "stopped";
         } else if (!page->running()) {
             how = "finished";

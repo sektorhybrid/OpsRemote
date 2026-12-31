@@ -5,7 +5,7 @@ cmake_minimum_required(VERSION 3.21)
 project(OpsRemote VERSION 0.8.0 LANGUAGES CXX)
 # A pre-release label ("beta.1", "rc.1"; empty for a release): the version
 # is then 0.6.6-beta.1 (About page, archive names, tag v0.6.6-beta.1).
-set(OPSREMOTE_VERSION_LABEL "rc.1")
+set(OPSREMOTE_VERSION_LABEL "rc.2")
 if(OPSREMOTE_VERSION_LABEL)
     set(OPSREMOTE_FULL_VERSION "${PROJECT_VERSION}-${OPSREMOTE_VERSION_LABEL}")
 else()
@@ -46,6 +46,16 @@ endif()
 # Builds for tests stop at an index outside a list of the C++ library;
 # packages (Release) go on, as users would only see a crash.
 add_compile_definitions("$<$<NOT:$<CONFIG:Release>>:_GLIBCXX_ASSERTIONS>")
+# These look at pictures one pixel at a time: in a build for tests the visual
+# check took five times as long as with them optimised.
+if(NOT CMAKE_CXX_FLAGS MATCHES "--coverage")
+    set_source_files_properties(src/app/picturecolours.cpp src/app/visualrules.cpp src/app/paintedtexts.cpp
+        PROPERTIES COMPILE_OPTIONS "$<$<CONFIG:Debug>:-O2>")
+endif()
+
+# Names of source files that end up in a program are written from the project's
+# folder on: nobody has to read where it was built.
+add_compile_options("-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/=")
 
 find_package(Qt6 6.4 REQUIRED COMPONENTS Widgets Network Svg SerialPort)
 find_package(yaml-cpp REQUIRED)
@@ -149,6 +159,9 @@ add_executable(accent-colour-test EXCLUDE_FROM_ALL
     src/app/accentbutton.cpp
     src/app/picturecolours.cpp
     src/app/readable.cpp
+    src/app/lookchange.cpp
+    src/app/tabactivity.cpp
+    src/app/tabactivity.h
 )
 target_include_directories(accent-colour-test PRIVATE src/app)
 target_link_libraries(accent-colour-test PRIVATE Qt6::Widgets)
@@ -159,6 +172,7 @@ add_executable(availability-test EXCLUDE_FROM_ALL
     src/app/formlabels.cpp
     src/app/infoicon.cpp
     src/app/longwords.cpp
+    src/app/lookchange.cpp
     src/app/picturecolours.cpp
     src/app/plaintexts.cpp
     src/app/readable.cpp
@@ -183,11 +197,17 @@ add_executable(themes-test EXCLUDE_FROM_ALL
 target_include_directories(themes-test PRIVATE src/app)
 target_link_libraries(themes-test PRIVATE Qt6::Gui yaml-cpp::yaml-cpp)
 add_test(NAME themes COMMAND themes-test "${CMAKE_CURRENT_SOURCE_DIR}/tests/looks-0.7.1.tsv")
-add_test(NAME accent-colour COMMAND accent-colour-test)
+# The icons of the project's folder: drawn where Qt's SVG icons are installed.
+if(UNIX AND NOT APPLE)
+    add_test(NAME accent-colour COMMAND accent-colour-test "${CMAKE_SOURCE_DIR}/third_party/icon-themes")
+else()
+    add_test(NAME accent-colour COMMAND accent-colour-test)
+endif()
 set_tests_properties(accent-colour PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 # The list of Preferences: what a click, a key and a search open.
 add_executable(settings-navigation-test EXCLUDE_FROM_ALL
     tests/settingsnavigationtest.cpp
+    src/app/lookchange.cpp
     src/app/picturecolours.cpp
     src/app/readable.cpp
     src/app/resources/opsremote.qrc
@@ -286,6 +306,14 @@ add_test(NAME settings-schema
 add_test(NAME platform-includes
          COMMAND "${CMAKE_COMMAND}" "-DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}"
                  -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/platform-includes.cmake")
+# Sizes worked out from a font or a style follow a change of look.
+add_test(NAME followed-sizes
+         COMMAND "${CMAKE_COMMAND}" "-DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}"
+                 -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/followed-sizes.cmake")
+# A change of look is one step: nothing is put off until after it.
+add_test(NAME one-step
+         COMMAND "${CMAKE_COMMAND}" "-DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}"
+                 -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/one-step.cmake")
 
 qt_add_executable(opsremote
     src/app/main.cpp
@@ -353,6 +381,8 @@ qt_add_executable(opsremote
     src/app/settingsmigrations.h
     src/app/tabactivity.cpp
     src/app/tabactivity.h
+    src/app/lookchange.cpp
+    src/app/lookchange.h
     src/app/localsessions.cpp
     src/app/sshoptions.h
     src/app/terminalpage.cpp
@@ -442,6 +472,7 @@ qt_add_executable(opsremote
     src/app/picturecolours.cpp
     src/app/seethrough.cpp
     src/app/seethroughtest.cpp
+    src/app/onesteptest.cpp
     src/app/themetest.cpp
     src/app/checktitle.cpp
     src/app/checktitle.h

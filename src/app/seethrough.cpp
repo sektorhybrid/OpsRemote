@@ -59,10 +59,26 @@ Part partOf(const QWidget *window)
     return qobject_cast<const QMessageBox *>(window) ? Part::Messages : Part::Background;
 }
 
-// Whether a window has to let through what is behind it.
+// Only parts that need nothing of the windows: the Messages and Transfers
+// lists show the window under them, menus are windows of their own.
+bool onlyWithinWindows()
+{
+    bool within = false;
+    for (int i = 0; i < Parts; ++i) {
+        const bool chosenPart = chosen.level[size_t(i)] > 0;
+        if (const auto part = Part(i); part == Part::Lists || part == Part::Menus)
+            within = within || chosenPart;
+        else if (chosenPart)
+            return false;
+    }
+    return within;
+}
+
+// Whether a window has to let through what is behind it. One that does goes on
+// until transparency is off: making it again closes and opens it.
 bool letsThrough(const QWidget *window)
 {
-    return on() && (isPlainWindow(window) || (isPopup(window) && solid(Part::Menus) < 1));
+    return on() && ((isPlainWindow(window) && (window->property(Prepared).toBool() || !onlyWithinWindows())) || (isPopup(window) && solid(Part::Menus) < 1));
 }
 
 // A window's alpha channel is fixed when the system makes it, on Wayland also

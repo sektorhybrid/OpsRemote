@@ -9,6 +9,7 @@
 #include "filedialogs.h"
 #include "appdirs.h"
 #include "jumphost.h"
+#include "lookchange.h"
 #include "tcpconnected.h"
 #include "statusindicators.h"
 #include "tunneleditor.h"
@@ -210,17 +211,15 @@ protected:
         initStyleOption(&option);
         const QString label = std::exchange(option.text, QString());
         painter.drawControl(QStyle::CE_PushButton, option);
-        QColor color = palette().color(isEnabled() ? QPalette::Active : QPalette::Disabled, QPalette::ButtonText);
-        if (isEnabled()) {
-            // KvFlatLight: dark buttons, and a palette that says black.
-            QImage ground(size(), QImage::Format_RGB32);
-            ground.fill(palette().color(QPalette::Window));
-            QPainter behind(&ground);
-            option.state &= ~(QStyle::State_HasFocus | QStyle::State_MouseOver);
-            style()->drawControl(QStyle::CE_PushButtonBevel, &option, &behind, this);
-            behind.end();
-            color = readableShade(color, {ground.pixelColor(ground.rect().center())}, Readable::Texts);
-        }
+        // KvFlatLight: dark buttons, and a palette that says black.
+        QImage ground(size(), QImage::Format_RGB32);
+        ground.fill(palette().color(QPalette::Window));
+        QPainter behind(&ground);
+        option.state &= ~QStyle::State_HasFocus;
+        style()->drawControl(QStyle::CE_PushButtonBevel, &option, &behind, this);
+        behind.end();
+        const QColor color = Readable::onGround(palette().color(isEnabled() ? QPalette::Active : QPalette::Disabled, QPalette::ButtonText),
+                                                ground.pixelColor(ground.rect().center()), isEnabled() ? Readable::Texts : Readable::Faint);
         const int content = 14 + 6 + fontMetrics().horizontalAdvance(m_longest);
         const int left = (width() - content) / 2;
         painter.drawPixmap(left, (height() - 14) / 2, symbolPixmap(m_symbol, color, devicePixelRatioF()));
@@ -1059,7 +1058,7 @@ void TunnelsWindow::buildSide(QWidget *side)
     m_noteRoom = new QSpacerItem(0, 0, QSizePolicy::Minimum, QSizePolicy::Expanding);
     layout->addItem(m_noteRoom);
     layout->addLayout(actions);
-    spaceSide();
+    LookChange::follow(this, "side", [this] { spaceSide(); });
     connect(add, &QPushButton::clicked, this, &TunnelsWindow::newTunnel);
     connect(import, &QPushButton::clicked, this, &TunnelsWindow::importSshConfig);
     connect(startAll, &QPushButton::clicked, this, [this] {
@@ -1077,7 +1076,7 @@ void TunnelsWindow::buildSide(QWidget *side)
 
 // The same gaps between the rows in every style: macOS's own buttons have
 // empty room above and below already, and with more the window became too
-// tall for a small desktop.
+// tall for a small desktop. size: followed.
 void TunnelsWindow::spaceSide()
 {
     const int gap = usesMacStyle() ? 0 : 8;
@@ -1101,13 +1100,6 @@ void TunnelsWindow::placeNote()
     m_restartNote->setGeometry(0, top + (bottom - top - height) / 2, m_side->width(), height);
 }
 
-void TunnelsWindow::changeEvent(QEvent *event)
-{
-    QWidget::changeEvent(event);
-    if ((event->type() == QEvent::StyleChange || event->type() == QEvent::FontChange) && m_noteRoom)
-        spaceSide();
-}
-
 // As wide as the last box of the route below, so that their edges meet.
 void TunnelsWindow::alignSide()
 {
@@ -1118,7 +1110,7 @@ void TunnelsWindow::alignSide()
     else
         width = qMax(width, 248);
     if (m_side->minimumWidth() != width || m_side->maximumWidth() != width)
-        m_side->setFixedWidth(width);
+        m_side->setFixedWidth(width); // size: again whenever the lower part changes its size (eventFilter)
 }
 
 // Columns as wide as their texts (one the user moved stays: TableBox); a long name or
@@ -1237,7 +1229,7 @@ void TunnelsWindow::refresh()
     const int current = currentIndex();
     // More or fewer tunnels: the list may want another height.
     if (m_list->topLevelItemCount() != m_tunnels.size())
-        QTimer::singleShot(0, this, [this] { fitEditor(); });
+        LookChange::whenSettled(this, m_editor, [this] { fitEditor(); });
     while (m_list->topLevelItemCount() > m_tunnels.size())
         delete m_list->takeTopLevelItem(m_list->topLevelItemCount() - 1);
     for (qsizetype i = 0; i < m_tunnels.size(); ++i) {
@@ -1331,17 +1323,12 @@ bool TunnelsWindow::eventFilter(QObject *watched, QEvent *event)
         }
     }
     if (watched == m_side && (event->type() == QEvent::Resize || event->type() == QEvent::LayoutRequest))
-        QTimer::singleShot(0, this, &TunnelsWindow::placeNote);
+        LookChange::whenSettled(this, m_restartNote, [this] { placeNote(); });
     if (watched == m_bottom && event->type() == QEvent::Resize)
-        QTimer::singleShot(0, this, &TunnelsWindow::alignSide);
+        LookChange::whenSettled(this, m_side, [this] { alignSide(); });
     // The editor's content changed size: fit once things settle.
-    if (watched == m_bottom && event->type() == QEvent::LayoutRequest && !m_fitPending) {
-        m_fitPending = true;
-        QTimer::singleShot(0, this, [this] {
-            m_fitPending = false;
-            fitEditor();
-        });
-    }
+    if (watched == m_bottom && event->type() == QEvent::LayoutRequest)
+        LookChange::whenSettled(this, m_editor, [this] { fitEditor(); });
     return QWidget::eventFilter(watched, event);
 }
 
@@ -1420,7 +1407,7 @@ void TunnelsWindow::refreshEditor()
     m_editor->setVisible(index >= 0);
     m_empty->setVisible(index < 0);
     refresh(); // Start or Stop, for the one chosen
-    QTimer::singleShot(0, this, &TunnelsWindow::alignSide);
+    LookChange::whenSettled(this, m_side, [this] { alignSide(); });
     if (index < 0)
         return;
     m_editor->setTunnel(m_tunnels[index]);

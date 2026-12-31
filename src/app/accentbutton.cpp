@@ -13,12 +13,12 @@
 
 QColor accentColour(const QPalette &palette)
 {
-    const QColor selected = palette.color(QPalette::Highlight);
+    const QColor selected = frontColour(palette, QPalette::Highlight);
     if (selected.hslSaturation() >= 60)
         return selected;
     // Its links have the accent, unless nobody chose their colour: then it is
     // Qt's pure blue (macOS), and the system's own accent is right (no. 142).
-    const QColor link = palette.color(QPalette::Link), accent = palette.color(QPalette::Accent);
+    const QColor link = frontColour(palette, QPalette::Link), accent = frontColour(palette, QPalette::Accent);
     return link == QColor(Qt::blue) && accent.hslSaturation() >= 60 ? accent : link;
 }
 
@@ -71,31 +71,29 @@ QImage tinted(const QStyleOptionButton &button, const QWidget *widget, const QCo
     return image;
 }
 
-// The colour the look writes on its buttons, as it is drawn.
+// The colour the look writes on its buttons, as it is drawn: of all that the
+// label changes on the button, what differs most from it (a shadow does not).
 QColor writtenColour(const QStyleOptionButton &button, const QWidget *widget)
 {
-    constexpr int Ground = 128;
-    QImage image(widget->size(), QImage::Format_RGB32);
-    image.fill(QColor(Ground, Ground, Ground));
-    QPainter painter(&image);
+    QImage before(widget->size(), QImage::Format_RGB32);
+    before.fill(widget->palette().color(QPalette::Window));
     QStyleOptionButton plain(button);
     plain.text = QStringLiteral("MMM");
+    plain.icon = QIcon();
+    QPainter painter(&before);
+    widget->style()->drawControl(QStyle::CE_PushButtonBevel, &plain, &painter, widget);
+    painter.end();
+    QImage after = before;
+    painter.begin(&after);
     widget->style()->drawControl(QStyle::CE_PushButtonLabel, &plain, &painter, widget);
     painter.end();
-    double lighter = 0; // more than the text's shadow is darker
-    QColor lightest(Qt::black), darkest(Qt::white);
-    for (int y = 0; y < image.height(); ++y) {
-        for (int x = 0; x < image.width(); ++x) {
-            const QColor pixel = image.pixelColor(x, y);
-            const int grey = qGray(pixel.rgb());
-            lighter += grey - Ground;
-            if (grey > qGray(lightest.rgb()))
-                lightest = pixel;
-            if (grey < qGray(darkest.rgb()))
-                darkest = pixel;
-        }
-    }
-    return lighter > 0 ? lightest : darkest;
+    const QColor ground = before.pixelColor(before.rect().center());
+    QColor written = ground;
+    for (int y = 0; y < after.height(); ++y)
+        for (int x = 0; x < after.width(); ++x)
+            if (after.pixel(x, y) != before.pixel(x, y) && contrastOf(after.pixelColor(x, y), ground) > contrastOf(written, ground))
+                written = after.pixelColor(x, y);
+    return written;
 }
 
 }
@@ -118,25 +116,110 @@ AccentButton::AccentButton(QWidget *parent) : QPushButton(parent)
     setAttribute(Qt::WA_Hover);
 }
 
+namespace {
+
+constexpr int IconGap = 6, Beside = 8;
+
+int labelWidth(const QPushButton *button)
+{
+    return button->iconSize().width() + IconGap + button->fontMetrics().horizontalAdvance(button->text());
+}
+
+// Icon and text in one colour, both in the middle; the icon alone where there
+// is no room for both.
+void writeLabel(QPainter *painter, const QPushButton *button, const QColor &colour)
+{
+    const QSize side = button->iconSize();
+    const bool whole = button->width() >= labelWidth(button) + Beside;
+    const QRect line = QStyle::alignedRect(Qt::LeftToRight, Qt::AlignCenter, {whole ? labelWidth(button) : side.width(), button->height()}, button->rect());
+    const double scale = button->devicePixelRatioF();
+    QPixmap drawn((QSizeF(side) * scale).toSize());
+    drawn.setDevicePixelRatio(scale);
+    drawn.fill(Qt::transparent);
+    QPainter colouring(&drawn);
+    button->icon().paint(&colouring, QRect(QPoint(), side));
+    colouring.setCompositionMode(QPainter::CompositionMode_SourceIn);
+    colouring.fillRect(QRect(QPoint(), side), colour);
+    colouring.end();
+    painter->drawPixmap(line.left(), (button->height() - side.height()) / 2, drawn);
+    if (!whole)
+        return;
+    painter->setPen(colour);
+    painter->drawText(line.adjusted(side.width() + IconGap, 0, 0, 0), Qt::AlignVCenter | Qt::AlignLeft, button->text());
+}
+
+// As the look draws a button, with our icon: some themes show none beside text.
+void paintWithIcon(const QStyleOptionButton &option, QPushButton *button)
+{
+    QPainter painter(button);
+    button->style()->drawControl(QStyle::CE_PushButtonBevel, &option, &painter, button);
+    writeLabel(&painter, button, writtenColour(option, button));
+}
+
+}
+
+QSize PictureButton::sizeHint() const
+{
+    return {labelWidth(this) + 2 * Beside, QPushButton::sizeHint().height()};
+}
+
+QSize PictureButton::minimumSizeHint() const
+{
+    return {iconSize().width() + 2 * Beside, sizeHint().height()};
+}
+
+void PictureButton::paintEvent(QPaintEvent *)
+{
+    QStyleOptionButton option;
+    initStyleOption(&option);
+    paintWithIcon(option, this);
+}
+
+// With an icon it may get as narrow as both need; without: as any button.
+QSize AccentButton::minimumSizeHint() const
+{
+    const QSize usual = QPushButton::minimumSizeHint();
+    return icon().isNull() ? usual : QSize(qMin(usual.width(), labelWidth(this) + 2 * Beside), usual.height());
+}
+
 void AccentButton::paintEvent(QPaintEvent *event)
 {
     if (!isEnabled()) {
-        QPushButton::paintEvent(event);
-        return;
+        if (icon().isNull())
+            return QPushButton::paintEvent(event);
+        QStyleOptionButton greyed;
+        initStyleOption(&greyed);
+        return paintWithIcon(greyed, this);
     }
     QStyleOptionButton option;
     initStyleOption(&option);
     QColor fill = ownFill.isValid() ? ownFill : accentColour(palette());
     fill.setAlpha(255);
-    if (isDown())
-        fill = fill.darker(118);
-    else if (underMouse())
-        fill = fill.lighter(110);
-    QPainter painter(this);
-    painter.drawImage(0, 0, tinted(option, this, fill));
-    // The look's own text, with its shadow, unless it cannot be read here.
+    // The look's own text, with its shadow, unless it cannot be read here. The
+    // same in every state.
     const QColor own = writtenColour(option, this), text = ownFill.isValid() ? QColor(Qt::white) : Readable::onAccent(own, fill);
-    if (text == own) {
+    QImage ground;
+    // The usual shade, or the other way where it would lose its colour or its
+    // text, as the look paints it.
+    const auto shaded = [&](const QColor &usual, const QColor &other) {
+        ground = tinted(option, this, usual);
+        bool good = usual.hsvSaturation() >= 90;
+        for (const double height : {0.25, 0.5, 0.75}) // many are shaded from top to bottom
+            good = good && contrastOf(text, ground.pixelColor(ground.width() / 2, int(ground.height() * height))) >= Readable::OnAccent * 1.02;
+        if (!good)
+            ground = tinted(option, this, other);
+    };
+    if (isDown())
+        shaded(fill.darker(118), fill.lighter(120));
+    else if (underMouse())
+        shaded(fill.lighter(110), fill.darker(108));
+    else
+        ground = tinted(option, this, fill);
+    QPainter painter(this);
+    painter.drawImage(0, 0, ground);
+    if (!icon().isNull()) {
+        writeLabel(&painter, this, text);
+    } else if (text == own) {
         style()->drawControl(QStyle::CE_PushButtonLabel, &option, &painter, this);
     } else {
         painter.setPen(text);

@@ -14,10 +14,14 @@
 #include "proxy.h"
 #include "systemcredentials.h"
 #include "tunnels.h"
+#include "yamlfile.h"
 
+#include <QDateTime>
 #include <QFileInfo>
 #include <QTreeWidget>
 #include <QTreeWidgetItemIterator>
+
+#include <algorithm>
 
 using namespace mainwindow_p;
 
@@ -38,6 +42,66 @@ PasswordName nameOfProxy(const ProxySettings &proxy)
 PasswordName nameOfKey(const QString &file)
 {
     return {keyPassphraseVaultKey(file), QFileInfo(file).fileName(), QStringLiteral("SSH key"), QString()};
+}
+
+// Sessions that were deleted, by id: their passwords stay. Which server they
+// were for is shown in the list (no. 218), and a session made again for the
+// same server and user gets its password back (no. 220). No passwords here.
+struct DeletedSession
+{
+    QString name, protocol, host, username, store;
+    int port = 0;
+    qint64 when = 0;
+};
+constexpr QLatin1StringView DeletedFile("deleted-sessions.yaml");
+
+QMap<QString, DeletedSession> loadDeletedSessions()
+{
+    QMap<QString, DeletedSession> sessions;
+    try {
+        const auto list = loadYamlFile(stateFilePath(DeletedFile))["deleted"];
+        for (const YAML::Node &entry : list) {
+            const auto text = [&entry](const char *key) { return QString::fromStdString(entry[key].as<std::string>("")); };
+            if (const QString id = text("id"); !id.isEmpty())
+                sessions.insert(id, {text("name"), text("protocol"), text("host"), text("username"), text("password_store"),
+                                     entry["port"].as<int>(0), entry["deleted"].as<qint64>(0)});
+        }
+    } catch (const YAML::Exception &) {
+        // None yet.
+    }
+    return sessions;
+}
+
+void saveDeletedSessions(const QMap<QString, DeletedSession> &sessions)
+{
+    const QString path = stateFilePath(DeletedFile);
+    YAML::Node root;
+    root["deleted"] = YAML::Node(YAML::NodeType::Sequence);
+    for (auto at = sessions.cbegin(); at != sessions.cend(); ++at) {
+        YAML::Node entry;
+        entry["id"] = at.key().toStdString();
+        entry["name"] = at->name.toStdString();
+        entry["protocol"] = at->protocol.toStdString();
+        entry["host"] = at->host.toStdString();
+        entry["port"] = at->port;
+        entry["username"] = at->username.toStdString();
+        entry["password_store"] = at->store.toStdString();
+        entry["deleted"] = at->when;
+        root["deleted"].push_back(entry);
+    }
+    YAML::Emitter out;
+    out << root;
+    QString error;
+    if (mayReplaceYaml(path) && !savePrivateFile(path, out.c_str(), &error))
+        qWarning("The deleted sessions could not be saved: %s", qPrintable(error));
+}
+
+PasswordName nameOfDeleted(const QString &id, const DeletedSession &session)
+{
+    QString name = session.name;
+    if (!session.host.isEmpty() && !name.contains(session.host))
+        name = name.isEmpty() ? session.host : name + QStringLiteral(", ") + session.host;
+    return {id, name, session.protocol, session.username, true};
 }
 
 // Those that never ask for one are listed only if they have one.
@@ -106,7 +170,9 @@ PasswordSources MainWindow::passwordSources()
             return nameOfSession(*session);
         if (key.startsWith(KeyPrefix))
             return nameOfKey(key.mid(KeyPrefix.size())); // saved in Tools → SSH Keys, whoever uses it
-        PasswordName name{key, key, QString(), QString(), true};
+        if (const auto gone = loadDeletedSessions(); gone.contains(key))
+            return nameOfDeleted(key, gone.value(key));
+        PasswordName name{key, QStringLiteral("unknown server"), QString(), QString(), true};
         if (key.startsWith(ProxyPrefix)) {
             name = nameOfProxy(ProxySettings::parse(key.mid(ProxyPrefix.size())));
             name.deleted = true;
@@ -128,6 +194,62 @@ PasswordSources MainWindow::passwordSources()
     sources.vaultOpen = [this] { return m_vault.isUnlocked(); };
     sources.changed = [this](const QString &key, bool saved) { passwordChanged(key, saved); };
     return sources;
+}
+
+// Before the sessions go: what their passwords were for. Only of those that
+// have one; while the vault is closed that is not known, and they stay.
+void MainWindow::rememberDeleted(const QStringList &ids)
+{
+    auto sessions = loadDeletedSessions();
+    bool changed = false;
+    for (const auto &id : ids) {
+        const auto session = m_sessions.constFind(id);
+        if (session == m_sessions.cend() || !takesPassword(*session))
+            continue;
+        sessions.insert(id, {session->name, session->protocol, session->host, session->username, session->passwordStore, session->port, QDateTime::currentMSecsSinceEpoch()});
+        changed = true;
+    }
+    if (m_vault.isUnlocked()) {
+        const auto kept = m_vault.vaultKeys();
+        // The Preferences' choice where it had none of its own.
+        const bool vaultOnly = m_security.passwordStore != QStringLiteral("system") && m_security.passwordStore != QStringLiteral("both");
+        changed = sessions.removeIf([&](const auto &at) {
+            return !kept.contains(at.key()) && (at->store.isEmpty() ? vaultOnly : at->store == QStringLiteral("vault"));
+        }) > 0 || changed;
+    }
+    if (changed)
+        saveDeletedSessions(sessions);
+}
+
+// The id of a deleted session with the same protocol, server, port and user,
+// the last one deleted: with its id the new session has its password too,
+// wherever that is kept and also while the vault is closed. Empty: none.
+// store: where the deleted one kept it.
+QString MainWindow::takeDeletedTwin(const SessionDefinition &session, QString *store)
+{
+    if (session.host.isEmpty() || !takesPassword(session))
+        return {};
+    const auto portOf = [](const QString &protocol, int port) { return port == 0 ? usualPort(protocol) : port; };
+    auto sessions = loadDeletedSessions();
+    QString found;
+    for (auto at = sessions.cbegin(); at != sessions.cend(); ++at)
+        if (at->protocol == session.protocol && at->host.compare(session.host, Qt::CaseInsensitive) == 0
+            && portOf(at->protocol, at->port) == portOf(session.protocol, session.port) && at->username == session.username && !m_sessions.contains(at.key())
+            && (found.isEmpty() || at->when > sessions.value(found).when))
+            found = at.key();
+    if (found.isEmpty())
+        return {};
+    *store = sessions.take(found).store;
+    saveDeletedSessions(sessions);
+    return found;
+}
+
+// Whether one is saved for this key, as far as can be seen without asking for
+// the master password: a closed vault tells nothing.
+bool MainWindow::passwordSaved(const QString &key)
+{
+    const auto places = passwordSources().places();
+    return std::any_of(places.cbegin(), places.cend(), [&key](const PasswordPlace &place) { return place.keys(nullptr).contains(key); });
 }
 
 // A tunnel knows whether a password is saved for it.

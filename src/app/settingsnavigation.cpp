@@ -95,7 +95,8 @@ public:
         const QRect room = nameRoom(option.rect, width);
         painter->save();
         painter->setFont(ground.font);
-        painter->setPen(option.palette.color(QPalette::Text));
+        const QColor own = option.palette.color(QPalette::Text), behind = Readable::groundUnder(painter, room);
+        painter->setPen(behind.isValid() ? Readable::onGround(own, behind, option.state & QStyle::State_Enabled ? Readable::Texts : Readable::Faint) : own);
         painter->drawText(room, Qt::AlignLeft | Qt::AlignVCenter,
                           QFontMetrics(ground.font).elidedText(name, Qt::ElideRight, room.width()));
         painter->restore();
@@ -194,9 +195,12 @@ int SettingsNavigation::neededWidth() const
 
 void SettingsNavigation::drawIcons()
 {
-    const QColor ground = palette().color(QPalette::Window);
-    const QColor accent = markColour(palette(), ground);
-    const QColor quiet = Readable::quieter(palette().color(QPalette::Text), ground, 0.7, Readable::Texts);
+    // The window's colours: the list keeps the text colour of the look before
+    // when the look changes, and its icons stayed white on white (no. 223).
+    const QPalette colours = window()->palette();
+    const QColor ground = colours.color(QPalette::Window);
+    const QColor accent = markColour(colours, ground);
+    const QColor quiet = Readable::quieter(colours.color(QPalette::Text), ground, 0.7, Readable::Texts);
     for (auto *item : std::as_const(m_categories))
         item->setIcon(lineIcon(item->data(IdRole).toString(), accent, 0));
     for (const auto &page : std::as_const(m_pages))

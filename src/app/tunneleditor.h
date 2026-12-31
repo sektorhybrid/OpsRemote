@@ -64,11 +64,11 @@ public:
     void setInfo(const QString &html) { m_info->setInfo(html); }
 
 protected:
-    void changeEvent(QEvent *event) override;
     void resizeEvent(QResizeEvent *event) override;
 
 private:
     void applyFonts();
+    void showIcon();
     void showStatus();
     QVBoxLayout *m_body = nullptr;
     QLabel *m_icon = nullptr;

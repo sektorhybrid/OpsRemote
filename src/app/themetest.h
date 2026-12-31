@@ -20,4 +20,9 @@ void listLooks(MainWindow *window);
 // user's own with two variants, renamed, deleted. Prints what is there after
 // each step; pictures go to the folder. Ends the program.
 void useLooks(MainWindow *window, const QString &folder);
+// OPSREMOTE_TEST_CHANGE_LOOKS=folder: Preferences → Looks open and scrolled
+// while every look is chosen, light and dark in turn: the page is never drawn
+// squeezed on the way (no. 224), stays where it was with its list ready for the
+// keyboard, and the icons at the left can be seen (no. 223). Ends the program.
+void changeLooks(MainWindow *window, const QString &folder);
 }

@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Thanos Athanasopoulos
 
 #include "roundedcorners.h"
+#include "lookchange.h"
 #include "seethrough.h"
 
 #include <QApplication>
@@ -140,7 +141,7 @@ void RoundedCorners::setArea(const QRect &whole)
     // half way down its left edge, once it has been drawn.
     auto *frame = qobject_cast<QFrame *>(m_target.data());
     if (shown && frame && frame->frameWidth() > 0) {
-        QTimer::singleShot(0, this, [this] {
+        LookChange::whenSettled(this, this, [this] {
             auto *frame = qobject_cast<QFrame *>(m_target.data());
             if (!frame || !frame->isVisible())
                 return;

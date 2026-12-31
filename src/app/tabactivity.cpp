@@ -3,6 +3,8 @@
 
 #include "tabactivity.h"
 
+#include "lookchange.h"
+
 #include "picturecolours.h"
 
 #include <QPainter>
@@ -25,7 +27,7 @@ QColor blend(const QColor &a, const QColor &b, qreal amount)
 QColor markColour(const QPalette &palette, const QColor &ground)
 {
     QColor best = ground;
-    for (const auto &colour : {palette.color(QPalette::Highlight), palette.color(QPalette::Link), QColor(0xf0, 0xa0, 0x30), QColor(0x3d, 0xae, 0xe9)}) {
+    for (const auto &colour : {frontColour(palette, QPalette::Highlight), frontColour(palette, QPalette::Link), QColor(0xf0, 0xa0, 0x30), QColor(0x3d, 0xae, 0xe9)}) {
         const QColor seen = mixed(ground, colour, colour.alphaF());
         if (contrastOf(seen, ground) >= 3)
             return seen;
@@ -38,7 +40,7 @@ QColor markColour(const QPalette &palette, const QColor &ground)
 ActivityDot::ActivityDot(QWidget *parent) : QWidget(parent)
 {
     setAttribute(Qt::WA_TransparentForMouseEvents);
-    setFixedSize(sizeHint());
+    LookChange::follow(this, "size", [this] { setFixedSize(sizeHint()); });
     m_animation = new QVariantAnimation(this);
     m_animation->setStartValue(0.0);
     m_animation->setEndValue(1.0);

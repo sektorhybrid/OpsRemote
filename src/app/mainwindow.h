@@ -346,6 +346,9 @@ private:
     bool ensureVaultUnlocked();
     bool enterMasterPassword(QWidget *over);
     void passwordChanged(const QString &key, bool saved);
+    void rememberDeleted(const QStringList &ids);
+    QString takeDeletedTwin(const SessionDefinition &session, QString *store);
+    bool passwordSaved(const QString &key);
     // Says once per run that the vault could not be re-keyed at the unlock.
     void reportVaultUpgradeProblem();
     // After page logged on with a password typed at a prompt: asks in the

@@ -867,6 +867,7 @@ void MainWindow::deleteSelectedItem()
         if (page && page->property("sessionId").toString() == id)
             closeSessionTab(index);
     }
+    rememberDeleted({id});
     m_sessions.remove(id);
     if (auto *parent = item->parent())
         delete parent->takeChild(parent->indexOfChild(item));
@@ -921,6 +922,7 @@ void MainWindow::deleteSelectedFolder()
         if (page && sessionIds.contains(page->property("sessionId").toString()))
             closeSessionTab(index);
     }
+    rememberDeleted(sessionIds.values());
     for (const auto &sessionId : sessionIds)
         m_sessions.remove(sessionId);
 
@@ -1344,19 +1346,7 @@ void MainWindow::refreshSessionList()
         const auto session = m_sessions.constFind(item->data(0, SessionIdRole).toString());
         if (session == m_sessions.cend())
             continue;
-        static const QHash<QString, int> usualPorts{{QStringLiteral("SSH"), 22},
-                                                    {QStringLiteral("MOSH"), 22},
-                                                    {QStringLiteral("TELNET"), 23},
-                                                    {QStringLiteral("RDP"), 3389},
-                                                    {QStringLiteral("VNC"), 5900},
-                                                    {QStringLiteral("FTP"), 21},
-                                                    {QStringLiteral("SFTP"), 22},
-                                                    {QStringLiteral("SCP"), 22},
-                                                    {QStringLiteral("RLOGIN"), 513},
-                                                    {QStringLiteral("RSH"), 514},
-                                                    {QStringLiteral("XDMCP"), 177}};
-        const bool usual = session->port == 0
-                           || session->port == usualPorts.value(session->protocol.toUpper(), -1);
+        const bool usual = session->port == 0 || session->port == usualPort(session->protocol);
         item->setText(HostColumn, usual ? session->host
                                         : QStringLiteral("%1:%2").arg(session->host).arg(session->port));
         item->setText(ProtocolColumn, session->protocol);
@@ -1566,7 +1556,7 @@ void MainWindow::updateSidePanelMinimum()
 {
     const int minimum = qMax(220, m_sidePanelInset + m_leftTabs->tabBar()->sizeHint().width() + 4);
     if (m_leftTabs->minimumWidth() != minimum)
-        m_leftTabs->setMinimumWidth(minimum);
+        m_leftTabs->setMinimumWidth(minimum); // size: again whenever the tab bar is laid out
 }
 
 void MainWindow::setSidePanelWidth(int width)

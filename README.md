@@ -6,7 +6,7 @@
 [![Latest release](https://img.shields.io/github/v/release/sektorhybrid/OpsRemote?include_prereleases&label=release)](https://github.com/sektorhybrid/OpsRemote/releases)
 [![Licence: GPL-3.0-or-later](https://img.shields.io/badge/licence-GPL--3.0--or--later-blue)](LICENSE)
 
-![OpsRemote in Mojave Dark Orange: session tree with status dots and an SSH terminal running htop over a post-quantum connection](docs/screenshots/00-main-ssh-mojave-dark-orange.png)
+![OpsRemote on Linux, in Mojave Dark Orange: session tree with status dots and an SSH terminal running htop over a post-quantum connection](docs/screenshots/00-main-window-linux.png)
 
 ## What is OpsRemote?
 
@@ -79,12 +79,12 @@ The whole path of a version, the systems it is tested on and the known limits: [
 
 | | |
 |---|---|
-| ![Main window in OpsRemote Light Orange](docs/screenshots/01-main-ssh-opsremote-orange.png) Main window (OpsRemote Light Orange) | ![Split panes in Nord](docs/screenshots/02-split-panes-nord.png) Split panes on one server (Nord) |
-| ![Files pane in Mojave Orange](docs/screenshots/03-files-pane-mojave-orange.png) Files pane next to the terminal (Mojave Orange) | ![VNC to a Linux desktop in Mojave Orange](docs/screenshots/04-vnc-linux-desktop-mojave-orange.png) VNC to a Linux desktop (Mojave Orange) |
-| ![Remote desktop to Windows 11 in Mojave Dark Orange](docs/screenshots/05-rdp-windows-desktop-mojave-dark-orange.png) Remote desktop to Windows 11 (Mojave Dark Orange) | ![Remote desktop to a Linux desktop in Mojave Dark Orange](docs/screenshots/06-rdp-linux-desktop-mojave-dark-orange.png) Remote desktop to a Linux desktop (Mojave Dark Orange) |
-| ![Terminal menu with Connection Info in Nord](docs/screenshots/07-terminal-menu-nord.png) The terminal's menu, with Connection Info (Nord) | ![Session editor in OpsRemote Light Blue](docs/screenshots/08-session-editor-opsremote-blue.png) Session editor (OpsRemote Light Blue) |
-| ![Preferences, Looks in OpsRemote Dark](docs/screenshots/09-looks-opsremote-dark.png) Preferences → Appearance → Looks (OpsRemote Dark) | ![SSH tunnels](docs/screenshots/10-tunnels-dark.png) SSH tunnels with live state (dark look) |
-| ![Network Tools in OpsRemote Light Blue](docs/screenshots/11-network-tools-opsremote-blue.png) Network Tools: iperf3 bandwidth test (OpsRemote Light Blue) | |
+| ![Main window on Windows, in a light look](docs/screenshots/01-main-window-windows.png) Main window on Windows (light) | ![Split terminals in Nord](docs/screenshots/02-split-terminals-linux.png) Split terminals on one server (Nord) |
+| ![Files of the server beside its terminal, on macOS](docs/screenshots/03-files-beside-terminal-macos.png) Files next to the terminal, on macOS (Mojave Orange) | ![Preferences, Looks: the list of themes with their flavors](docs/screenshots/04-looks-macos.png) Themes and their flavors: Preferences → Appearance → Looks (Mojave) |
+| ![OpsRemote with a see-through window over a picture of mountains](docs/screenshots/05-see-through-linux.png) See-through windows | ![Remote desktop to Windows 11 in Mojave Dark Orange](docs/screenshots/06-rdp-windows-desktop-linux.png) Remote desktop to Windows 11 (Mojave Dark Orange) |
+| ![VNC to a Linux desktop in Mojave Dark Orange](docs/screenshots/07-vnc-linux-desktop-linux.png) VNC to a Linux desktop (Mojave Dark Orange) | ![Network Tools: ping with a graph of the answer times](docs/screenshots/08-ping-macos.png) Network Tools: ping with a graph (WhiteSur) |
+| ![SSH Tunnels window with the route of a tunnel, in OpsRemote Dark](docs/screenshots/09-ssh-tunnels-windows.png) SSH tunnels with live state (OpsRemote Dark) | ![Run Command on Hosts with the results of three servers, in Solarized](docs/screenshots/10-run-on-hosts-windows.png) One command on many hosts (Solarized) |
+| ![Downloads from three servers, one paused and two done, in Arc Dark](docs/screenshots/11-downloads-dark-linux.png) Downloads from several servers at once, with pause (Arc Dark) | ![The same downloads in the light Arc look](docs/screenshots/12-downloads-light-linux.png) The same in a light look (Arc) |
 
 ## Documentation
 

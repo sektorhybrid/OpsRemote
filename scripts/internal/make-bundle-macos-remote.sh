@@ -41,7 +41,10 @@ main() {
         return 1
     fi
     echo "==> macOS: building on ${host}"
-    rsync -a --delete -e "${remote[*]}" --exclude /build/ --exclude /dist/ --exclude /.git/ --exclude /private/ \
+    # By content, and without the dates of this computer: a changed file gets
+    # the time of the copy, so it is always compiled again. With its own date
+    # an older one stayed in the program (2026-12-31, private no. 250).
+    rsync -rlpgoD --checksum --delete -e "${remote[*]}" --exclude /build/ --exclude /dist/ --exclude /.git/ --exclude /private/ \
         "${PROJECT_DIR}/" "${host}:${REMOTE_DIR}/"
     # The commands go on standard input, as written here. Not a login shell
     # (the user's profile is theirs): the system's PATH plus our own tools;

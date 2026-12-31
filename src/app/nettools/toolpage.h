@@ -233,7 +233,6 @@ protected:
     Fitness needs(const QStringList &programs, const QString &instead) const;
 
     void updateStart();
-    void changeEvent(QEvent *event) override;
 
 private:
     void answer(bool yes);

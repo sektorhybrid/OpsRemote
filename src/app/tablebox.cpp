@@ -6,6 +6,7 @@
 #include "picturecolours.h"
 
 #include "accentbutton.h"
+#include "lookchange.h"
 #include "roundedcorners.h"
 #include "seethrough.h"
 
@@ -58,15 +59,16 @@ class TitleEnd final : public QWidget
 public:
     TitleEnd(QHeaderView *titles, QWidget *parent) : QWidget(parent), m_titles(titles)
     {
-        setFixedHeight(titles->sizeHint().height());
+        setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
         titles->installEventFilter(this);
     }
+    QSize sizeHint() const override { return {-1, m_titles->height() > 0 ? m_titles->height() : m_titles->sizeHint().height()}; }
 
 protected:
     bool eventFilter(QObject *object, QEvent *event) override
     {
-        if (event->type() == QEvent::Resize && m_titles->height() > 0)
-            setFixedHeight(m_titles->height());
+        if (event->type() == QEvent::Resize)
+            updateGeometry();
         return QWidget::eventFilter(object, event);
     }
     void paintEvent(QPaintEvent *) override
@@ -222,8 +224,9 @@ TableBox::TableBox(QAbstractItemView *table, Rows rows) : QWidget(table->parentW
     layout->addWidget(m_strip);
     m_outline = new Outline(this);
     setSizePolicy(table->sizePolicy());
+    // As high as the table, also when that gets another height.
     if (table->minimumHeight() == table->maximumHeight())
-        setFixedHeight(table->minimumHeight() + 2);
+        setSizePolicy(table->sizePolicy().horizontalPolicy(), QSizePolicy::Fixed);
 
     // Some styles draw the frame between the rows and the bars; without one,
     // all of them put the bars inside.
@@ -336,7 +339,7 @@ bool TableBox::eventFilter(QObject *object, QEvent *event)
         else if (type == QEvent::ShowToParent)
             show();
         else if (type == QEvent::StyleChange || type == QEvent::FontChange)
-            QMetaObject::invokeMethod(this, &TableBox::fitColumns, Qt::QueuedConnection);
+            LookChange::whenSettled(this, this, [this] { fitColumns(); });
     } else if (object == m_titles) {
         if (type == QEvent::Resize)
             emit moved();

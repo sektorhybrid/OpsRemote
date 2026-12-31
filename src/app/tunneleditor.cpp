@@ -10,6 +10,7 @@
 #include "filedialogs.h"
 #include "icons.h"
 #include "jumphost.h"
+#include "lookchange.h"
 #include "seethrough.h"
 
 #include <QAbstractItemView>
@@ -294,20 +295,21 @@ TunnelCard::TunnelCard(QWidget *parent) : QFrame(parent)
     }
     m_more->setForegroundRole(QPalette::PlaceholderText);
     layout->addWidget(m_strip);
-    applyFonts();
+    LookChange::follow(this, "fonts", [this] { applyFonts(); });
+    followIcons(this, [this] { showIcon(); });
 }
 
 void TunnelCard::setHead(const QString &icon, const QString &title)
 {
-    m_icon->setPixmap(themedIcon(icon, QStyle::SP_ComputerIcon).pixmap(18, 18));
+    m_icon->setProperty("themedIcon", icon);
+    showIcon();
     m_title->setText(title);
 }
 
-void TunnelCard::changeEvent(QEvent *event)
+void TunnelCard::showIcon()
 {
-    if (event->type() == QEvent::FontChange || event->type() == QEvent::ApplicationFontChange)
-        applyFonts();
-    QFrame::changeEvent(event);
+    if (const QString name = m_icon->property("themedIcon").toString(); !name.isEmpty())
+        m_icon->setPixmap(themedIcon(name, QStyle::SP_ComputerIcon).pixmap(18, 18));
 }
 
 void TunnelCard::resizeEvent(QResizeEvent *event)
@@ -316,6 +318,7 @@ void TunnelCard::resizeEvent(QResizeEvent *event)
     showStatus();
 }
 
+// size: followed.
 void TunnelCard::applyFonts()
 {
     QFont bold = font();
@@ -588,7 +591,12 @@ TunnelEditor::TunnelEditor(TunnelsWindow::SessionChoices sessions, NewEntry::Ses
     connect(m_open, &QPushButton::clicked, this,
             [this] { QDesktopServices::openUrl(QUrl(m_open->property("url").toString())); });
     connectFields();
-    evenHeights();
+    LookChange::follow(this, "fields", [this] {
+        evenHeights();
+        fitKinds();
+        if (!m_tunnel.forwards.isEmpty())
+            rebuild();
+    });
 }
 
 // Name and its two choices, the forwards, and the kind of the one shown.
@@ -681,7 +689,7 @@ void TunnelEditor::buildTop(QGridLayout *grid)
     grid->addWidget(m_kindInfo, 1, 2, Qt::AlignLeft | Qt::AlignVCenter);
 }
 
-// The open list is as wide as its explanations, wider than the box.
+// The open list is as wide as its explanations, wider than the box. size: followed.
 void TunnelEditor::fitKinds()
 {
     QStyleOptionViewItem option;
@@ -754,8 +762,8 @@ void TunnelEditor::buildServerCard()
     m_password = new QLineEdit(passwordPage);
     m_password->setEchoMode(QLineEdit::Password);
     m_password->setAccessibleName(QStringLiteral("Password"));
-    m_forget = m_password->addAction(themedIcon(QStringLiteral("edit-clear"), QStyle::SP_LineEditClearButton),
-                                     QLineEdit::TrailingPosition);
+    m_forget = m_password->addAction(QIcon(), QLineEdit::TrailingPosition);
+    followIcons(m_forget, [this] { m_forget->setIcon(themedIcon(QStringLiteral("edit-clear"), QStyle::SP_LineEditClearButton)); });
     m_forget->setToolTip(QStringLiteral("Forget the password"));
     passwordRow->addWidget(m_password);
     m_logOnFields->addWidget(passwordPage);
@@ -968,7 +976,7 @@ void TunnelEditor::connectFields()
 }
 
 // Every style gives drop-downs, fields and buttons its own heights: one
-// height for all keeps the rows of the three boxes level.
+// height for all keeps the rows of the three boxes level. size: followed.
 void TunnelEditor::evenHeights()
 {
     QList<QWidget *> fields{m_name, m_kind, m_command, m_jumps, m_wakeMac, m_wait, m_address, m_sshPort, m_logOn, m_key, m_browse, m_password};
@@ -991,12 +999,6 @@ void TunnelEditor::evenHeights()
 void TunnelEditor::changeEvent(QEvent *event)
 {
     QWidget::changeEvent(event);
-    if ((event->type() == QEvent::StyleChange || event->type() == QEvent::FontChange) && m_command) {
-        evenHeights();
-        fitKinds();
-        if (!m_tunnel.forwards.isEmpty())
-            rebuild();
-    }
     if (event->type() == QEvent::PaletteChange && m_moreButton)
         m_moreButton->setIcon(downArrow(palette().color(QPalette::ButtonText)));
 }
@@ -1165,7 +1167,8 @@ void TunnelEditor::showServers()
         m_listed = sessions;
         m_server = new ElidedComboBox(m_serverCard);
         m_server->setAccessibleName(QStringLiteral("SSH server"));
-        m_server->setMinimumWidth(fontMetrics().averageCharWidth() * 20); // it shortens its text
+        // It shortens its text.
+        LookChange::follow(m_server, "width", [box = m_server] { box->setMinimumWidth(box->fontMetrics().averageCharWidth() * 20); });
         m_server->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
         m_server->addItem(QStringLiteral("Another server"), QString());
         for (const auto &[id, label] : sessions)

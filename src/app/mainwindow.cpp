@@ -9,6 +9,7 @@
 #include "themes.h"
 #include "kvantumthemes.h"
 #include "infoicon.h"
+#include "lookchange.h"
 #include "readable.h"
 #include "sessionlogs.h"
 #include "yamlfile.h"
@@ -818,13 +819,12 @@ MainWindow::MainWindow(QWidget *parent)
     RoundedCorners::follow(m_sessionTree);
     m_leftTabs->addTab(sessionsPage, QStringLiteral("Sessions"));
     m_leftTabs->tabBar()->installEventFilter(this); // moved in by alignSidePanelRows()
-    alignSidePanelRows();
-    connect(this, &MainWindow::appearanceChanged, this, &MainWindow::alignSidePanelRows);
+    LookChange::follow(m_sessionTree, "side-rows", [this] { alignSidePanelRows(); });
     // Its header is the first row when the search box is hidden: the row height
     // the tab strip has too.
-    m_sessionTree->header()->setFixedHeight(panelRowHeight(m_sessionTree));
-    connect(this, &MainWindow::appearanceChanged, this, [this] {
+    LookChange::follow(m_sessionTree, "header", [this] {
         m_sessionTree->header()->setFixedHeight(panelRowHeight(m_sessionTree));
+        QMetaObject::invokeMethod(m_sessionTree, "updateGeometries"); // else the list leaves room for the old one until later
     });
 
     // Each SSH tab owns its own SFTP panel; the stack shows the active one.
@@ -937,7 +937,7 @@ MainWindow::MainWindow(QWidget *parent)
     });
     // Colours from the look follow a new look, once its palette is applied.
     connect(this, &MainWindow::appearanceChanged, this, [this] {
-        QTimer::singleShot(0, this, [this] {
+        LookChange::whenSettled(this, m_sessionTabs, [this] {
             for (int index = 0; index < m_sessionTabs->count(); ++index)
                 showTabActivity(index);
         });
@@ -1099,6 +1099,7 @@ MainWindow::MainWindow(QWidget *parent)
     statusBar()->addPermanentWidget(m_messagesIndicator->button());
     m_transfersIndicator = new StatusIndicator(themedIcon(QStringLiteral("network-transmit-receive"), QStyle::SP_BrowserReload),
                                                QStringLiteral("Transfers · 88 · 88%"), this);
+    followIcons(m_transfersIndicator, [this] { m_transfersIndicator->setIcon(themedIcon(QStringLiteral("network-transmit-receive"), QStyle::SP_BrowserReload)); });
     statusBar()->addPermanentWidget(m_transfersIndicator);
     connect(m_transfersIndicator, &QAbstractButton::clicked, this, [this] {
         showTransferList(m_transfersIndicator, {}, [this](QWidget *owner) { return transferPlace(owner); }, false);
@@ -1114,7 +1115,7 @@ MainWindow::MainWindow(QWidget *parent)
     connect(m_sessionTabs, &QTabWidget::currentChanged, this, &MainWindow::updateConnectionIndicator);
     // A tab's session ended or starts again: its prompt comes or goes.
     connect(TabPrompt::hub(), &TabPrompt::changed, this, &MainWindow::updateConnectionIndicator);
-    updateConnectionIndicator();
+    followIcons(m_connectionIndicator, [this] { updateConnectionIndicator(); });
 
     if (firstStart) {
         for (const auto &look : builtInLooks()) {
@@ -1134,7 +1135,7 @@ void MainWindow::createMenus()
     disableLocalTerminalWhereUnsupported(localTerminalAction);
     // Windows: through UAC; Linux: sudo or pkexec (see administratorTerminal()).
     auto *administratorAction = fileMenu->addAction(QStringLiteral("New Local Terminal (Administrator)"));
-    administratorAction->setIcon(style()->standardIcon(QStyle::SP_VistaShield));
+    administratorAction->setIcon(administratorIcon());
     connect(administratorAction, &QAction::triggered, this, [this] { openLocalTerminalAsAdministrator(); });
     disableLocalTerminalWhereUnsupported(administratorAction);
     auto *newSessionAction = fileMenu->addAction(QStringLiteral("New Session…"));
@@ -1190,7 +1191,7 @@ void MainWindow::createMenus()
         duplicateAction->setEnabled(item && !isFolder(item));
     });
     auto *snippetsMenu = sessionsMenu->addMenu(QStringLiteral("Send Snippet"));
-    snippetsMenu->setIcon(themedIcon(QStringLiteral("insert-text"), QStyle::SP_FileDialogContentsView));
+    followIcons(snippetsMenu, [snippetsMenu] { snippetsMenu->setIcon(themedIcon(QStringLiteral("insert-text"), QStyle::SP_FileDialogContentsView)); });
     connect(snippetsMenu, &QMenu::aboutToShow, this, [this, snippetsMenu] {
         snippetsMenu->clear();
         auto *page = activeTerminal(m_sessionTabs->currentWidget());
@@ -1853,7 +1854,7 @@ bool MainWindow::eventFilter(QObject *watched, QEvent *event)
             // Icon, minimize/maximize/close, and margins.
             const int wanted = metrics.horizontalAdvance(dialog->windowTitle()) + 190;
             if (dialog->minimumWidth() < wanted)
-                dialog->setMinimumWidth(qMin(wanted, 900));
+                dialog->setMinimumWidth(qMin(wanted, 900)); // size: by the title bar's font, which is the system's
             if (dialog->width() < wanted)
                 dialog->resize(qMin(wanted, 900), dialog->height());
         }

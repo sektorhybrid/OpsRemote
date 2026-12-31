@@ -3,8 +3,9 @@
 
 #include "paintedtexts.h"
 
-#include <QPaintDevice>
+#include <QImage>
 #include <QPaintEngine>
+#include <QPainter>
 #include <QPainterPath>
 #include <QPen>
 #include <QTransform>
@@ -14,14 +15,15 @@
 
 namespace {
 
-// Keeps the texts and lets everything else pass.
+// Keeps the texts, and where everything else is drawn. All but the texts is
+// painted on a picture too: a look may ask what is behind a text.
 class TextEngine final : public QPaintEngine
 {
 public:
-    TextEngine() : QPaintEngine(AllFeatures) {}
+    explicit TextEngine(QImage *picture) : QPaintEngine(AllFeatures), m_picture(picture) {}
 
-    bool begin(QPaintDevice *) override { return true; }
-    bool end() override { return true; }
+    bool begin(QPaintDevice *) override { return m_painter.begin(m_picture); }
+    bool end() override { return m_painter.end(); }
     void updateState(const QPaintEngineState &state) override
     {
         if (state.state().testFlag(DirtyTransform))
@@ -41,6 +43,19 @@ public:
             m_colour = state.pen().color();
         if (state.state().testFlag(DirtyOpacity))
             m_opacity = state.opacity();
+        m_painter.resetTransform();
+        if (m_clip)
+            m_painter.setClipPath(*m_clip);
+        else
+            m_painter.setClipping(false);
+        m_painter.setTransform(m_transform);
+        m_painter.setPen(state.pen());
+        m_painter.setBrush(state.brush());
+        m_painter.setBrushOrigin(state.brushOrigin());
+        m_painter.setOpacity(state.opacity());
+        m_painter.setCompositionMode(state.compositionMode());
+        m_painter.setRenderHints(m_painter.renderHints(), false);
+        m_painter.setRenderHints(state.renderHints());
     }
     void drawTextItem(const QPointF &at, const QTextItem &item) override
     {
@@ -54,74 +69,117 @@ public:
         const QRect here = m_transform.mapRect(where).toAlignedRect();
         if (m_clip && !m_clip->contains(QRectF(here).center()))
             return; // cut away: a field's chosen text in its ordinary colour
+        const QRect visible = m_clip ? here & m_clip->boundingRect().toAlignedRect() : here;
         texts.removeIf([&](const PaintedText &before) {
             const QPoint apart = before.where.topLeft() - here.topLeft();
             return before.text == item.text() && qAbs(apart.x()) <= 2 && qAbs(apart.y()) <= 2;
         });
-        texts.append({item.text(), m_transform.mapRect(where).toAlignedRect(), colour});
+        texts.append({item.text(), visible, colour});
     }
-    void drawPixmap(const QRectF &, const QPixmap &, const QRectF &) override {}
-    void drawImage(const QRectF &, const QImage &, const QRectF &, Qt::ImageConversionFlags) override {}
-    void drawTiledPixmap(const QRectF &, const QPixmap &, const QPointF &) override {}
-    void drawPath(const QPainterPath &) override {}
-    void drawPolygon(const QPointF *, int, PolygonDrawMode) override {}
-    void drawPolygon(const QPoint *, int, PolygonDrawMode) override {}
-    void drawRects(const QRectF *, int) override {}
-    void drawRects(const QRect *, int) override {}
-    void drawLines(const QLineF *, int) override {}
-    void drawLines(const QLine *, int) override {}
-    void drawEllipse(const QRectF &) override {}
-    void drawEllipse(const QRect &) override {}
+    void drawPixmap(const QRectF &where, const QPixmap &pixmap, const QRectF &part) override
+    {
+        drawn(where);
+        m_painter.drawPixmap(where, pixmap, part);
+    }
+    void drawImage(const QRectF &where, const QImage &image, const QRectF &part, Qt::ImageConversionFlags flags) override
+    {
+        drawn(where);
+        m_painter.drawImage(where, image, part, flags);
+    }
+    void drawTiledPixmap(const QRectF &where, const QPixmap &pixmap, const QPointF &from) override
+    {
+        drawn(where);
+        m_painter.drawTiledPixmap(where, pixmap, from);
+    }
+    void drawPath(const QPainterPath &path) override
+    {
+        drawn(path.boundingRect());
+        m_painter.drawPath(path);
+    }
+    void drawPolygon(const QPointF *points, int count, PolygonDrawMode mode) override { polygon(points, count, mode); }
+    void drawPolygon(const QPoint *points, int count, PolygonDrawMode mode) override { polygon(points, count, mode); }
+    void drawRects(const QRectF *rects, int count) override { rectangles(rects, count); }
+    void drawRects(const QRect *rects, int count) override { rectangles(rects, count); }
+    void drawLines(const QLineF *lines, int count) override { strokes(lines, count); }
+    void drawLines(const QLine *lines, int count) override { strokes(lines, count); }
+    void drawEllipse(const QRectF &where) override { drawn(where); m_painter.drawEllipse(where); }
+    void drawEllipse(const QRect &where) override { drawEllipse(QRectF(where)); }
     void drawPoints(const QPointF *, int) override {}
     void drawPoints(const QPoint *, int) override {}
     Type type() const override { return User; }
 
     QList<PaintedText> texts;
+    QList<QRect> shapes;
 
 private:
+    void drawn(const QRectF &where) { shapes.append(m_transform.mapRect(where).toAlignedRect()); }
+    template<typename Point>
+    void polygon(const Point *points, int count, PolygonDrawMode mode)
+    {
+        QPolygonF all;
+        for (int i = 0; i < count; ++i)
+            all.append(points[i]);
+        drawn(all.boundingRect());
+        if (mode == PolylineMode)
+            m_painter.drawPolyline(all);
+        else
+            m_painter.drawPolygon(all, mode == WindingMode ? Qt::WindingFill : Qt::OddEvenFill);
+    }
+    template<typename Rect>
+    void rectangles(const Rect *rects, int count)
+    {
+        for (int i = 0; i < count; ++i)
+            drawn(rects[i]);
+        m_painter.drawRects(rects, count);
+    }
+    template<typename Line>
+    void strokes(const Line *lines, int count)
+    {
+        for (int i = 0; i < count; ++i)
+            drawn(QRectF(QLineF(lines[i]).p1(), QLineF(lines[i]).p2()).normalized());
+        m_painter.drawLines(lines, count);
+    }
+
+    QImage *m_picture;
+    QPainter m_painter;
+
     QTransform m_transform;
     QColor m_colour = Qt::black;
     std::optional<QPainterPath> m_clip;
     double m_opacity = 1;
 };
 
-class TextDevice final : public QPaintDevice
+// A picture for whoever paints on it, with an engine of its own.
+class TextDevice final : public QImage
 {
 public:
-    explicit TextDevice(const QWidget *widget) : m_widget(widget) {}
+    // Both share the pixels, which belong to the first.
+    explicit TextDevice(QImage &pixels)
+        : QImage(pixels.bits(), pixels.width(), pixels.height(), pixels.bytesPerLine(), pixels.format()), m_engine(&pixels)
+    {
+    }
     QPaintEngine *paintEngine() const override { return &m_engine; }
     const QList<PaintedText> &texts() const { return m_engine.texts; }
-
-protected:
-    int metric(PaintDeviceMetric what) const override
-    {
-        switch (what) {
-        case PdmWidth: return m_widget->width();
-        case PdmHeight: return m_widget->height();
-        case PdmWidthMM: return m_widget->widthMM();
-        case PdmHeightMM: return m_widget->heightMM();
-        case PdmDpiX:
-        case PdmPhysicalDpiX: return m_widget->logicalDpiX();
-        case PdmDpiY:
-        case PdmPhysicalDpiY: return m_widget->logicalDpiY();
-        case PdmDevicePixelRatio: return 1;
-        case PdmDevicePixelRatioScaled: return int(devicePixelRatioFScale());
-        case PdmNumColors: return 0;
-        case PdmDepth: return 32;
-        default: return QPaintDevice::metric(what);
-        }
-    }
+    const QList<QRect> &shapes() const { return m_engine.shapes; }
 
 private:
-    const QWidget *m_widget;
     mutable TextEngine m_engine;
 };
 
 }
 
-QList<PaintedText> paintedTexts(QWidget *widget)
+QList<PaintedText> paintedTexts(QWidget *widget, const QImage &behind, QList<QRect> *shapes)
 {
-    TextDevice device(widget);
+    if (widget->size().isEmpty())
+        return {};
+    QImage pixels = behind.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    pixels.setDotsPerMeterX(qRound(widget->logicalDpiX() / 0.0254));
+    pixels.setDotsPerMeterY(qRound(widget->logicalDpiY() / 0.0254));
+    TextDevice device(pixels);
+    device.setDotsPerMeterX(pixels.dotsPerMeterX());
+    device.setDotsPerMeterY(pixels.dotsPerMeterY());
     widget->render(&device, QPoint(), QRegion(), QWidget::RenderFlags());
+    if (shapes)
+        *shapes = device.shapes();
     return device.texts();
 }

@@ -10,6 +10,7 @@
 #include "accentbutton.h"
 #include "elidedcombobox.h"
 #include "filedialogs.h"
+#include "lookchange.h"
 #include "panelmenu.h"
 #include "tablebox.h"
 
@@ -546,8 +547,8 @@ QCheckBox *ToolPage::addCheck(QHBoxLayout *row, const char *key, const QString &
 QPushButton *ToolPage::addSideButton(QHBoxLayout *row, const char *key, const QString &text)
 {
     auto *button = addButton(row, key, text);
-    button->setFixedWidth(m_start->width());
     m_sideButtons << button;
+    sizeTop();
     return button;
 }
 
@@ -686,11 +687,11 @@ void ToolPage::makeTop()
         m_moreRows->setVisible(m_moreRows->isHidden());
         updateMore();
     });
-    sizeTop();
+    LookChange::follow(this, "top", [this] { sizeTop(); });
 }
 
 // The same widths and heights in every tool, so nothing moves from one to the
-// next.
+// next. size: followed.
 void ToolPage::sizeTop()
 {
     const QFontMetrics metrics(font());
@@ -713,7 +714,10 @@ void ToolPage::sizeTop()
     m_moreRows->layout()->setContentsMargins(label + space, 0, 0, 0);
     m_choice->setFixedWidth(metrics.horizontalAdvance(QStringLiteral("IPv4 or IPv6")) + 44);
     const int button = widest(metrics, {QStringLiteral("Calculate"), QStringLiteral("Download"), QStringLiteral("Generate"), QStringLiteral("Look up"), QStringLiteral("More… •")}) + 36;
-    int height = qMax(m_start->sizeHint().height(), m_choice->sizeHint().height());
+    // Of a plain drop-down: one tool makes its own editable later, which some looks
+    // draw higher, and the tools would differ (no. 230).
+    const QComboBox plain(this);
+    int height = qMax(m_start->sizeHint().height(), plain.sizeHint().height());
     height = qMax(height, m_port ? m_port->sizeHint().height() : m_browse->sizeHint().height());
     for (auto *one : {m_start, m_more}) {
         one->setFixedWidth(button);
@@ -723,13 +727,6 @@ void ToolPage::sizeTop()
         m_second->setFixedHeight(height);
     for (auto *one : std::as_const(m_sideButtons))
         one->setFixedWidth(button);
-}
-
-void ToolPage::changeEvent(QEvent *event)
-{
-    QWidget::changeEvent(event);
-    if (event->type() == QEvent::FontChange || event->type() == QEvent::StyleChange)
-        sizeTop();
 }
 
 void ToolPage::use(QWidget *widget, const char *key)
@@ -833,7 +830,7 @@ QComboBox *ToolPage::useKind(const char *key, const QList<QPair<QString, QVarian
     for (const auto &[text, value] : entries)
         m_choice->addItem(text, value);
     // The open list shows its entries whole.
-    m_choice->view()->setMinimumWidth(qMin(360, m_choice->view()->sizeHintForColumn(0) + 30));
+    LookChange::follow(m_choice, "list", [this] { m_choice->view()->setMinimumWidth(qMin(360, m_choice->view()->sizeHintForColumn(0) + 30)); });
     return m_choice;
 }
 

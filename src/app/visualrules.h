@@ -3,6 +3,8 @@
 
 #pragma once
 
+#include <functional>
+
 class QImage;
 class QString;
 class QWidget;
@@ -23,5 +25,9 @@ bool bringToFront(QWidget *window);
 void inspectLook();
 // window as it is in picture, saved as file.
 void inspect(QWidget *window, const QString &name, const QImage &picture, const QString &file);
+// The same window in every other state its parts can be in: under the pointer,
+// pressed, with the keyboard, not available, behind another window (nos. 249,
+// 251, 252). save: keeps a picture in which something was found.
+void inspectStates(QWidget *window, const QString &name, const std::function<void(const QImage &, const QString &)> &save);
 
 }

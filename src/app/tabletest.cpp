@@ -16,6 +16,7 @@
 #include <QClipboard>
 #include <QComboBox>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QHeaderView>
 #include <QKeyEvent>
@@ -72,14 +73,29 @@ QString choose(const PanelMenu *handle, const QString &entry)
             chosen = action;
     }
     menu->close();
-    if (chosen)
+    if (chosen) {
+        QElapsedTimer clock;
+        clock.start();
         chosen->trigger();
+        say("took: ", QStringLiteral("%1: %2 ms").arg(entry).arg(clock.elapsed()));
+    }
     return entries.join(QStringLiteral(", "));
+}
+
+// After each step of the test: a user's steps do not come all at once, and the
+// watch for a window standing still measures one of them (no. 236).
+void stepDone(QElapsedTimer &clock, const char *step)
+{
+    say("took: ", QStringLiteral("%1: %2 ms").arg(QLatin1String(step)).arg(clock.elapsed()));
+    QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
+    clock.start();
 }
 
 void use(QAbstractItemView *table, TableBox *box)
 {
     using TableTest::mouse;
+    QElapsedTimer clock;
+    clock.start();
     const auto *model = table->model();
     // An empty one to type in: two lines with its own button beside it.
     for (auto *button : box->parentWidget()->findChildren<QPushButton *>())
@@ -102,6 +118,7 @@ void use(QAbstractItemView *table, TableBox *box)
     say("lines: ", QString::number(model->rowCount()));
     for (const auto &fault : TableTest::faults(box))
         say("FAULT ", fault);
+    stepDone(clock, "looking for faults");
     if (model->rowCount() == 0)
         return;
     auto *view = table->viewport();
@@ -140,17 +157,20 @@ void use(QAbstractItemView *table, TableBox *box)
         const QString entry = box->hasMenus() ? QStringLiteral("Copy Selected") : QStringLiteral("Copy");
         say("right menu: ", choose(menu, entry));
         say("right: ", QApplication::clipboard()->text());
+        stepDone(clock, "right menu");
         auto *header = const_cast<QHeaderView *>(titlesOf(table));
         emit header->customContextMenuRequested(QPoint(header->sectionViewportPosition(cell.column()) + 5, 5));
         QApplication::clipboard()->clear();
         say("title menu: ", choose(menu, QStringLiteral("Copy This Column")));
         say("column: ", QApplication::clipboard()->text().left(400));
+        stepDone(clock, "title menu");
         if (model->rowCount() > 1) {
             QApplication::clipboard()->clear();
             table->selectionModel()->select(cell.siblingAtRow(1), QItemSelectionModel::Select);
             QKeyEvent key(QEvent::KeyPress, Qt::Key_C, Qt::ControlModifier);
             QApplication::sendEvent(table, &key);
             say("ctrl+c: ", QApplication::clipboard()->text());
+            stepDone(clock, "Ctrl+C");
         }
     }
     if (!box->hasMenus() || !menu) {
@@ -165,11 +185,13 @@ void use(QAbstractItemView *table, TableBox *box)
         QApplication::clipboard()->clear();
         say("line menu: ", choose(menu, QStringLiteral("Copy This Line")));
         say("line: ", QApplication::clipboard()->text());
+        stepDone(clock, "line menu");
     }
     QApplication::clipboard()->clear();
     const_cast<PanelMenu *>(menu)->click();
     say("table menu: ", choose(menu, QStringLiteral("Copy All")));
     say("all: ", QApplication::clipboard()->text().left(400));
+    stepDone(clock, "table menu");
     if (!typed) {
         const QPoint from = table->visualRect(model->index(0, 0)).center();
         const QPoint to = table->visualRect(model->index(last, 1)).center();
@@ -178,6 +200,7 @@ void use(QAbstractItemView *table, TableBox *box)
             mouse(view, QEvent::MouseMove, from + (to - from) * step / 10, Qt::NoButton, Qt::LeftButton);
         mouse(view, QEvent::MouseButtonRelease, to, Qt::LeftButton, Qt::NoButton);
         say("dragged: ", PanelMenu::text(table, true));
+        stepDone(clock, "dragging");
     }
 }
 

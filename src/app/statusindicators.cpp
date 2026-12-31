@@ -3,6 +3,8 @@
 
 #include "statusindicators.h"
 
+#include "lookchange.h"
+
 #include "picturecolours.h"
 #include "readable.h"
 #include "tabactivity.h"
@@ -206,7 +208,7 @@ void StatusIndicator::setRowHeight(int height)
 void StatusIndicator::updateSize()
 {
     if (size() != sizeHint())
-        setFixedSize(sizeHint());
+        setFixedSize(sizeHint()); // size: its own, again at every change (changeEvent)
 }
 
 void StatusIndicator::showEvent(QShowEvent *event)
@@ -242,9 +244,15 @@ void StatusIndicator::paintEvent(QPaintEvent *)
     QPainter painter(this);
     painter.setRenderHint(QPainter::Antialiasing);
     const auto &pal = palette();
+    // What its text and icon stand on, shaded under the pointer and pressed.
+    QColor ground = pal.color(QPalette::Window);
+    QList<QColor> grounds = Readable::grounds();
     if (isEnabled() && (m_hover || isDown())) {
         QColor shade = pal.color(QPalette::Text);
         shade.setAlphaF(isDown() ? 0.16 : 0.08);
+        ground = mixed(ground, shade, shade.alphaF());
+        for (QColor &one : grounds)
+            one = mixed(one, shade, shade.alphaF());
         painter.setPen(Qt::NoPen);
         painter.setBrush(shade);
         painter.drawRoundedRect(rect().adjusted(4, 1, -1, -1), 4, 4); // clear of the divider
@@ -255,9 +263,12 @@ void StatusIndicator::paintEvent(QPaintEvent *)
     painter.drawLine(QPointF(0.5, height() * 0.2), QPointF(0.5, height() * 0.8));
     const int iconSide = style()->pixelMetric(QStyle::PM_SmallIconSize);
     const QRect iconRect(Padding, (height() - iconSide) / 2, iconSide, iconSide);
-    icon().paint(&painter, iconRect, Qt::AlignCenter, m_active && isEnabled() ? QIcon::Normal : QIcon::Disabled);
-    const QColor accent = readableShade(markColour(pal, pal.color(QPalette::Window)), Readable::grounds(), Readable::Texts);
-    painter.setPen(m_active ? accent : pal.color(QPalette::PlaceholderText));
+    const QColor text = readableShade(m_active ? markColour(pal, pal.color(QPalette::Window)) : pal.color(QPalette::PlaceholderText), grounds, Readable::Texts);
+    if (m_active && isEnabled())
+        Readable::iconOnRow(icon(), iconRect.size(), devicePixelRatioF(), ground, text, QIcon::Normal).paint(&painter, iconRect, Qt::AlignCenter);
+    else
+        painter.drawPixmap(iconRect.topLeft(), Readable::quietIcon(icon(), iconRect.size(), devicePixelRatioF(), ground));
+    painter.setPen(isEnabled() ? text : pal.color(QPalette::PlaceholderText));
     const QRect textRect(iconRect.right() + 1 + Gap, 0, width() - iconRect.right() - 1 - Gap - Padding, height());
     const QString shown = fontMetrics().elidedText(m_text, Qt::ElideRight, textRect.width());
     painter.drawText(textRect, Qt::AlignLeft | Qt::AlignVCenter, shown);
@@ -424,7 +435,7 @@ ListCard listCard(QWidget *anchor, const QString &title, const QString &buttonTe
     SeeThrough::card(card, {.part = SeeThrough::Part::Lists, .line = SeeThrough::middleLine});
     outer->addWidget(card);
     const int width = popup->fontMetrics().averageCharWidth() * 64;
-    popup->setFixedWidth(width);
+    popup->setFixedWidth(width); // size: closes before a look can change
     const int unit = popup->fontMetrics().height();
     auto *layout = new QVBoxLayout(card);
     layout->setContentsMargins(unit, unit * 3 / 4, unit, unit * 3 / 4);
@@ -505,7 +516,7 @@ void showMessageList(QWidget *anchor, const QString &title, const QList<MessageL
     const int height = qMin(margins.top() + header->sizeHint().height() + layout->spacing() + listHeight
                                 + margins.bottom() + 2,
                             popup->fontMetrics().height() * 22);
-    popup->setFixedHeight(height);
+    popup->setFixedHeight(height); // size: closes before a look can change
     placeOverlay(popup, anchor, below);
     popup->show();
     popup->raise();
@@ -538,7 +549,6 @@ TabMessageStrip::TabMessageStrip(QWidget *parent) : QWidget(parent)
 {
     setCursor(Qt::PointingHandCursor);
     setMouseTracking(true);
-    setFixedHeight(panelRowHeight(this));
     // As at the bottom of the window: the tab's messages on the right, past a
     // divider (only the icon and the number, leaving the room to the
     // message); the transfer part and the message (or prompt) to its left.
@@ -547,6 +557,10 @@ TabMessageStrip::TabMessageStrip(QWidget *parent) : QWidget(parent)
     m_messages->setCursor(Qt::ArrowCursor);
     connect(m_messages, &QAbstractButton::clicked, this, &TabMessageStrip::historyRequested);
     setMessageCount(-1); // no tab yet
+    LookChange::follow(this, "row", [this] {
+        setFixedHeight(panelRowHeight(this));
+        placeButtons();
+    });
 }
 
 void TabMessageStrip::setCountShown(bool shown)
@@ -736,15 +750,6 @@ int TabMessageStrip::textRight() const
     if (!m_buttons.isEmpty())
         return m_buttons.first()->geometry().left() - 4;
     return showsClose() ? closeRect().left() : closeRect().right();
-}
-
-void TabMessageStrip::changeEvent(QEvent *event)
-{
-    QWidget::changeEvent(event);
-    if (event->type() == QEvent::FontChange || event->type() == QEvent::StyleChange) {
-        setFixedHeight(panelRowHeight(this));
-        placeButtons();
-    }
 }
 
 QRect TabMessageStrip::closeRect() const
@@ -1056,6 +1061,7 @@ void showTransferList(QWidget *anchor, const std::function<bool(QWidget *)> &inc
         return result;
     };
     const auto place = [popup, anchor, below, layout, header, list, width] {
+        // size: closes before a look can change
         popup->setFixedHeight(qMin(layout->contentsMargins().top() + header->sizeHint().height() + layout->spacing()
                                        + list->sizeHint().height() + layout->contentsMargins().bottom() + 2,
                                    popup->fontMetrics().height() * 22));
@@ -1143,7 +1149,7 @@ void showTransferList(QWidget *anchor, const std::function<bool(QWidget *)> &inc
             shown.bar = new QProgressBar(rowWidget);
             shown.bar->setRange(0, 100);
             shown.bar->setTextVisible(false);
-            shown.bar->setFixedHeight(qMax(4, unit / 3));
+            shown.bar->setFixedHeight(qMax(4, unit / 3)); // size: closes before a look can change
             texts->addWidget(shown.bar);
             shown.detail = new QLabel(rowWidget);
             shown.detail->setMinimumWidth(1);

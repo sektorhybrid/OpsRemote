@@ -29,6 +29,20 @@ public:
     // Of the look in use, where its accent is too light for the white letters
     // it should have (orange Mojave); invalid: the accent.
     static void setFill(const QColor &colour);
+    QSize minimumSizeHint() const override;
+
+protected:
+    void paintEvent(QPaintEvent *event) override;
+};
+
+// A button with an icon and a text in every look, in the colour of its text.
+// Too narrow for both it shows the icon; its tooltip says the rest.
+class PictureButton final : public QPushButton
+{
+public:
+    using QPushButton::QPushButton;
+    QSize sizeHint() const override;
+    QSize minimumSizeHint() const override;
 
 protected:
     void paintEvent(QPaintEvent *event) override;

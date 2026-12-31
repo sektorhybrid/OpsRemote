@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Thanos Athanasopoulos
 
 #include "opsremotestyle.h"
+#include "readable.h"
 #include "seethrough.h"
 
 #include <QAbstractButton>
@@ -149,10 +150,13 @@ void OpsRemoteStyle::drawPrimitive(PrimitiveElement element, const QStyleOption 
     case PE_PanelButtonTool:
         if (!(hover || sunken))
             return; // flat until hovered, as in toolbars
-        roundedPanel(painter, option->rect,
-                     mix(palette.color(QPalette::Window), palette.color(QPalette::Highlight),
-                         sunken ? 0.30 : 0.15),
-                     QColor());
+        // Pressed or on: an edge, no deeper shade: a pale icon (the orange ones)
+        // was lost on it (no. 255).
+        if (sunken)
+            roundedPanel(painter, option->rect, palette.color(QPalette::Window), palette.color(QPalette::Highlight));
+        else
+            roundedPanel(painter, option->rect,
+                         mix(palette.color(QPalette::Window), palette.color(QPalette::Highlight), 0.15), QColor());
         return;
     case PE_FrameLineEdit:
     case PE_PanelLineEdit: {
@@ -270,6 +274,9 @@ void OpsRemoteStyle::drawControl(ControlElement element, const QStyleOption *opt
             quiet.palette.setColor(QPalette::WindowText,
                                    mix(tab->palette.color(QPalette::Window),
                                        tab->palette.color(QPalette::WindowText), 0.75));
+            // One that is not available is faint already.
+            if (const QColor behind = tab->state & State_Enabled ? QColor() : Readable::groundUnder(painter, tab->rect); behind.isValid())
+                quiet.palette.setColor(QPalette::WindowText, Readable::onGround(quiet.palette.color(QPalette::WindowText), behind, Readable::Faint));
             QProxyStyle::drawControl(element, &quiet, painter, widget);
             return;
         }

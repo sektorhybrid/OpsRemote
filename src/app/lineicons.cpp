@@ -80,6 +80,26 @@ QPainterPath drawing(LineIcon icon)
         path.arcTo(QRectF(5, 1.5, 6, 6), 180, -180);
         path.lineTo(11, 7);
         break;
+    case LineIcon::Up:
+        line({{8, 13.5}, {8, 3}});
+        line({{3.8, 7}, {8, 2.8}, {12.2, 7}});
+        break;
+    case LineIcon::Down:
+        line({{8, 2.5}, {8, 13}});
+        line({{3.8, 9}, {8, 13.2}, {12.2, 9}});
+        break;
+    case LineIcon::Send:
+        line({{2, 8}, {14, 2.5}, {10.5, 13.5}, {7.5, 9.2}, {2, 8}});
+        line({{14, 2.5}, {7.5, 9.2}});
+        break;
+    case LineIcon::Run:
+        line({{4.5, 2.5}, {13, 8}, {4.5, 13.5}, {4.5, 2.5}});
+        break;
+    case LineIcon::Hosts:
+        path.addRect(QRectF(2, 2.5, 7, 4));
+        path.addRect(QRectF(2, 9.5, 7, 4));
+        line({{11, 5}, {14, 8}, {11, 11}});
+        break;
     }
     return path;
 }

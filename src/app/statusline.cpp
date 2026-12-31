@@ -3,11 +3,13 @@
 
 #include "statusline.h"
 
+#include "lookchange.h"
+
 #include "readable.h"
 
 StatusLine::StatusLine(QWidget *parent) : QLabel(parent)
 {
-    setFixedHeight(fontMetrics().height() + 2);
+    LookChange::follow(this, "height", [this] { setFixedHeight(fontMetrics().height() + 2); });
     setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
     setTextInteractionFlags(Qt::TextSelectableByMouse);
 }

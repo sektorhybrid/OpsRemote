@@ -30,6 +30,8 @@ public:
     virtual ~SeeThroughLayer() = default;
     // The sizes laid over the style (themes/baseline.yaml).
     void setValues(const ThemeValues &values) { m_values = values; }
+    // What it measured of the look on the way: worked out again when next drawn.
+    virtual void forget() const = 0;
 
 protected:
     ThemeValues m_values;
@@ -44,6 +46,13 @@ class SeeThroughStyle : public Base, public SeeThroughLayer
 {
 public:
     using Base::Base;
+
+    void forget() const override
+    {
+        m_middles.clear();
+        m_behindIcons.clear();
+        m_behindRows.clear();
+    }
 
     using Base::polish;
     void polish(QWidget *widget) override
@@ -149,6 +158,20 @@ public:
             Base::drawControl(element, &readable, painter, widget);
             return;
         }
+        // An icon in a menu, or in a chosen row of a list, that would be lost there
+        // (nos. 226, 227).
+        const bool chosen = option->state & QStyle::State_Selected;
+        if (const auto *item = element == QStyle::CE_MenuItem ? qstyleoption_cast<const QStyleOptionMenuItem *>(option) : nullptr; item && !item->icon.isNull()) {
+            const int side = this->proxy()->pixelMetric(QStyle::PM_SmallIconSize, option, widget);
+            const auto readable = withReadableIcon(element, *item, {side, side}, chosen ? QPalette::HighlightedText : QPalette::WindowText, QIcon::Normal, painter, widget);
+            draw(partOf(element), painter, [&] { Base::drawControl(element, &readable, painter, widget); });
+            return;
+        }
+        if (const auto *item = element == QStyle::CE_ItemViewItem && chosen ? qstyleoption_cast<const QStyleOptionViewItem *>(option) : nullptr; item && !item->icon.isNull()) {
+            const auto readable = withReadableIcon(element, *item, item->decorationSize, QPalette::HighlightedText, QIcon::Selected, painter, widget);
+            draw(partOf(element), painter, [&] { Base::drawControl(element, &readable, painter, widget); });
+            return;
+        }
         draw(partOf(element), painter, [&] { Base::drawControl(element, option, painter, widget); });
     }
     void drawComplexControl(QStyle::ComplexControl control, const QStyleOptionComplex *option, QPainter *painter, const QWidget *widget = nullptr) const override
@@ -164,6 +187,31 @@ public:
     }
 
 private:
+    // A menu's line or a list's row, its icon in the text's colour where it could
+    // not be seen on what the look draws behind it.
+    template<typename Row>
+    Row withReadableIcon(QStyle::ControlElement element, const Row &row, const QSize &size, QPalette::ColorRole text, QIcon::Mode mode, QPainter *painter, const QWidget *widget) const
+    {
+        const QColor plain = row.palette.color(element == QStyle::CE_MenuItem ? QPalette::Window : QPalette::Base);
+        const auto key = std::tuple(int(element), plain.rgba(), row.palette.color(QPalette::Highlight).rgba(), int(row.state & (QStyle::State_Selected | QStyle::State_Active | QStyle::State_Enabled)));
+        auto known = m_behindRows.constFind(key);
+        if (known == m_behindRows.cend()) {
+            Row empty(row);
+            empty.icon = QIcon();
+            empty.text.clear();
+            empty.rect = QRect(0, 0, 120, 32);
+            QImage image(empty.rect.size(), QImage::Format_RGB32);
+            image.fill(plain);
+            QPainter drawing(&image);
+            Base::drawControl(element, &empty, &drawing, widget);
+            drawing.end();
+            known = m_behindRows.insert(key, image.pixelColor(empty.rect.center()));
+        }
+        Row readable(row);
+        readable.icon = Readable::iconOnRow(row.icon, size, painter->device()->devicePixelRatioF(), *known, Readable::onAccent(row.palette.color(text), *known), mode);
+        return readable;
+    }
+
     // The lines of a tree are the style's, with room for the arrow, which is ours.
     void paintListArrow(const QStyleOption *option, QPainter *painter, const QWidget *widget) const
     {
@@ -252,7 +300,12 @@ private:
         const QColor plain = option->palette.color(QPalette::Window);
         if (bar && backgroundGoesOn())
             return plain;
-        const auto key = std::pair(plain.rgba(), bar != nullptr);
+        // Kvantum colours a bar by where it stands, under the menus or not. While the
+        // look changes it may be painted before it has its place: that colour is
+        // not for later (no. 233).
+        const auto *window = bar ? qobject_cast<const QMainWindow *>(bar->parentWidget()) : nullptr;
+        const QWidget *menus = window ? window->menuWidget() : nullptr;
+        const auto key = std::tuple(plain.rgba(), bar != nullptr, bar ? bar->y() : 0, menus && menus->isVisible() ? menus->y() + menus->height() : -1);
         if (const auto known = m_behindIcons.constFind(key); known != m_behindIcons.cend())
             return *known;
         const QRect all(0, 0, 120, 32);
@@ -321,6 +374,7 @@ private:
 
     mutable std::optional<ListArrow::Kind> m_listArrow;
     mutable QMap<std::tuple<QRgb, bool, bool>, QColor> m_middles;
-    mutable QMap<std::pair<QRgb, bool>, QColor> m_behindIcons;
+    mutable QMap<std::tuple<QRgb, bool, int, int>, QColor> m_behindIcons;
+    mutable QMap<std::tuple<int, QRgb, QRgb, int>, QColor> m_behindRows;
     static inline bool m_inside = false; // for all: a style may draw through another
 };

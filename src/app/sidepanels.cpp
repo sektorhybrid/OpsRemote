@@ -2,6 +2,8 @@
 // SPDX-FileCopyrightText: 2026 Thanos Athanasopoulos
 
 #include "sidepanels.h"
+#include "accentbutton.h"
+#include "lineicons.h"
 #include "scripts.h"
 
 #include <QApplication>
@@ -10,7 +12,7 @@
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QFormLayout>
-#include <QGridLayout>
+#include <QHBoxLayout>
 #include <QHeaderView>
 #include <QLineEdit>
 #include <QMenu>
@@ -62,6 +64,22 @@ QLineEdit *makeSearch(const QString &placeholder, QWidget *parent)
     return search;
 }
 
+// What changes the list at the left; what uses the chosen line at the right,
+// the main one last (no. 219).
+QHBoxLayout *buttonRow(const QList<QPushButton *> &list, const QList<QPushButton *> &use)
+{
+    auto *row = new QHBoxLayout;
+    row->setSpacing(4);
+    for (auto *button : list)
+        row->addWidget(button);
+    row->addStretch(1);
+    for (auto *button : use) {
+        button->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed); // narrower in a narrow panel
+        row->addWidget(button);
+    }
+    return row;
+}
+
 bool matches(const QString &words, const QStringList &texts)
 {
     for (const auto &word : words.split(QLatin1Char(' '), Qt::SkipEmptyParts)) {
@@ -85,20 +103,16 @@ CommandsPanel::CommandsPanel(std::function<QStringList()> scripts, QWidget *pare
     m_tree = makeTree(this);
     m_tree->setToolTip(QStringLiteral("Double-click: send to the current tab. Right-click: more."));
     layout->addWidget(m_tree, 1);
-    auto *buttons = new QGridLayout;
-    m_send = new QPushButton(QStringLiteral("Send"), this);
-    auto *add = new QPushButton(QStringLiteral("Add"), this);
-    m_edit = new QPushButton(QStringLiteral("Edit"), this);
-    m_remove = new QPushButton(QStringLiteral("Remove"), this);
-    m_up = new QPushButton(QStringLiteral("Up"), this);
-    m_down = new QPushButton(QStringLiteral("Down"), this);
+    m_send = new AccentButton(this);
+    m_send->setText(QStringLiteral("Send"));
+    m_send->setIcon(lineIcon(LineIcon::Send));
+    auto *add = new IconButton(LineIcon::Add, QStringLiteral("Add"), this);
+    m_edit = new IconButton(LineIcon::Edit, QStringLiteral("Edit"), this);
+    m_remove = new IconButton(LineIcon::Delete, QStringLiteral("Remove"), this);
+    m_up = new IconButton(LineIcon::Up, QStringLiteral("Up"), this);
+    m_down = new IconButton(LineIcon::Down, QStringLiteral("Down"), this);
     m_send->setToolTip(QStringLiteral("Send to the current tab (Shift: to the multi-exec terminals)"));
-    buttons->addWidget(m_send, 0, 0);
-    buttons->addWidget(add, 0, 1);
-    buttons->addWidget(m_edit, 0, 2);
-    buttons->addWidget(m_remove, 1, 0);
-    buttons->addWidget(m_up, 1, 1);
-    buttons->addWidget(m_down, 1, 2);
+    auto *buttons = buttonRow({add, m_edit, m_remove, m_up, m_down}, {m_send});
     layout->addLayout(buttons);
 
     connect(m_search, &QLineEdit::textChanged, this, [this] { rebuild(selectedIndex()); });
@@ -316,18 +330,15 @@ ScriptsPanel::ScriptsPanel(QWidget *parent) : QWidget(parent)
     m_tree = makeTree(this);
     m_tree->setToolTip(QStringLiteral("Double-click: run in the current tab."));
     layout->addWidget(m_tree, 1);
-    auto *buttons = new QGridLayout;
-    m_run = new QPushButton(QStringLiteral("Run"), this);
-    m_runOnHosts = new QPushButton(QStringLiteral("On Hosts…"), this);
+    m_run = new AccentButton(this);
+    m_run->setText(QStringLiteral("Run"));
+    m_run->setIcon(lineIcon(LineIcon::Run));
+    m_runOnHosts = new PictureButton(lineIcon(LineIcon::Hosts), QStringLiteral("On Hosts…"), this);
     m_runOnHosts->setToolTip(QStringLiteral("Run on the SSH sessions of a folder (Run on Hosts)"));
-    auto *add = new QPushButton(QStringLiteral("New"), this);
-    m_edit = new QPushButton(QStringLiteral("Edit"), this);
-    m_delete = new QPushButton(QStringLiteral("Delete"), this);
-    buttons->addWidget(m_run, 0, 0);
-    buttons->addWidget(m_runOnHosts, 0, 1);
-    buttons->addWidget(add, 1, 0);
-    buttons->addWidget(m_edit, 1, 1);
-    buttons->addWidget(m_delete, 1, 2);
+    auto *add = new IconButton(LineIcon::Add, QStringLiteral("New"), this);
+    m_edit = new IconButton(LineIcon::Edit, QStringLiteral("Edit"), this);
+    m_delete = new IconButton(LineIcon::Delete, QStringLiteral("Delete"), this);
+    auto *buttons = buttonRow({add, m_edit, m_delete}, {m_runOnHosts, m_run});
     layout->addLayout(buttons);
 
     connect(m_search, &QLineEdit::textChanged, this, &ScriptsPanel::filter);

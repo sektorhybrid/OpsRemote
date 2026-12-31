@@ -4,6 +4,8 @@
 #include "themes.h"
 #include "themetest.h"
 
+#include "onesteptest.h"
+
 #include "mainwindow_p.h"
 #include "availabilitynote.h"
 #include "accentbutton.h"
@@ -17,6 +19,7 @@
 
 #include <QFileInfo>
 #include <QComboBox>
+#include <QAbstractAnimation>
 #include <QAbstractItemView>
 #include <QApplication>
 #include <QDir>
@@ -26,13 +29,16 @@
 #include <QKeyEvent>
 #include <QDialog>
 #include <QEventLoop>
+#include <QGridLayout>
 #include <QHeaderView>
 #include <QImage>
 #include <QLineEdit>
 #include <QMenu>
 #include <QPainter>
+#include <QProgressBar>
 #include <QPushButton>
 #include <QScrollArea>
+#include <QScrollBar>
 #include <QStyle>
 #include <QStyleOption>
 #include <QTabBar>
@@ -162,6 +168,32 @@ int otherShape(QWidget *main, QWidget *plain)
     return different;
 }
 
+// Another theme is chosen while many bars are moving (no. 216): Kvantum
+// stopped them by walking through a list it was taking them out of.
+void leaveWhileMoving()
+{
+    constexpr int Bars = 60;
+    std::unique_ptr<QStyle> style(MainWindow::newUiStyle(QStringLiteral("kvantum:KvArc")));
+    if (!style)
+        return;
+    QWidget window;
+    auto *lines = new QGridLayout(&window);
+    for (int bar = 0; bar < Bars; ++bar) {
+        auto *moving = new QProgressBar;
+        moving->setRange(0, 0);
+        moving->setStyle(style.get());
+        lines->addWidget(moving, bar / 4, bar % 4);
+    }
+    window.resize(800, 600);
+    window.show();
+    settle(300);
+    const auto running = window.findChildren<QAbstractAnimation *>().size();
+    style.reset();
+    say(QStringLiteral("left with %1 bars moving").arg(running));
+    if (running < Bars / 2)
+        say(QStringLiteral("FAULT only %1 of %2 bars were moving").arg(running).arg(Bars));
+}
+
 }
 
 void ThemeTest::run(const QString &folder)
@@ -242,7 +274,9 @@ void ThemeTest::run(const QString &folder)
                 continue;
             }
             // A tab in a window behind another one (Mojave Dark 4.1, no. 198).
-            for (const auto &[text, part, colour] : paintedTexts(pages.tabBar())) {
+            QImage behindTabs(pages.tabBar()->size(), QImage::Format_RGB32);
+            behindTabs.fill(window.palette().color(QPalette::Window));
+            for (const auto &[text, part, colour] : paintedTexts(pages.tabBar(), behindTabs)) {
                 const double value = leastContrast(pages.tabBar(), part, colour);
                 const bool chosen = text.startsWith(QLatin1String("chosen"));
                 if (front)
@@ -273,6 +307,7 @@ void ThemeTest::run(const QString &folder)
         say(QStringLiteral("theme %1: %2, shape %3").arg(key, values.join(QLatin1Char(' '))).arg(shape));
         ++themes;
     }
+    leaveWhileMoving();
     say(QStringLiteral("themes: %1 done").arg(themes));
     QApplication::exit(0);
 }
@@ -313,6 +348,121 @@ void ThemeTest::listLooks(MainWindow *window)
             say(QStringLiteral("message: ") + entry.text);
     say(QStringLiteral("look entries done"));
     QApplication::exit(0);
+}
+
+namespace {
+
+// Every time the page of Preferences in front is drawn: is it lower than what
+// is on it needs?
+class SqueezeWatch final : public QObject
+{
+public:
+    QWidget *window = nullptr;
+    int drawn = 0;
+    int squeezed = 0;
+    QString worst;
+
+protected:
+    bool eventFilter(QObject *watched, QEvent *event) override
+    {
+        if (event->type() != QEvent::Paint || !watched->isWidgetType())
+            return false;
+        auto *widget = static_cast<QWidget *>(watched);
+        auto *viewport = widget->parentWidget();
+        auto *area = viewport ? qobject_cast<QScrollArea *>(viewport->parentWidget()) : nullptr;
+        if (!area || area->widget() != widget || !widget->layout() || widget->window() != window)
+            return false;
+        ++drawn;
+        const auto *layout = widget->layout();
+        const int needed = layout->hasHeightForWidth() ? layout->minimumHeightForWidth(widget->width()) : layout->minimumSize().height();
+        if (widget->height() < needed) {
+            ++squeezed;
+            worst = QStringLiteral("%1 high, needs %2, %3 wide").arg(widget->height()).arg(needed).arg(widget->width());
+        }
+        return false;
+    }
+};
+
+}
+
+void ThemeTest::changeLooks(MainWindow *window, const QString &folder)
+{
+    QDir().mkpath(folder);
+    window->showPreferences(QStringLiteral("appearance-looks"));
+    settle(600);
+    const auto visible = [](const char *name) -> QListWidget * {
+        for (auto *widget : QApplication::allWidgets())
+            if (widget->objectName() == QLatin1String(name) && widget->isVisible())
+                return qobject_cast<QListWidget *>(widget);
+        return nullptr;
+    };
+    const auto areaOf = [](QWidget *widget) -> QScrollArea * {
+        for (auto *parent = widget->parentWidget(); parent; parent = parent->parentWidget())
+            if (auto *area = qobject_cast<QScrollArea *>(parent))
+                return area;
+        return nullptr;
+    };
+    // Light and dark in turn, so that every change is a large one.
+    QList<Look> light, dark, order;
+    for (const auto &look : builtInLooks(true))
+        if (window->missingForLook(look).isEmpty())
+            (window->lookKind(look) == QStringLiteral("Dark") ? dark : light) << look;
+    for (qsizetype i = 0; i < qMax(light.size(), dark.size()); ++i)
+        order << dark[i % dark.size()] << light[i % light.size()];
+    constexpr int Scrolled = 40;
+    int faults = 0, drawn = 0;
+    SqueezeWatch watch;
+    qApp->installEventFilter(&watch);
+    for (const auto &look : std::as_const(order)) {
+        auto *list = visible("looksList");
+        if (!list) {
+            say(QStringLiteral("change looks: no list"));
+            break;
+        }
+        areaOf(list)->verticalScrollBar()->setValue(Scrolled);
+        list->setFocus();
+        settle(50);
+        watch.window = list->window();
+        watch.drawn = watch.squeezed = 0;
+        // In one step: nothing looks different after the first paint (no. 240).
+        QStringList wrong = OneStepTest::change(window, look, 400, folder);
+        list = visible("looksList");
+        auto *pages = visible("settingsNavigation");
+        // A window behind others may not be drawn at all (macOS).
+        drawn += watch.drawn > 0 ? 1 : 0;
+        if (watch.squeezed > 0)
+            wrong << QStringLiteral("drawn squeezed %1 times (%2)").arg(watch.squeezed).arg(watch.worst);
+        if (!list || areaOf(list)->verticalScrollBar()->value() != Scrolled)
+            wrong << QStringLiteral("scrolled away");
+        if (!list || list->window()->focusWidget() != list)
+            wrong << QStringLiteral("the list lost the keyboard");
+        double least = 21;
+        for (int row = 0; pages && row < pages->count(); ++row) {
+            if (pages->item(row)->isHidden() || pages->item(row)->icon().isNull())
+                continue;
+            const QRect line = pages->visualItemRect(pages->item(row));
+            const int width = pages->item(row)->icon().actualSize(pages->iconSize()).width();
+            least = qMin(least, readability(pages->viewport()->grab(QRect(line.left() + 3, line.top() + 2, width + 4, line.height() - 4)).toImage().convertToFormat(QImage::Format_RGB32)));
+        }
+        if (least < Readable)
+            wrong << QStringLiteral("an icon at the left cannot be seen (%1)").arg(least, 0, 'f', 1);
+        if (list)
+            list->window()->grab().save(folder + QStringLiteral("/%1.png").arg(QString(look.id).replace(QLatin1Char(':'), QLatin1Char('-'))));
+        faults += wrong.isEmpty() ? 0 : 1;
+        say(QStringLiteral("change looks: %1: %2").arg(look.id, wrong.isEmpty() ? QStringLiteral("fine, icons %1").arg(least, 0, 'f', 1) : wrong.join(QStringLiteral(", "))));
+    }
+    // Tab goes on from the list (no. 231).
+    if (auto *list = visible("looksList")) {
+        QKeyEvent tab(QEvent::KeyPress, Qt::Key_Tab, Qt::NoModifier);
+        list->setFocus();
+        QApplication::sendEvent(list, &tab);
+        const bool onward = list->window()->focusWidget() != list;
+        faults += onward ? 0 : 1;
+        say(QStringLiteral("change looks: Tab %1").arg(onward ? QStringLiteral("goes on") : QStringLiteral("stays in the list")));
+    }
+    qApp->removeEventFilter(&watch);
+    say(QStringLiteral("change looks: %1 changes, %2 drawn, %3 with faults").arg(order.size()).arg(drawn).arg(faults));
+    QApplication::exit(faults == 0 ? 0 : 1);
 }
 
 void ThemeTest::useLooks(MainWindow *window, const QString &folder)
@@ -409,6 +559,7 @@ void ThemeTest::useLooks(MainWindow *window, const QString &folder)
     state("saved");
     click("Nord", 0);
     wait(300);
+    find(); // the page was made anew by the click
     answer("save-window-2", "Office", "Day", [&] { press("Save as New Look…"); });
     state("second-variant");
     answer("save-window-3", "Nord", "Mine", [&] { press("Save as New Look…"); });

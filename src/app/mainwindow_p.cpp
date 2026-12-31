@@ -516,6 +516,22 @@ YAML::Node folderToYaml(const QTreeWidgetItem *folder,
 
 // ---- The session list: Pinned, Recent, columns, and host status ----
 
+int usualPort(const QString &protocol)
+{
+    static const QHash<QString, int> ports{{QStringLiteral("SSH"), 22},
+                                           {QStringLiteral("MOSH"), 22},
+                                           {QStringLiteral("TELNET"), 23},
+                                           {QStringLiteral("RDP"), 3389},
+                                           {QStringLiteral("VNC"), 5900},
+                                           {QStringLiteral("FTP"), 21},
+                                           {QStringLiteral("SFTP"), 22},
+                                           {QStringLiteral("SCP"), 22},
+                                           {QStringLiteral("RLOGIN"), 513},
+                                           {QStringLiteral("RSH"), 514},
+                                           {QStringLiteral("XDMCP"), 177}};
+    return ports.value(protocol.toUpper(), -1);
+}
+
 QStringList loadRecentSessions()
 {
     QStringList ids;

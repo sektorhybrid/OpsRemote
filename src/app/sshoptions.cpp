@@ -8,6 +8,7 @@
 #include "reconnect.h"
 #include "availabilitynote.h"
 #include "localresources.h"
+#include "readable.h"
 #include "sshauth.h"
 #include "windowfit.h"
 
@@ -417,7 +418,7 @@ void SshOptionsEditor::showCertificate()
     const auto info = readSshCertificate(path);
     const bool bad = !info.valid || info.expired() || info.notYetValid();
     m_certificateInfo->setText(QStringLiteral("%1: %2").arg(QFileInfo(path).fileName(), info.summary()));
-    m_certificateInfo->setStyleSheet(bad ? QStringLiteral("color: #c0392b;") : QString());
+    Readable::setError(m_certificateInfo, bad);
     m_certificateInfo->show();
 }
 

@@ -12,6 +12,7 @@
 #include "inheritance.h"
 #include "jumphost.h"
 #include "availabilitynote.h"
+#include "lookchange.h"
 #include "preferences.h"
 #include "sshsession.h"
 #include "statusline.h"
@@ -229,7 +230,7 @@ QPushButton *listAgainButton(QWidget *parent)
 {
     auto *button = new QPushButton(QStringLiteral("↻"), parent);
     button->setToolTip(QStringLiteral("List again"));
-    button->setFixedWidth(button->fontMetrics().horizontalAdvance(QStringLiteral("↻")) + 24);
+    LookChange::follow(button, "width", [button] { button->setFixedWidth(button->fontMetrics().horizontalAdvance(QStringLiteral("↻")) + 24); });
     return button;
 }
 
@@ -241,6 +242,9 @@ QWidget *rows(QFormLayout **form, QWidget *parent)
     return widget;
 }
 
+// The name OpsRemote put into an empty list box by itself: the first found.
+constexpr const char *FilledIn = "filledIn";
+
 QComboBox *editableList(QWidget *parent, const QString &value, const QString &placeholder)
 {
     auto *combo = new QComboBox(parent);
@@ -249,6 +253,10 @@ QComboBox *editableList(QWidget *parent, const QString &value, const QString &pl
     combo->setEditText(value);
     combo->lineEdit()->setPlaceholderText(placeholder);
     combo->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    // Typed or chosen: the user's, also when it is the name filled in here.
+    const auto own = [combo] { combo->setProperty(FilledIn, QVariant()); };
+    QObject::connect(combo->lineEdit(), &QLineEdit::textEdited, combo, own);
+    QObject::connect(combo, &QComboBox::activated, combo, own);
     return combo;
 }
 }
@@ -796,6 +804,7 @@ LocalSessionEditor::LocalSessionEditor(const LocalSessionOptions &value, Session
     // The rest: container (Docker; Kubernetes: in the pod), user, folder, shell.
     auto *common = rows(&form, this);
     m_container = editableList(common, value.container, QStringLiteral("Container name or ID"));
+    m_container->setObjectName(QStringLiteral("container"));
     auto *listContainers = listAgainButton(common);
     connect(listContainers, &QPushButton::clicked, this, [this] { list(m_container, true); });
     auto *containerRow = new QHBoxLayout;
@@ -936,6 +945,7 @@ void LocalSessionEditor::list(QComboBox *target, bool asked)
 
 void LocalSessionEditor::setProtocol(const QString &protocol)
 {
+    const bool another = !m_protocol.isEmpty() && m_protocol != protocol;
     m_protocol = protocol;
     const bool docker = protocol == Docker;
     const bool kubernetes = protocol == Kubernetes;
@@ -954,8 +964,23 @@ void LocalSessionEditor::setProtocol(const QString &protocol)
     form->setRowVisible(m_user, protocol == Wsl || docker);
     form->setRowVisible(m_folder, protocol != Kubernetes);
     form->setRowVisible(m_shell, docker || kubernetes);
-    m_container->lineEdit()->setPlaceholderText(kubernetes ? QStringLiteral("The pod's first")
-                                                           : QStringLiteral("Container name or ID"));
+    const QString hint = kubernetes ? QStringLiteral("The pod's first") : QStringLiteral("Container name or ID");
+    m_container->setProperty("hint", hint);
+    m_container->lineEdit()->setPlaceholderText(hint);
+    if (another) {
+        // Docker's containers are not a pod's: neither its list nor the name
+        // filled in from it stays, and an answer still to come is not taken
+        // (no. 239). A name of the user's own stays.
+        const QString name = m_container->currentText();
+        const bool ours = !name.isEmpty() && m_container->property(FilledIn).toString() == name;
+        m_container->setProperty("listRun", m_container->property("listRun").toInt() + 1);
+        m_container->clear();
+        m_container->setEditText(ours ? QString() : name);
+        m_container->setProperty(FilledIn, QVariant());
+        m_container->setEnabled(true);
+        if (auto *line = m_statusLines.value(m_container))
+            line->clearStatus();
+    }
     updateRows();
     scheduleLists();
 }
@@ -1154,7 +1179,12 @@ void LocalSessionEditor::fillFrom(QComboBox *target, const QString &program, con
             const QSignalBlocker blocker(combo);
             combo->clear();
             combo->addItems(lines);
-            combo->setEditText(current.isEmpty() && !lines.isEmpty() ? lines.first() : current);
+            // A name filled in here, not by the user, gives way when it is not
+            // in the new list (another engine, context or pod: no. 239).
+            const bool ours = !current.isEmpty() && combo->property(FilledIn).toString() == current;
+            const bool keep = !current.isEmpty() && (!ours || !problem.isEmpty() || lines.contains(current));
+            combo->setEditText(keep ? current : lines.value(0));
+            combo->setProperty(FilledIn, keep && !ours ? QString() : combo->currentText());
         }
         // Nothing to choose, or an error: greyed, the reason on the line
         // under it. typeable: listing is not possible from here, so the

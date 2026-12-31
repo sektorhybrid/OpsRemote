@@ -5,6 +5,7 @@
 
 #include "mainwindow_p.h"
 #include "panelmenu.h"
+#include "readable.h"
 #include "tablebox.h"
 
 using namespace mainwindow_p;
@@ -196,12 +197,24 @@ QString MainWindow::createSessionOver(QWidget *over, const QString &protocol)
         return QString();
 
     fresh.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
-    const SessionDefinition session = window.read(fresh);
+    SessionDefinition session = window.read(fresh);
     saveProxyPassword(session.proxy, window.proxy->password());
+    auto sessionPassword = passwordEdit->text();
+    // Made again after it was deleted: its password is used again (no. 220).
+    // One typed now replaces it.
+    QString storeBefore;
+    const QString twin = takeDeletedTwin(session, &storeBefore);
+    if (!twin.isEmpty()) {
+        session.id = twin;
+        if (sessionPassword.isEmpty() && storeBefore != session.passwordStore)
+            session.passwordStore = std::move(storeBefore); // where it is found
+    }
     // Added first, so the password goes to the store this session chose.
     addSession(session, parentFolder);
     saveSessions();
-    auto sessionPassword = passwordEdit->text();
+    // Said only when there is one: one with a key may never have had any.
+    if (!twin.isEmpty() && sessionPassword.isEmpty() && passwordSaved(twin))
+        notify(QStringLiteral("%1: the password saved before for this server and user is used again.").arg(session.name));
     if (!sessionPassword.isEmpty()) {
         QString vaultError;
         if ((m_vault.needsVault(session.id) && !ensureVaultUnlocked())
@@ -1094,7 +1107,10 @@ void MainWindow::validateSessionDialog(QDialog *dialog, QFormLayout *form, QDial
 {
     auto *message = new QLabel(dialog);
     message->setWordWrap(true);
-    message->setStyleSheet(QStringLiteral("color: #c0392b; font-weight: bold;"));
+    QFont bold = message->font();
+    bold.setBold(true);
+    message->setFont(bold);
+    Readable::setError(message, true);
     message->hide();
     form->insertRow(form->rowCount() - 1, message);
     const QString marked = QStringLiteral("QLineEdit { border: 1px solid #d9534f; border-radius: 3px; }");

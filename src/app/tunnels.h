@@ -234,7 +234,6 @@ private:
     void buildSide(QWidget *side);
     void spaceSide();
     void placeNote();
-    void changeEvent(QEvent *event) override;
     void alignSide();
     void fitColumns();
     QString forwardsText(const SavedTunnel &tunnel) const;
@@ -283,7 +282,6 @@ private:
     QLabel *m_restartNote = nullptr;
     QSpacerItem *m_noteRoom = nullptr;
     QPushButton *m_import = nullptr;
-    bool m_fitPending = false;
     int m_fittedFor = 0; // list + editor height last fitted for
     bool m_sized = false;
     QMargins m_edges; // around the content, where the screen has the room

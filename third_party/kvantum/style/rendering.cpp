@@ -1,3 +1,4 @@
+// Modified for OpsRemote by Thanos Athanasopoulos, 2026 (see OPSREMOTE-CHANGES.md).
 /*
  * Copyright (C) Pedram Pourang (aka Tsu Jan) 2014-2024 <tsujan2000@gmail.com>
  *
@@ -969,10 +970,13 @@ void Style::renderLabel(
     else
     {
       qreal tintPercentage = static_cast<qreal>(hspec_.tint_on_mouseover);
+      // OpsRemote addition: an icon that can be seen in these states too
+      const bool changed = option->state & (State_MouseOver | State_Sunken | State_On);
+      const QPixmap icon = changed ? labelIcon(painter, ricon, px) : px;
       if (tintPercentage > 0 && (option->state & State_MouseOver))
-        drawItemPixmap(painter, ricon, Qt::AlignCenter, tintedPixmap(option,px,tintPercentage));
+        drawItemPixmap(painter, ricon, Qt::AlignCenter, tintedPixmap(option,icon,tintPercentage));
       else
-        drawItemPixmap(painter, ricon, Qt::AlignCenter, px);
+        drawItemPixmap(painter, ricon, Qt::AlignCenter, icon);
     }
   }
 
@@ -1031,6 +1035,9 @@ void Style::renderLabel(
       painter->save();
       painter->setFont(f);
     }
+    /* OpsRemote addition: where this text stands, not all its room: a menu line
+       writes its shortcut in the same room as its name */
+    const QRect ownRoom = painter->boundingRect(rtext, talign, text) & rtext;
 
     QColor normalColor = getFromRGBA(lspec.normalColor);
     if (state != 0 && !(isPlasma_ && tialign == Qt::ToolButtonIconOnly))
@@ -1073,6 +1080,7 @@ void Style::renderLabel(
           txtCol = standardPalette().color(isInactive ? QPalette::Inactive
                                                       : QPalette::Active,
                                            textRole);
+      txtCol = labelColour(painter, ownRoom, txtCol, state); // OpsRemote addition
 
       if (lspec.hasShadow)
       {
@@ -1130,6 +1138,7 @@ void Style::renderLabel(
     {
       painter->save();
       normalColor.setAlpha(102); // 0.4 * normalColor.alpha()
+      normalColor = labelColour(painter, ownRoom, normalColor, 0); // OpsRemote addition
       painter->setOpacity(normalColor.alphaF());
       normalColor.setAlpha(255);
       painter->setPen(normalColor);
@@ -1143,10 +1152,14 @@ void Style::renderLabel(
       return;
     }
 
+    // OpsRemote addition: readable here too
+    QPalette palette(option->palette);
+    const QPalette::ColorGroup group = state == 0 ? QPalette::Disabled : palette.currentColorGroup();
+    palette.setColor(group, textRole, labelColour(painter, ownRoom, palette.color(group, textRole), state));
     QCommonStyle::drawItemText(painter,
                                rtext,
                                talign,
-                               option->palette,
+                               palette,
                                state == 0 ? false: true,
                                text,
                                textRole);

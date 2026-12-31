@@ -2087,6 +2087,43 @@ void installWindowTestHooks(MainWindow &window)
                     });
                 }
             }
+            // OPSREMOTE_TEST_CONTAINER_KINDS=1: Docker, then Kubernetes, in one New
+            // Session window; what stands in "Container" each time (no. 239).
+            if (qEnvironmentVariableIntValue("OPSREMOTE_TEST_CONTAINER_KINDS")) {
+                QTimer::singleShot(300, &window, [] {
+                    const auto wait = [](int ms) {
+                        QEventLoop loop;
+                        QTimer::singleShot(ms, &loop, &QEventLoop::quit);
+                        loop.exec();
+                    };
+                    const auto kind = [&](QDialog *dialog, const QString &protocol, const char *step) {
+                        for (auto *box : dialog->findChildren<QComboBox *>())
+                            if (box->findText(QStringLiteral("XDMCP")) >= 0 && box->findText(QStringLiteral("SSH")) >= 0)
+                                box->setCurrentText(protocol);
+                        wait(2000);
+                        const auto *container = dialog->findChild<QComboBox *>(QStringLiteral("container"));
+                        std::fprintf(stderr, "container kinds: %s: \"%s\", hint \"%s\"\n", step, qPrintable(container->currentText()),
+                                     qPrintable(container->lineEdit()->placeholderText()));
+                        return container->lineEdit();
+                    };
+                    auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+                    if (!dialog) {
+                        std::fprintf(stderr, "container kinds: no window\n");
+                        QCoreApplication::exit(1);
+                        return;
+                    }
+                    const QString docker = QStringLiteral("Container (Docker)"), kubernetes = QStringLiteral("Container (Kubernetes)");
+                    kind(dialog, docker, "docker");
+                    kind(dialog, kubernetes, "kubernetes");
+                    auto *typed = kind(dialog, docker, "docker again");
+                    typed->selectAll();
+                    typed->insert(QStringLiteral("mine"));
+                    emit typed->textEdited(typed->text());
+                    kind(dialog, kubernetes, "own name kept");
+                    dialog->reject();
+                    QTimer::singleShot(0, qApp, &QCoreApplication::quit);
+                });
+            }
             // OPSREMOTE_TEST_NEWSESSION=protocol: the New Session window with
             // that protocol, its visible tabs printed and pictured to
             // OPSREMOTE_TEST_NEWSESSION_PICTURE, then closed (OPSREMOTE_TEST_NEWSESSION_TABS:
@@ -2560,6 +2597,8 @@ void installWindowTestHooks(MainWindow &window)
         QTimer::singleShot(500, &window, [folder] { ThemeTest::run(folder); });
     if (const auto folder = qEnvironmentVariable("OPSREMOTE_TEST_USE_LOOKS"); !folder.isEmpty())
         QTimer::singleShot(1500, &window, [&window, folder] { ThemeTest::useLooks(&window, folder); });
+    if (const auto folder = qEnvironmentVariable("OPSREMOTE_TEST_CHANGE_LOOKS"); !folder.isEmpty())
+        QTimer::singleShot(1500, &window, [&window, folder] { ThemeTest::changeLooks(&window, folder); });
     if (qEnvironmentVariableIsSet("OPSREMOTE_TEST_LOOK_MENU"))
         QTimer::singleShot(1500, &window, [&window] { ThemeTest::listLooks(&window); });
     // OPSREMOTE_TEST_TABLES=what: uses the tables of a window (tabletest.h).

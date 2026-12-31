@@ -11,6 +11,7 @@
 #include "readable.h"
 #include "seethrough.h"
 #include "jumphost.h"
+#include "lookchange.h"
 
 #include <QApplication>
 #include <QCheckBox>
@@ -135,7 +136,7 @@ RunCommandWindow::RunCommandWindow(const QString &folder, const QList<Host> &hos
     m_commandEdit->setAccessibleName(QStringLiteral("Command"));
     m_commandEdit->setToolTip(QStringLiteral(
         "Runs through each account's shell, as \"ssh host command\" does; several lines run one after another."));
-    m_commandEdit->setFixedHeight(m_commandEdit->fontMetrics().lineSpacing() * 4 + 12);
+    LookChange::follow(m_commandEdit, "lines", [this] { m_commandEdit->setFixedHeight(m_commandEdit->fontMetrics().lineSpacing() * 4 + 12); });
     commandLayout->addWidget(m_commandEdit);
     auto *options = new QHBoxLayout;
     m_parallel = new QSpinBox(commandPart);
@@ -384,7 +385,7 @@ void RunCommandWindow::startNext()
         // Room for the results; a long reason is in full below and in its tooltip.
         for (int column = HostColumn; column < OutputColumn; ++column)
             m_table->resizeColumnToContents(column);
-        m_table->setColumnWidth(ResultColumn, qMin(m_table->columnWidth(ResultColumn), 320));
+        m_table->setColumnWidth(ResultColumn, qMin(m_table->columnWidth(ResultColumn), 320)); // size: by the content, TableBox fits the columns
     }
     updateSummary();
 }

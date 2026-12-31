@@ -18,6 +18,7 @@
 
 #include "Kvantum.h"
 
+#include <utility> // OpsRemote addition: std::exchange
 #include <QDir>
 #include <QPainter>
 #include <QPainterPath>
@@ -400,17 +401,15 @@ Style::~Style()
     cachedOption_ = nullptr;
   }
 
-  QHash<const QObject*, Animation*>::iterator i = animations_.begin();
-  while (i != animations_.end())
+  /* OpsRemote addition: taken out all at once. Qt 6 moves entries when one is
+     taken out, so walking on in the same hash could read an empty place. */
+  const QHash<const QObject*, Animation*> running = std::exchange(animations_, {});
+  for (Animation *animation : running)
   {
-    QHash<const QObject*, Animation*>::iterator prev = i;
-    ++i;
-    Animation *animation = animations_.take(prev.key());
     if (animation)
     { // deleting should be done after stopping
       animation->stop();
       delete animation;
-      animation = nullptr;
     }
   }
 
@@ -887,6 +886,16 @@ void Style::setAnimationOpacity()
       animationOpacity_ = 100;
     animatedWidget_->update();
   }
+}
+
+/* OpsRemote addition: see Kvantum.h */
+void Style::endFades() const
+{
+  if (opacityTimer_)
+    opacityTimer_->stop();
+  if (opacityTimerOut_)
+    opacityTimerOut_->stop();
+  animationOpacity_ = animationOpacityOut_ = 100;
 }
 
 void Style::setAnimationOpacityOut()
@@ -13063,6 +13072,7 @@ void Style::drawComplexControl(QStyle::ComplexControl control,
 
           if (!col.isValid()) // make it always valid
             col = standardPalette().color(QPalette::WindowText);
+          col = labelColour(painter, textRect, col, option->state & State_Enabled ? 1 : 0); // OpsRemote addition
 
           int talign = Qt::AlignHCenter | Qt::AlignVCenter;
           if (!styleHint(SH_UnderlineShortcut, opt, widget))

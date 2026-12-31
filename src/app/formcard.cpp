@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Thanos Athanasopoulos
 
 #include "formcard.h"
+#include "lookchange.h"
 #include "seethrough.h"
 
 #include "windowfit.h"
@@ -70,12 +71,14 @@ QWidget *addWidgetCard(QBoxLayout *page, const QString &title, QWidget *content)
 
 void showRows(QAbstractItemView *view, int rows)
 {
-    int row = view->sizeHintForRow(0) > 0 ? view->sizeHintForRow(0) : view->fontMetrics().height() + 6;
-    int header = 0;
-    if (auto *table = qobject_cast<QTableView *>(view)) {
-        row = table->verticalHeader()->defaultSectionSize();
-        if (!table->horizontalHeader()->isHidden())
-            header = table->horizontalHeader()->sizeHint().height();
-    }
-    view->setFixedHeight(header + rows * row + 2 * view->frameWidth());
+    LookChange::follow(view, "rows", [view, rows] {
+        int row = view->sizeHintForRow(0) > 0 ? view->sizeHintForRow(0) : view->fontMetrics().height() + 6;
+        int header = 0;
+        if (auto *table = qobject_cast<QTableView *>(view)) {
+            row = table->verticalHeader()->defaultSectionSize();
+            if (!table->horizontalHeader()->isHidden())
+                header = table->horizontalHeader()->sizeHint().height();
+        }
+        view->setFixedHeight(header + rows * row + 2 * view->frameWidth());
+    });
 }

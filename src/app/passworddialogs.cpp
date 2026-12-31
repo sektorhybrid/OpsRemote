@@ -6,6 +6,7 @@
 #include "accentbutton.h"
 #include "checktitle.h"
 #include "lineicons.h"
+#include "lookchange.h"
 #include "picturecolours.h"
 #include "readable.h"
 #include "seethrough.h"
@@ -316,12 +317,10 @@ void MergePasswordsDialog::showName(const QString &key)
     layout->setSpacing(8);
     auto *group = new QButtonGroup(m_cardArea);
     const int used = m_used(key);
-    int wide = 0;
     QList<Card *> cards;
     for (auto at = entry.passwords.cbegin(); at != entry.passwords.cend(); ++at) {
         auto *card = new Card(m_list.places()[at.key()].name, m_cardArea);
         cards << card;
-        wide = qMax(wide, card->choice->sizeHint().width());
         auto *shown = new QLineEdit(card);
         shown->setReadOnly(true);
         shown->setFrame(false);
@@ -356,12 +355,17 @@ void MergePasswordsDialog::showName(const QString &key)
         group->addButton(card->choice, at.key());
         layout->addWidget(card);
     }
-    for (auto *card : std::as_const(cards))
-        card->choice->setMinimumWidth(wide);
     auto *leave = new Card(QStringLiteral("Leave as they are"), m_cardArea);
     leave->row->addStretch();
-    // As high as the ones with an eye.
-    leave->setMinimumHeight(cards.constFirst()->sizeHint().height());
+    // The names equally wide; the last one as high as the ones with an eye.
+    LookChange::follow(m_cardArea, "cards", [cards, leave] {
+        int wide = 0;
+        for (const auto *card : cards)
+            wide = qMax(wide, card->choice->sizeHint().width());
+        for (auto *card : cards)
+            card->choice->setMinimumWidth(wide);
+        leave->setMinimumHeight(cards.constFirst()->sizeHint().height());
+    });
     group->addButton(leave->choice, m_list.places().size());
     layout->addWidget(leave);
     if (m_choices.contains(key))

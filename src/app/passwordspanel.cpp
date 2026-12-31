@@ -16,6 +16,7 @@
 #include "tablebox.h"
 
 #include "appdirs.h"
+#include "lookchange.h"
 
 #include <QApplication>
 #include <QComboBox>
@@ -260,7 +261,7 @@ PasswordsPanel::PasswordsPanel(PasswordSources sources, QWidget *parent) : QWidg
     const int placeWidth = widthOf({QStringLiteral("Vault"), QStringLiteral("System"), QStringLiteral("2 places")}, SignWidth);
     const int kindWidth = widthOf({QStringLiteral("SSH tunnel"), QStringLiteral("Kubernetes")}, 0);
     for (const auto &[column, width] : {std::pair{NameColumn, 367 - placeWidth - kindWidth}, std::pair{KindColumn, kindWidth}, std::pair{UserColumn, 72}, std::pair{PlacesColumn, placeWidth}, std::pair{PasswordColumn, 220}})
-        m_tree->setColumnWidth(column, width);
+        m_tree->setColumnWidth(column, width); // size: a first wish, TableBox fits the columns
     auto *box = new TableBox(m_tree);
     box->keepDoubleClick(); // opens the line
     box->keepRightClick();
@@ -278,7 +279,11 @@ PasswordsPanel::PasswordsPanel(PasswordSources sources, QWidget *parent) : QWidg
     m_copyMissing = new QPushButton(QStringLiteral("Copy Missing…"), this);
     m_showAll = new QPushButton(QStringLiteral("Show All"), this);
     // Its other text is shorter: nothing beside it moves.
-    m_showAll->setMinimumWidth(m_showAll->sizeHint().width());
+    LookChange::follow(m_showAll, "width", [this] {
+        QPushButton longest(QStringLiteral("Show All"));
+        longest.setFont(m_showAll->font());
+        m_showAll->setMinimumWidth(longest.sizeHint().width());
+    });
     m_export = new QPushButton(QStringLiteral("Export All"), this);
     auto *exports = new QMenu(m_export);
     exports->addAction(QStringLiteral("With Passwords…"), this, [this] { exportAll(true); });
@@ -392,10 +397,12 @@ void PasswordsPanel::fill()
         const bool none = places.isEmpty();
         // Their names are on the lines below it.
         const QString overview = none ? nothing() : places.size() == 1 ? places.constFirst() : QStringLiteral("%1 places").arg(places.size());
-        auto *item = new QTreeWidgetItem(m_tree, {entry.what.deleted ? entry.what.name + QStringLiteral(" (deleted)") : entry.what.name, entry.what.kind, entry.what.user,
+        auto *item = new QTreeWidgetItem(m_tree, {entry.what.name, entry.what.kind, entry.what.user,
                                                   overview, none ? nothing() : QString()});
-        if (entry.what.deleted)
+        if (entry.what.deleted) {
             item->setForeground(NameColumn, grey);
+            item->setToolTip(NameColumn, QStringLiteral("%1\nFrom a deleted session").arg(entry.what.name));
+        }
         for (int column = 0; column < m_tree->columnCount(); ++column) {
             item->setData(column, KeyRole, entry.what.key);
             item->setData(column, PlaceRole, -1);

@@ -51,7 +51,9 @@ QColor groupColour(const QPalette &palette)
 {
     const QColor accent = accentColour(palette);
     const QColor text = palette.color(QPalette::Text);
-    return readableShade(mixed(accent, text, 0.25), {palette.color(QPalette::Base)}, Readable::Texts);
+    // Some themes paint a list a little darker in a window behind another one.
+    const QColor base = palette.color(QPalette::Active, QPalette::Base);
+    return readableShade(mixed(accent, text, 0.25), {base, base.darker(106)}, Readable::Texts);
 }
 
 // One line, always: what does not fit ends in "…" and is whole on hover.
@@ -81,7 +83,12 @@ public:
     using QStyledItemDelegate::QStyledItemDelegate;
     void paint(QPainter *painter, const QStyleOptionViewItem &option, const QModelIndex &index) const override
     {
-        QStyledItemDelegate::paint(painter, option, index);
+        // The name of a group cannot be chosen: no shade under the pointer, on
+        // which its colour was hard to read (Windows, dark; no. 256).
+        QStyleOptionViewItem line(option);
+        if (!index.flags().testFlag(Qt::ItemIsSelectable))
+            line.state &= ~QStyle::State_MouseOver;
+        QStyledItemDelegate::paint(painter, line, index);
         const QString what = index.data(WhatRole).toString();
         const bool runs = index.data(RunningRole).toBool();
         if (what.isEmpty() && !runs)
@@ -481,6 +488,7 @@ void NetworkToolsWindow::sayBriefly(const QString &headline, const QString &deta
 
 // ---- Looks ----
 
+// size: again at every change (changeEvent).
 void NetworkToolsWindow::applyFonts()
 {
     m_styling = true;

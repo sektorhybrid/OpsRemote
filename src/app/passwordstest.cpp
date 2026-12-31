@@ -5,9 +5,11 @@
 
 #include "appdirs.h"
 #include "mainwindow.h"
+#include "mainwindow_p.h"
 #include "panelmenu.h"
 #include "passworddialogs.h"
 #include "passwordspanel.h"
+#include "statusindicators.h"
 #include "visualrules.h"
 
 #include <QApplication>
@@ -17,6 +19,7 @@
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFileDialog>
+#include <QFormLayout>
 #include <QInputDialog>
 #include <QLabel>
 #include <QLineEdit>
@@ -242,7 +245,7 @@ void use(MainWindow *window, const QString &folder)
     check(!page.line(QStringLiteral("serial line")), QStringLiteral("what takes no password is not listed"));
     int deleted = 0;
     for (int row = 0; row < page.tree->topLevelItemCount(); ++row)
-        deleted += page.tree->topLevelItem(row)->text(0).endsWith(QStringLiteral(" (deleted)")) ? 1 : 0;
+        deleted += page.tree->topLevelItem(row)->text(0) == QStringLiteral("unknown server") ? 1 : 0;
     check(deleted == 1, QStringLiteral("the password of a deleted session is listed"), QString::number(deleted));
     check(page.below() == QStringLiteral("Make the places the same: 3 names differ, 4 are missing somewhere."), QStringLiteral("what differs and what is missing"), page.below());
 
@@ -418,6 +421,119 @@ void use(MainWindow *window, const QString &folder)
     panel->window()->close();
     wait(100);
     check(!panel->isOpen() && vault.isUnlocked(), QStringLiteral("closing Preferences locks the page, not the vault"));
+
+    // ---- A deleted session (no. 218) ----
+    auto *tree = window->findChild<QTreeWidget *>(QStringLiteral("sessionTree"));
+    QAction *remove = nullptr;
+    for (auto *action : window->findChildren<QAction *>())
+        if (action->text() == QStringLiteral("Delete…"))
+            remove = action;
+    check(tree && remove, QStringLiteral("the session list and its Delete"));
+    if (!tree || !remove)
+        return;
+    for (const auto *name : {"db-02", "web-02"}) {
+        const auto found = tree->findItems(QLatin1String(name), Qt::MatchStartsWith | Qt::MatchRecursive);
+        check(!found.isEmpty(), QStringLiteral("%1 in the session list").arg(QLatin1String(name)));
+        if (found.isEmpty())
+            return;
+        tree->setCurrentItem(found.first());
+        check(answer<QMessageBox>([&] { remove->trigger(); }, [](QMessageBox *question) {
+                  check(!question->text().contains(QStringLiteral("password")) && question->informativeText().isEmpty(), QStringLiteral("deleting a session says nothing of passwords"), question->informativeText());
+                  press(question, QStringLiteral("Delete Session"));
+              }),
+              QStringLiteral("a session is deleted"));
+    }
+    const auto gone = window->passwordSources().describe(db2);
+    check(gone.deleted && gone.name == QStringLiteral("db-02, 10.0.0.22") && gone.user == QStringLiteral("postgres"), QStringLiteral("a deleted session keeps its server's name"), gone.name);
+    check(vault.vaultPassword(db2) == kept[db2], QStringLiteral("its password stays"));
+    QFile names(mainwindow_p::stateFilePath(QStringLiteral("deleted-sessions.yaml")));
+    const QString list = names.open(QIODevice::ReadOnly) ? QString::fromUtf8(names.readAll()) : QString();
+    check(list.contains(QStringLiteral("db-02")) && !list.contains(QStringLiteral("web-02")) && !list.contains(kept[db2]), QStringLiteral("only names, and only of those with a password"), list);
+    typing.start(100);
+    window->showPreferences(QStringLiteral("passwords"));
+    wait(700);
+    auto *again = window->findChild<PasswordsPanel *>();
+    for (auto *top : QApplication::topLevelWidgets())
+        if (auto *one = top->isVisible() ? top->findChild<PasswordsPanel *>() : nullptr)
+            again = one;
+    check(again != nullptr, QStringLiteral("the page opens again"));
+    if (!again)
+        return;
+    const Page after(again, folder);
+    if (auto *open = after.button(QStringLiteral("Unlock…")); open && !again->isOpen())
+        open->click();
+    typing.stop();
+    after.tree->scrollToBottom();
+    after.picture(QStringLiteral("12-deleted"));
+    check(after.line(QStringLiteral("db-02, 10.0.0.22")) && after.line(QStringLiteral("unknown server")), QStringLiteral("deleted sessions are listed with their server"));
+    const auto *grey = after.line(QStringLiteral("db-02, 10.0.0.22"));
+    check(grey && grey->toolTip(0).contains(QStringLiteral("From a deleted session")) && grey->foreground(0) != after.line(QStringLiteral("db-01"))->foreground(0), QStringLiteral("in grey, and the reason on hover"));
+    again->window()->close();
+
+    // ---- The session made again (no. 220) ----
+    QAction *create = nullptr;
+    for (auto *action : window->findChildren<QAction *>())
+        if (action->text() == QStringLiteral("New Session…"))
+            create = action;
+    check(create != nullptr, QStringLiteral("New Session…"));
+    if (!create)
+        return;
+    const auto make = [&](const QString &name, const QString &user, const QString &port) {
+        check(answer<QDialog>([&] { create->trigger(); }, [&](QDialog *dialog) {
+                  for (auto *box : dialog->findChildren<QComboBox *>())
+                      if (box->findText(QStringLiteral("SSH")) >= 0 && box->findText(QStringLiteral("Telnet")) >= 0)
+                          box->setCurrentText(QStringLiteral("SSH"));
+                  auto *form = qobject_cast<QFormLayout *>(dialog->layout());
+                  const auto field = [&](const QString &title) {
+                      for (int row = 0; form && row < form->rowCount(); ++row) {
+                          auto *label = form->itemAt(row, QFormLayout::LabelRole);
+                          if (auto *text = label ? qobject_cast<QLabel *>(label->widget()) : nullptr; text && text->text() == title)
+                              return qobject_cast<QLineEdit *>(form->itemAt(row, QFormLayout::FieldRole)->widget());
+                      }
+                      return static_cast<QLineEdit *>(nullptr);
+                  };
+                  auto *nameField = field(QStringLiteral("Name:")), *host = field(QStringLiteral("Host:")), *userField = field(QStringLiteral("Username:")), *portField = field(QStringLiteral("Port:"));
+                  check(nameField && host && userField && portField, QStringLiteral("the fields of a new session"));
+                  if (!nameField || !host || !userField || !portField)
+                      return dialog->reject();
+                  nameField->setText(name);
+                  host->setText(QStringLiteral("10.0.0.22"));
+                  userField->setText(user);
+                  portField->setText(port);
+                  dialog->accept();
+              }),
+              QStringLiteral("a new session: %1").arg(name));
+        for (const auto &one : window->passwordSources().known())
+            if (one.name == name)
+                return one.key;
+        return QString();
+    };
+    const QString other = make(QStringLiteral("other user"), QStringLiteral("root"), QString());
+    check(!other.isEmpty() && other != db2 && vault.vaultPassword(other).isEmpty(), QStringLiteral("another user of the same server does not get the password"));
+    const QString elsewhere = make(QStringLiteral("other port"), QStringLiteral("postgres"), QStringLiteral("2222"));
+    check(!elsewhere.isEmpty() && elsewhere != db2, QStringLiteral("nor does another port"));
+    vault.lock(); // it is not asked for: the password is not moved
+    const QString same = make(QStringLiteral("db-02 again"), QStringLiteral("postgres"), QStringLiteral("22"));
+    check(same == db2, QStringLiteral("made again, with a new name: it has the password of before"), same);
+    const QString second = make(QStringLiteral("db-02 twice"), QStringLiteral("postgres"), QString());
+    check(!second.isEmpty() && second != db2, QStringLiteral("only the first one takes it"));
+    const auto told = [window] {
+        int times = 0;
+        for (const auto *log : window->findChildren<MessageLog *>())
+            for (const auto &entry : log->entries())
+                times += entry.text.contains(QStringLiteral("is used again"));
+        return times;
+    };
+    check(told() == 1, QStringLiteral("a message says so, once"), QString::number(told()));
+    // One that never had a password, deleted while the vault is closed.
+    if (const auto found = tree->findItems(QStringLiteral("other user"), Qt::MatchStartsWith | Qt::MatchRecursive); !found.isEmpty())
+        tree->setCurrentItem(found.first());
+    check(answer<QMessageBox>([&] { remove->trigger(); }, [](QMessageBox *question) { press(question, QStringLiteral("Delete Session")); }) && window->passwordSources().describe(other).deleted,
+          QStringLiteral("one without a password is deleted"));
+    make(QStringLiteral("other again"), QStringLiteral("root"), QString());
+    check(told() == 1, QStringLiteral("made again, nothing is said of a password it never had"), QString::number(told()));
+    QString why;
+    check(vault.unlock(master(), &why) && vault.passwordForSession(same) == kept[db2], QStringLiteral("and it is the same password"), why);
 }
 
 }

@@ -93,24 +93,29 @@ public:
     {
         QPalette palette = Kvantum::Style::standardPalette();
         const QColor base = palette.color(QPalette::Active, QPalette::Base);
+        // In a window behind another one some themes write paler (Gnome).
+        const QColor second = palette.color(QPalette::Inactive, QPalette::AlternateBase);
+        const QList<QColor> behind{palette.color(QPalette::Inactive, QPalette::Window), palette.color(QPalette::Inactive, QPalette::Base), mixed(base, second, second.alphaF())};
+        for (const auto role : {QPalette::WindowText, QPalette::Text}) {
+            const QColor own = palette.color(QPalette::Inactive, role);
+            if (std::any_of(behind.cbegin(), behind.cend(), [&](const QColor &ground) { return contrastOf(mixed(ground, own, own.alphaF()), ground) < Readable::Texts; }))
+                palette.setColor(QPalette::Inactive, role, readableShade(own, behind, Readable::Texts * 1.02));
+        }
         for (const auto group : {QPalette::Active, QPalette::Inactive}) {
             // See-through where it can be read: it fits fields of every colour.
             const QColor hint = palette.color(group, QPalette::PlaceholderText);
             const QColor chosen = palette.color(group, QPalette::Highlight);
             palette.setColor(group, QPalette::HighlightedText, Readable::onAccent(palette.color(group, QPalette::HighlightedText), mixed(base, chosen, chosen.alphaF())));
-            if (contrastOf(mixed(base, hint, hint.alphaF()), base) < Readable::Hints)
-                palette.setColor(group, QPalette::PlaceholderText, readableShade(hint, {base}, Readable::Hints));
+            // Here and not only in Readable::apply(): Kvantum puts this palette in
+            // the place of one given to a kind of widget (its polish()).
+            const QColor paler = palette.color(QPalette::Inactive, QPalette::Base);
+            if (contrastOf(mixed(paler, hint, hint.alphaF()), paler) < Readable::Hints || contrastOf(mixed(base, hint, hint.alphaF()), base) < Readable::Hints)
+                palette.setColor(group, QPalette::PlaceholderText, readableShade(hint, {base, paler}, Readable::Hints * 1.05));
         }
         return palette;
     }
     void drawControl(ControlElement element, const QStyleOption *option, QPainter *painter, const QWidget *widget) const override
     {
-        const auto *button = element == CE_PushButtonLabel ? qstyleoption_cast<const QStyleOptionButton *>(option) : nullptr;
-        const auto *push = button && button->state.testFlag(State_Enabled) ? qobject_cast<const QPushButton *>(widget) : nullptr;
-        const QScopedValueRollback defaultButton(m_defaultButton, push && push->isDefault() ? push : nullptr);
-        // Tabs over pages are drawn in another way than tabs alone.
-        const auto *pages = element == CE_TabBarTabLabel && widget ? qobject_cast<const QTabWidget *>(widget->parentWidget()) : nullptr;
-        const QScopedValueRollback tabBar(m_tabBar, pages && !pages->documentMode() ? widget : nullptr);
         Kvantum::Style::drawControl(element, option, painter, widget);
         // The arrows at the end of tabs that do not fit: WhiteSur leaves them out.
         if (const auto *arrow = element == CE_ToolButtonLabel && widget && qobject_cast<const QTabBar *>(widget->parentWidget()) ? qstyleoption_cast<const QStyleOptionToolButton *>(option) : nullptr;
@@ -118,25 +123,55 @@ public:
             Kvantum::Style::drawPrimitive(arrow->arrowType == Qt::LeftArrow ? PE_IndicatorArrowLeft : PE_IndicatorArrowRight, option, painter, nullptr);
     }
 
+    // Labels and menu bars write through this.
+    void drawItemText(QPainter *painter, const QRect &rect, int flags, const QPalette &pal, bool enabled, const QString &text, QPalette::ColorRole role) const override
+    {
+        if (role == QPalette::NoRole || text.isEmpty())
+            return Kvantum::Style::drawItemText(painter, rect, flags, pal, enabled, text, role);
+        QPalette readable(pal);
+        const auto group = enabled ? pal.currentColorGroup() : QPalette::Disabled;
+        const QColor own = pal.color(group, role);
+        if (const QColor ground = Readable::groundUnder(painter, painter->boundingRect(rect, flags, text) & rect); ground.isValid())
+            readable.setColor(group, role, Readable::onGround(own, ground, enabled ? leastOn(ground) : Readable::Faint));
+        Kvantum::Style::drawItemText(painter, rect, flags, readable, enabled, text, role);
+    }
+
 protected:
+    // Every other text, in every state (under the mouse, pressed, not available,
+    // in a window behind another one): readable on what is painted behind it at
+    // that moment, so no state or part can be forgotten (nos. 249, 252).
+    QColor labelColour(QPainter *painter, const QRect &rect, const QColor &colour, int state) const override
+    {
+        constexpr int Greyed = 0, Pointer = 2, Pressed = 3, Chosen = 4;
+        QColor ground = colour.isValid() ? Readable::groundUnder(painter, rect) : QColor();
+        if (!ground.isValid())
+            return colour;
+        // On a shaded part: a menu's shortcut, paler than its line, a greyed button
+        // switched on, a tab under the pointer.
+        if ((colour.alpha() < 255 && isColoured(ground)) || state == Pointer || state == Pressed)
+            ground = Readable::hardestUnder(painter, rect, colour);
+        return Readable::onGround(colour, ground, state == Greyed ? Readable::Faint : state == Chosen ? Readable::OnAccent : leastOn(ground));
+    }
+    QPixmap labelIcon(QPainter *painter, const QRect &rect, const QPixmap &icon) const override
+    {
+        const QColor ground = Readable::groundUnder(painter, rect);
+        return ground.isValid() ? Readable::iconOn(icon, ground, Readable::on(ground)) : icon;
+    }
+    // A chosen line of a list writes by the palette, not as the labels above.
     void labelSpecRead(const QString &name, Kvantum::label_spec &spec) const override
     {
-        if (m_measuring || !qApp)
+        if (m_measuring || !qApp || name != QStringLiteral("ItemView"))
             return;
-        const QString key = name + (m_defaultButton ? QStringLiteral("/default") : m_tabBar ? QStringLiteral("/pages") : QString());
-        auto known = m_colours.constFind(key);
-        if (known == m_colours.cend())
-            known = m_colours.insert(key, readableColours(name, spec));
+        if (!m_chosenLine)
+            m_chosenLine = chosenLine(spec);
         // In a window in the background too, where the theme says nothing else.
         const auto take = [](QString &active, QString &inactive, const QString &readable) {
             if (inactive == active)
                 inactive = readable;
             active = readable;
         };
-        take(spec.normalColor, spec.normalInactiveColor, known->normal);
-        take(spec.focusColor, spec.focusInactiveColor, known->focus);
-        take(spec.pressColor, spec.pressInactiveColor, known->press);
-        take(spec.toggleColor, spec.toggleInactiveColor, known->toggle);
+        take(spec.pressColor, spec.pressInactiveColor, m_chosenLine->press);
+        take(spec.toggleColor, spec.toggleInactiveColor, m_chosenLine->toggle);
     }
 
 private:
@@ -155,90 +190,47 @@ private:
         return *m_drawsTabArrows;
     }
 
-    struct Colours { QString normal, focus, press, toggle; };
+    static double leastOn(const QColor &ground) { return isColoured(ground) ? Readable::OnAccent : Readable::Texts; }
 
-    // What the theme draws behind a text, in the middle of it.
-    template<typename Option>
-    QColor ground(Option option, QStyle::State state, bool primitive, int element, const QWidget *widget = nullptr, const QColor &under = {}) const
+    struct Colours { QString press, toggle; };
+
+    Colours chosenLine(const Kvantum::label_spec &spec) const
     {
         const QScopedValueRollback measuring(m_measuring, true);
         const QPalette palette = Kvantum::Style::standardPalette();
         QImage image(120, 32, QImage::Format_RGB32);
-        image.fill(under.isValid() ? under : palette.color(QPalette::Active, primitive && element == PE_PanelItemViewItem ? QPalette::Base : QPalette::Window));
-        option.palette = palette;
-        option.rect = image.rect();
-        option.state = QStyle::State_Enabled | QStyle::State_Active | state;
+        image.fill(palette.color(QPalette::Active, QPalette::Base));
+        QStyleOptionViewItem item;
+        item.viewItemPosition = QStyleOptionViewItem::OnlyOne;
+        item.palette = palette;
+        item.rect = image.rect();
+        item.state = QStyle::State_Enabled | QStyle::State_Active | QStyle::State_Selected;
         QPainter painter(&image);
-        if constexpr (std::is_same_v<Option, QStyleOptionTab>) {
-            // Some themes lay one bar under all the tabs.
-            QStyleOptionTabBarBase bar;
-            bar.shape = option.shape;
-            bar.rect = bar.tabBarRect = bar.selectedTabRect = option.rect;
-            bar.state = QStyle::State_Enabled | QStyle::State_Active;
-            Kvantum::Style::drawPrimitive(PE_FrameTabBarBase, &bar, &painter, widget);
-        }
-        if (primitive)
-            Kvantum::Style::drawPrimitive(PrimitiveElement(element), &option, &painter, nullptr);
-        else
-            Kvantum::Style::drawControl(ControlElement(element), &option, &painter, widget);
+        Kvantum::Style::drawPrimitive(PE_PanelItemViewItem, &item, &painter, nullptr);
         painter.end();
-        return image.pixelColor(image.rect().center());
+        const QColor ground = image.pixelColor(image.rect().center());
+        const auto readable = [&](const QString &colour) {
+            const QColor own = themeColour(colour), shown = own.isValid() ? Readable::onAccent(own, ground) : own;
+            return shown == own ? colour : shown.name(); // with the alpha the theme gave it
+        };
+        return {readable(spec.pressColor), readable(spec.toggleColor)};
     }
 
-    QString readableText(const QString &colour, const QList<QColor> &grounds, bool accent) const
-    {
-        const QColor own = themeColour(colour);
-        if (!own.isValid())
-            return colour;
-        // Unchanged where it can be read, with the alpha the theme gave it.
-        const double least = accent ? Readable::OnAccent : Readable::Texts;
-        if (std::all_of(grounds.cbegin(), grounds.cend(), [&](const QColor &ground) { return contrastOf(mixed(ground, own, own.alphaF()), ground) >= least; }))
-            return colour;
-        return (accent ? Readable::onAccent(own, grounds.first()) : readableShade(own, grounds, least)).name();
-    }
-
-    Colours readableColours(const QString &name, const Kvantum::label_spec &spec) const
-    {
-        Colours colours{spec.normalColor, spec.focusColor, spec.pressColor, spec.toggleColor};
-        if (name == QStringLiteral("Tab")) {
-            QStyleOptionTab tab;
-            tab.shape = QTabBar::RoundedNorth;
-            tab.position = QStyleOptionTab::Middle;
-            // On a window, in a group and on a panel in the second colour.
-            const QPalette palette = Kvantum::Style::standardPalette();
-            QList<QColor> grounds;
-            for (const QColor &under : {palette.color(QPalette::Window), palette.color(QPalette::AlternateBase), ground(QStyleOptionFrame(), State_None, true, PE_FrameGroupBox)})
-                grounds.append(ground(tab, State_None, false, CE_TabBarTabShape, m_tabBar, under));
-            colours.normal = readableText(colours.normal, grounds, false);
-            colours.toggle = readableText(colours.toggle, {ground(tab, State_Selected, false, CE_TabBarTabShape, m_tabBar)}, true);
-        } else if (name == QStringLiteral("ItemView")) {
-            QStyleOptionViewItem item;
-            item.viewItemPosition = QStyleOptionViewItem::OnlyOne;
-            const QColor selected = ground(item, State_Selected, true, PE_PanelItemViewItem);
-            colours.press = readableText(colours.press, {selected}, true);
-            colours.toggle = readableText(colours.toggle, {selected}, true);
-        } else if (name == QStringLiteral("HeaderSection")) {
-            QStyleOptionHeader header;
-            header.position = QStyleOptionHeader::Middle;
-            colours.normal = readableText(colours.normal, {ground(header, State_None, false, CE_HeaderSection)}, false);
-        } else if (name == QStringLiteral("PanelButtonCommand")) {
-            QStyleOptionButton button;
-            colours.toggle = readableText(colours.toggle, {ground(button, State_On, false, CE_PushButtonBevel)}, true);
-            if (m_defaultButton) {
-                button.features = QStyleOptionButton::DefaultButton;
-                const QColor behind = ground(button, State_None, false, CE_PushButtonBevel, m_defaultButton);
-                colours.normal = readableText(colours.normal, {behind}, true);
-                colours.focus = readableText(colours.focus, {behind}, true);
-            }
-        }
-        return colours;
-    }
-
-    mutable QHash<QString, Colours> m_colours;
+    mutable std::optional<Colours> m_chosenLine;
     mutable std::optional<bool> m_drawsTabArrows;
-    mutable const QPushButton *m_defaultButton = nullptr;
-    mutable const QWidget *m_tabBar = nullptr;
     mutable bool m_measuring = false;
+};
+
+// The theme as OpsRemote uses it. At the end of a change of look, what began to
+// fade on the way is seen in its last state at once (no. 240).
+class LayeredThemeStyle final : public SeeThroughStyle<ThemeStyle>
+{
+public:
+    void forget() const override
+    {
+        SeeThroughStyle::forget();
+        endFades();
+    }
 };
 
 }
@@ -296,5 +288,5 @@ QStyle *KvantumThemes::create(const QString &styleKey)
         file.write(QStringLiteral("[General]\ntheme=%1\n").arg(theme).toUtf8());
         file.commit();
     }
-    return new SeeThroughStyle<ThemeStyle>;
+    return new LayeredThemeStyle;
 }

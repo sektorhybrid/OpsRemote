@@ -3,6 +3,7 @@
 
 #include "statuspanel.h"
 #include "../seethrough.h"
+#include "lookchange.h"
 
 #include <QEvent>
 #include <QHBoxLayout>
@@ -67,7 +68,7 @@ QString StatusPanel::text() const
     return QStringList{m_headline, m_detail, buttons.join(QLatin1Char(' '))}.join(QStringLiteral(" | "));
 }
 
-// The sign and the height, for the present style and font.
+// The sign and the height, for the present style and font. size: followed.
 void StatusPanel::arrange()
 {
     const bool sign = m_mood == Mood::Doubtful || m_mood == Mood::Question || m_mood == Mood::Bad;
@@ -108,7 +109,8 @@ void StatusPanel::changeEvent(QEvent *event)
 {
     QFrame::changeEvent(event);
     if (event->type() == QEvent::StyleChange || event->type() == QEvent::PaletteChange || event->type() == QEvent::FontChange)
-        arrange();
+        // Once its buttons have the new style too (no. 230).
+        LookChange::whenSettled(this, this, [this] { arrange(); });
 }
 
 void StatusPanel::resizeEvent(QResizeEvent *event)

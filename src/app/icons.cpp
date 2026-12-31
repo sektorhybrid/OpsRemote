@@ -3,16 +3,20 @@
 
 #include "appdirs.h"
 #include "icons.h"
+#include "readable.h"
 
 #include <QIconEngine>
 #include <QPainter>
+#include <QPointer>
 #include <QPixmap>
 
 #include <QApplication>
 #include <QCoreApplication>
 #include <QDir>
+#include <QFile>
 #include <QMimeDatabase>
 #include <QSettings>
+#include <QSvgRenderer>
 
 #include <algorithm>
 
@@ -132,6 +136,26 @@ void setIconTheme(const QString &themeName)
     // A name that matches no folder keeps Qt from picking a theme by itself.
     QIcon::setThemeName(themeName.isEmpty() ? QStringLiteral("opsremote-built-in")
                                             : themeName);
+    renewIcons();
+}
+
+namespace {
+QList<QPair<QPointer<QObject>, std::function<void()>>> iconFollowers;
+}
+
+void followIcons(QObject *part, const std::function<void()> &set)
+{
+    iconFollowers.removeIf([](const auto &follower) { return !follower.first; });
+    iconFollowers.append({part, set});
+    set();
+}
+
+void renewIcons()
+{
+    const auto followers = iconFollowers; // one may begin to follow meanwhile
+    for (const auto &[part, set] : followers)
+        if (part)
+            set();
 }
 
 QIcon themedIcon(const QString &name, QStyle::StandardPixmap fallback)
@@ -139,6 +163,28 @@ QIcon themedIcon(const QString &name, QStyle::StandardPixmap fallback)
     if (!currentTheme.isEmpty() && QIcon::hasThemeIcon(name))
         return fromTheme(name);
     return styleIcon(fallback);
+}
+
+QIcon administratorIcon()
+{
+    if (const QIcon shield = styleIcon(QStyle::SP_VistaShield); !shield.isNull())
+        return shield;
+    // The one of Preferences → Security, in the middle grey of the "Readable"
+    // icon themes, which shows on light and dark windows.
+    QFile file(QStringLiteral(":/icons/settings/security.svg"));
+    if (!file.open(QIODevice::ReadOnly))
+        return {};
+    const QByteArray drawing = file.readAll().replace("currentColor", "#7f7f7f");
+    QIcon icon;
+    for (const int side : {16, 22, 24, 32, 48, 64}) {
+        QPixmap drawn(side, side);
+        drawn.fill(Qt::transparent);
+        QPainter painter(&drawn);
+        QSvgRenderer(drawing).render(&painter);
+        painter.end();
+        icon.addPixmap(drawn);
+    }
+    return QIcon(new ThemeIconEngine(icon));
 }
 
 QPixmap centredPixmap(const QIcon &icon, const QSize &size, qreal ratio)
@@ -192,8 +238,16 @@ QIcon fileTypeIcon(const QString &fileName, bool isDirectory, bool isSymlink)
     const auto type = database.mimeTypeForFile(fileName, QMimeDatabase::MatchExtension);
     for (const auto &name : {type.iconName(), type.genericIconName(),
                              QStringLiteral("text-x-generic"), QStringLiteral("unknown")}) {
-        if (!name.isEmpty() && QIcon::hasThemeIcon(name))
-            return fromTheme(name);
+        if (name.isEmpty() || !QIcon::hasThemeIcon(name))
+            continue;
+        const QIcon icon = fromTheme(name);
+        // Asked once for each icon of a set.
+        static QHash<QString, bool> drawn;
+        const QString key = currentTheme + QLatin1Char('/') + name;
+        if (!drawn.contains(key))
+            drawn.insert(key, Readable::hasShape(icon.pixmap(QSize(16, 16), 1.0)));
+        if (drawn.value(key))
+            return icon;
     }
     return styleIcon(fallback);
 }

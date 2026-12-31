@@ -7,7 +7,9 @@
 #include "filedialogs.h"
 #include "sftpsync.h"
 #include "icons.h"
+#include "lookchange.h"
 #include "preferences.h"
+#include "readable.h"
 
 #include <QApplication>
 #include <QCheckBox>
@@ -39,6 +41,7 @@
 #include <QStandardPaths>
 #include <QScrollBar>
 #include <QStyle>
+#include <QStyledItemDelegate>
 #include <QToolButton>
 #include <QTreeWidget>
 #include <QDrag>
@@ -139,6 +142,45 @@ public:
     }
 };
 }
+
+// The icon of a file is seen on every list: white sheets get an edge there.
+class FileCells final : public QStyledItemDelegate
+{
+public:
+    using QStyledItemDelegate::QStyledItemDelegate;
+
+    void paint(QPainter *painter, const QStyleOptionViewItem &option, const QModelIndex &index) const override
+    {
+        const QColor under = Readable::groundUnder(painter, option.rect);
+        m_ground = under.isValid() ? under : option.palette.color(QPalette::Base);
+        QStyledItemDelegate::paint(painter, option, index);
+        m_ground = QColor();
+    }
+
+protected:
+    void initStyleOption(QStyleOptionViewItem *option, const QModelIndex &index) const override
+    {
+        QStyledItemDelegate::initStyleOption(option, index);
+        if (!m_ground.isValid() || option->icon.isNull())
+            return;
+        const double scale = option->widget ? option->widget->devicePixelRatioF() : qApp->devicePixelRatio();
+        const QPixmap own = option->icon.pixmap(option->decorationSize, scale);
+        const std::pair key(own.cacheKey(), m_ground.rgb());
+        auto known = m_edged.constFind(key);
+        if (known == m_edged.constEnd()) {
+            if (m_edged.size() > 200) // other icons, other colours
+                m_edged.clear();
+            const QPixmap edged = Readable::iconWithEdge(own, m_ground);
+            known = m_edged.insert(key, edged.cacheKey() == own.cacheKey() ? QIcon() : QIcon(edged));
+        }
+        if (!known->isNull())
+            option->icon = *known;
+    }
+
+private:
+    mutable QColor m_ground; // while a cell is painted
+    mutable QHash<std::pair<qint64, QRgb>, QIcon> m_edged; // null: it can be seen as it is
+};
 
 class SftpFileView final : public QTreeWidget
 {
@@ -272,7 +314,7 @@ SftpPanel::SftpPanel(QWidget *parent)
     m_titleLabel->setStyleSheet(QStringLiteral("font-weight: bold;"));
     // The first row: as tall as the tab strip beside it (see panelRowHeight).
     m_titleLabel->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
-    m_titleLabel->setFixedHeight(panelRowHeight(this));
+    LookChange::follow(this, "title", [this] { m_titleLabel->setFixedHeight(panelRowHeight(this)); });
     layout->addWidget(m_titleLabel);
 
     auto *navigation = new QHBoxLayout;
@@ -317,6 +359,7 @@ SftpPanel::SftpPanel(QWidget *parent)
     m_stack = new QStackedWidget(this);
 
     m_view = new SftpFileView(m_stack);
+    m_view->setItemDelegate(new FileCells(m_view));
     m_view->setColumnCount(3);
     m_view->setHeaderLabels({QStringLiteral("Name"), QStringLiteral("Size"),
                              QStringLiteral("Modified")});
@@ -381,7 +424,6 @@ SftpPanel::SftpPanel(QWidget *parent)
 
 void SftpPanel::refreshIcons()
 {
-    m_titleLabel->setFixedHeight(panelRowHeight(this)); // the look's font may have changed
     for (const auto &button : std::as_const(m_buttonIcons)) {
         if (button.button)
             button.button->setIcon(themedIcon(button.name, button.fallback));
@@ -522,8 +564,9 @@ void SftpPanel::showMessage(const QString &text, bool error)
     if (!text.isEmpty())
         qInfo("SFTP: %s%s", error ? "error: " : "", qUtf8Printable(text));
     m_messageLabel->setText(text);
-    m_messageLabel->setStyleSheet(error ? QStringLiteral("color: #c62828;")
-                                        : QStringLiteral("color: palette(placeholder-text);"));
+    Readable::setError(m_messageLabel, error);
+    if (!error)
+        m_messageLabel->setStyleSheet(QStringLiteral("color: palette(placeholder-text);"));
     m_messageLabel->setVisible(!text.isEmpty());
 }
 

@@ -8,6 +8,7 @@
 #include "statusindicators.h"
 
 #include "jumphost.h"
+#include "readable.h"
 #include "reconnect.h"
 
 #include "sftppanel.h"
@@ -124,7 +125,7 @@ void FilesPage::refreshIcons()
 void FilesPage::setState(const QString &text, bool error)
 {
     m_state->setText(text);
-    m_state->setStyleSheet(error ? QStringLiteral("color: #c62828;") : QString());
+    Readable::setError(m_state, error);
     m_stateError = error;
 }
 
@@ -308,7 +309,7 @@ bool FilesPage::askPassword(const QString &problem)
     if (!problem.isEmpty()) {
         auto *label = new QLabel(problem, &dialog);
         label->setWordWrap(true);
-        label->setStyleSheet(QStringLiteral("color: #c62828;"));
+        Readable::setError(label, true);
         form->addRow(label);
     }
     form->addRow(new QLabel(QStringLiteral("Password for %1 on %2:")

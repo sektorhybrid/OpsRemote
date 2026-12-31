@@ -186,6 +186,8 @@ bool isSshProtocol(const QString &protocol);
 // Protocols shown in a terminal tab.
 bool isTerminalProtocol(const QString &protocol);
 
+// The port a protocol has when none is given; -1: none.
+int usualPort(const QString &protocol);
 QStringList loadRecentSessions();
 
 void saveRecentSessions(const QStringList &ids);

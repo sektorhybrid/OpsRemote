@@ -18,6 +18,7 @@ Everything of yours (sessions, preferences, the vault and known hosts) is kept i
 | `kube/` | Kubernetes credentials kept as files, listed in `credentials.yaml` (encrypted ones are in the vault or the system's store) |
 | `tunnels.yaml`, `looks.yaml`, `http-requests.yaml` | SSH tunnels, looks of your own, saved HTTP requests |
 | `quick-connect.yaml`, `recent-sessions.yaml` | Recent targets and sessions |
+| `deleted-sessions.yaml` | Name, protocol, server, port and user of deleted sessions whose password is still kept: shown on the Passwords page, and a session made again gets its password back; no passwords |
 | `color-schemes/`, `Kvantum/` | Colour schemes and themes you added |
 | `logs/` | Logs, including problems at start (`launcher.log`) |
 

@@ -3,6 +3,8 @@
 
 #include "inheritance.h"
 
+#include "lookchange.h"
+
 #include <QCheckBox>
 #include <QComboBox>
 #include <QHBoxLayout>
@@ -26,8 +28,7 @@ constexpr int SlotGap = 4; // from the ↺ to the field
 
 int revertWidth()
 {
-    static const int width = QToolButton().fontMetrics().horizontalAdvance(QStringLiteral("↺")) + 8;
-    return width;
+    return QToolButton().fontMetrics().horizontalAdvance(QStringLiteral("↺")) + 8;
 }
 
 // The row: the ↺ button once the session has its own value (its place kept
@@ -40,7 +41,7 @@ QWidget *row(Control *control, Signal changed, std::function<bool()> own, std::f
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(SlotGap);
     auto *slot = new QWidget(widget);
-    slot->setFixedWidth(revertWidth());
+    LookChange::follow(slot, "width", [slot] { slot->setFixedWidth(revertWidth()); });
     auto *slotLayout = new QHBoxLayout(slot);
     slotLayout->setContentsMargins(0, 0, 0, 0);
     layout->addWidget(slot);
@@ -53,10 +54,12 @@ QWidget *row(Control *control, Signal changed, std::function<bool()> own, std::f
     auto *back = new QToolButton(slot);
     back->setText(QStringLiteral("↺"));
     back->setAutoRaise(true);
-    back->setFixedWidth(revertWidth());
     // No taller than the field, so the row keeps its height when it appears
     // (a style's tool button can be taller than a checkbox).
-    back->setMaximumHeight(control->sizeHint().height());
+    LookChange::follow(back, "size", [back, control] {
+        back->setFixedWidth(revertWidth());
+        back->setMaximumHeight(control->sizeHint().height());
+    });
     back->setToolTip(QStringLiteral("Revert to default"));
     slotLayout->addWidget(back);
     const auto show = [back, own] { back->setVisible(own()); };

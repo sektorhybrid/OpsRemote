@@ -38,6 +38,7 @@
 #include "localsessions.h"
 #include "vncoptions.h"
 #include "ftpoptions.h"
+#include "lookchange.h"
 #include "rshoptions.h"
 #include "telnetoptions.h"
 #include "xdmcp.h"
@@ -131,8 +132,9 @@ public:
     explicit ColourSwatch(QWidget *parent = nullptr) : QAbstractButton(parent)
     {
         setCursor(Qt::PointingHandCursor);
-        setFixedSize(40, fontMetrics().height() + 10);
+        setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
     }
+    QSize sizeHint() const override { return {40, fontMetrics().height() + 10}; }
 
     void setColour(const QColor &colour)
     {
@@ -579,8 +581,10 @@ protected:
     {
         auto *item = object == m_list && event->type() == QEvent::KeyPress ? m_list->currentItem() : nullptr;
         const int key = item ? static_cast<QKeyEvent *>(event)->key() : 0;
+        // Not to Qt's own filter: it takes the list for a field being edited, eats
+        // its Tab and Esc, and warns at every change of look (no. 231).
         if (key != Qt::Key_Left && key != Qt::Key_Right)
-            return QStyledItemDelegate::eventFilter(object, event);
+            return object != m_list && QStyledItemDelegate::eventFilter(object, event);
         const QStringList ids = item->data(FlavorIdsRole).toStringList();
         const auto next = ids.indexOf(item->data(Qt::UserRole).toString()) + (key == Qt::Key_Right ? 1 : -1);
         if (next >= 0 && next < ids.size())
@@ -709,9 +713,12 @@ PreferencesWindow::PreferencesWindow(MainWindow *mainWindow)
     layout->addWidget(m_pages, 1);
 
     buildPages();
-    // A look changes many settings at once: show them all anew.
+    // A look changes many settings at once: show them all anew. Not at once,
+    // or the list would be gone under its own click; the change goes on until
+    // the new pages are there, so that all is seen in one step (no. 240).
     connect(m_mainWindow, &MainWindow::looksChanged, this, [this] {
-        QTimer::singleShot(0, this, &PreferencesWindow::rebuild);
+        const auto change = isVisible() ? std::make_shared<LookChange>() : nullptr;
+        QTimer::singleShot(0, this, [this, change] { rebuild(); });
     });
 
     connect(m_navigation, &SettingsNavigation::pageShown, m_pages, &QStackedWidget::setCurrentIndex);
@@ -769,11 +776,11 @@ void PreferencesWindow::buildPages()
     buildAboutPage();
     m_navigation->drawIcons();
     m_navigation->setRowHeight(themeValues(m_mainWindow->uiStyle()).pageRow);
-    fitNavigation();
+    LookChange::follow(m_navigation, "width", [this] { fitNavigation(); });
 }
 
 // The letters of macOS are wider than those of Linux and Windows: a fixed
-// width cut the longest name there (no. 195).
+// width cut the longest name there (no. 195). size: followed.
 void PreferencesWindow::fitNavigation()
 {
     auto *side = m_navigation->parentWidget();
@@ -781,14 +788,23 @@ void PreferencesWindow::fitNavigation()
     side->setFixedWidth(qMax(215, m_navigation->neededWidth() + around.left() + around.right()));
 }
 
-// Keeps the category and tab that were showing.
+// Keeps the page that was showing, where it was scrolled to and which of its
+// fields had the keyboard. The new pages are first seen when everything on them
+// has its place: drawn earlier, the page was squeezed together for a moment
+// (no. 224).
 void PreferencesWindow::rebuild()
 {
     const int page = m_navigation->currentPage();
+    const auto *before = m_settingsPages.value(page);
+    const int scrolled = before ? before->verticalScrollBar()->value() : 0;
+    const auto *focused = focusWidget();
+    const QString field = before && focused && before->isAncestorOf(focused) ? focused->objectName() : QString();
+    const LookChange change;
     m_navigation->startOver();
     while (m_pages->count() > 0) {
         auto *old = m_pages->widget(0);
         m_pages->removeWidget(old);
+        old->hide();
         old->deleteLater();
     }
     m_categories.clear();
@@ -796,6 +812,14 @@ void PreferencesWindow::rebuild()
     buildPages();
     m_navigation->showPage(qMax(0, page));
     filter(m_search->text());
+    // A widget that gets its size asks the one around it to look again: all of
+    // them now, those that come of it too.
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::LayoutRequest);
+    if (const auto *now = m_settingsPages.value(page)) {
+        now->verticalScrollBar()->setValue(scrolled);
+        if (auto *again = field.isEmpty() ? nullptr : now->findChild<QWidget *>(field))
+            again->setFocus();
+    }
 }
 
 // A setting kept on another page, related to this one: its name and a
@@ -1120,7 +1144,7 @@ SettingsPage *PreferencesWindow::buildLooksPage()
         int height = 2 * list->frameWidth();
         for (int row = 0; row < qMin(list->count(), int(themes(true).size()) + 4); ++row)
             height += list->sizeHintForRow(row);
-        list->setFixedHeight(height + 2);
+        list->setFixedHeight(height + 2); // size: again at every change of look (refresh)
         list->verticalScrollBar()->setValue(scrolled);
         QString inUse = QStringLiteral("Custom");
         if (const auto look = lookById(active)) {
@@ -1664,7 +1688,7 @@ void PreferencesWindow::buildTabActivityCard(SettingsPage *page)
     // Also after a change of look, which changes the colours from the look.
     connect(mainWindow, &MainWindow::terminalBehaviourChanged, preview, refresh);
     connect(mainWindow, &MainWindow::appearanceChanged, preview,
-            [preview, refresh] { QTimer::singleShot(0, preview, refresh); });
+            [preview, refresh] { LookChange::whenSettled(preview, preview, refresh); });
 }
 
 void PreferencesWindow::buildStartupPage()
@@ -2095,7 +2119,7 @@ void PreferencesWindow::buildShortcutsPage()
         editor->setClearButtonEnabled(true);
         editor->setMinimumWidth(170);
         auto *reset = new QToolButton(controls);
-        reset->setIcon(themedIcon(QStringLiteral("edit-undo"), QStyle::SP_BrowserReload));
+        followIcons(reset, [reset] { reset->setIcon(themedIcon(QStringLiteral("edit-undo"), QStyle::SP_BrowserReload)); });
         reset->setToolTip(QStringLiteral("Default: %1").arg(
             definition.defaultKey.toString(QKeySequence::NativeText)));
         layout->addWidget(editor);
@@ -4040,7 +4064,7 @@ void PreferencesWindow::buildEffectsPage()
         auto *slider = new QSlider(Qt::Horizontal, controls);
         slider->setRange(0, Most);
         slider->setPageStep(10);
-        slider->setFixedWidth(fontMetrics().averageCharWidth() * 30);
+        LookChange::follow(slider, "width", [slider] { slider->setFixedWidth(slider->fontMetrics().averageCharWidth() * 30); });
         slider->setAccessibleName(QString::fromUtf8(row.title));
         auto *number = new QSpinBox(controls);
         number->setRange(0, Most);
@@ -4502,7 +4526,6 @@ void PreferencesWindow::changeEvent(QEvent *event)
         // Make the Preferences navigation follow the current interface font
         // just like the page text and headings.
         m_navigation->setFont(QApplication::font());
-        fitNavigation();
         for (auto *label : findChildren<QLabel *>()) {
             const auto scale = label->property("headingScale");
             if (scale.isValid())
